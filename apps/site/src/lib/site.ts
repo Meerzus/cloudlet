@@ -26,6 +26,8 @@ export const COLOR_PICKER_DOCS_PATH = `${DOCS_PATH}/components/color-picker`;
 export const COLOR_PALETTE_PATH = `${COLOR_PICKER_PATH}#palette`;
 /** The color palette's page in the docs. */
 export const COLOR_PALETTE_DOCS_PATH = `${DOCS_PATH}/components/color-palette`;
+/** The kit's page about the agent bridge, with its live demo. */
+export const AGENTS_DOCS_PATH = `${DOCS_PATH}/agents`;
 /** A component of the kit, as the header's Components panel and the footers list it. */
 export interface SiteComponent {
   readonly id: RegistryItem;

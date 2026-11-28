@@ -11,6 +11,12 @@ This page is for an agent that works inside your running app. An agent that writ
 `@cloudlet/agent` is `0.x`: its protocol and exports may change in any release until `1.0.0`, so pin the exact version. WebMCP, which the bridge can use, is experimental too and works only in Chrome and Edge behind a flag or an origin trial.
 </Callout>
 
+## Demo
+
+A scripted agent, with no model behind it, works on this page through the bridge's two tools, the way a model would: it reads the snapshot, picks refs by their labels and plans its steps. It acts on the page's own Toaster and on the picker and palette below. One of its presses needs a person: the Island opens on that notification, and the agent waits until you press the action there.
+
+<AgentDemo />
+
 ## How it works
 
 - **A snapshot of records.** Every connected component describes what it shows as records: plain data with a `ref` to address it and the verbs that apply now in `actions`. One notification is one record; so is a color picker.
@@ -82,7 +88,7 @@ cloudlet.show({
 });
 ```
 
-**Needs a person.** Without an `allow` option, a `confirm` step is never run by the agent. The Toaster opens the Island on that notification instead, without moving focus, and the agent reads an error that starts with `Needs a person` and asks it to let the person take the step.
+**Needs a person.** Without an `allow` option, a `confirm` step is never run by the agent. The Toaster opens the Island on that notification instead, without moving focus, and the agent reads an error that starts with `Needs a person` and asks it to let the person take the step. The [demo](#demo) takes this path: press the action in the Island yourself and the agent goes on.
 
 **Your own gate.** `createAgent({ allow })` is asked before every step a component did not deny. Return `true` to approve; anything else refuses. For a `confirm` step, `needsPerson` is `true`, and `true` from your gate means the person approved, for instance in your own dialog or on your server:
 

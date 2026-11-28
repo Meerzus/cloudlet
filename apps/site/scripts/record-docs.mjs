@@ -39,7 +39,9 @@
  * field), a word from Accessibility finds the page and Enter opens it, arrows move, there is an
  * empty and a no-result state, Escape closes and gives the focus back, axe is clean with it open;
  * the drawer opens and closes from the keyboard; `/llms.txt`, `/llms-full.txt` and the `.md` of a
- * page are served.
+ * page are served. Agents: the demo runs, waits at the press that needs a person, goes on once
+ * "Send to client" is pressed in the Island, and finishes; axe, no sideways scroll at 375 px, and the
+ * search finds the page by "agent".
  *
  *   npm run build && npm run build:site
  *   node apps/site/scripts/record-docs.mjs <out-dir> [scenario ...]
@@ -1112,6 +1114,75 @@ async function search(page, base, phone, still, failures) {
   return result;
 }
 
+/**
+ * The Agents page and its live demo: Run starts the scripted agent on the page's own Toaster, the
+ * log grows, the press that needs a person opens the Island on "Invoice ready" and the run waits;
+ * pressing "Send to client" there lets it finish with the picker and the palette changed. The page
+ * never scrolls sideways (at 375 px too), axe is clean with the Island open and at the end, and
+ * the search finds the page by the word "agent".
+ */
+async function agentsPage(page, base, phone, still, failures) {
+  const fail = (step, state) => failures.push(`agents page ${step}: ${JSON.stringify(state)}`);
+  const result = {};
+  await page.goto(`${base}/docs/agents`);
+  await wait(page, 600);
+  const card = page.locator('.agent-demo');
+  await card.scrollIntoViewIfNeeded();
+  // The live chunk arrives as the card nears the screen: the picker replaces its stand-in.
+  await card.locator('.color-picker').first().waitFor({ timeout: 10000 });
+  const state = () => page.evaluate(() => {
+    const host = [...document.querySelectorAll('.cloudlet-host')].find((element) => !element.closest('article'));
+    return {
+      status: document.querySelector('.agent-demo-status')?.textContent?.trim() ?? null,
+      lines: [...document.querySelectorAll('.agent-demo-log:not([data-sample]) .agent-demo-line')].map((line) => line.getAttribute('data-status')),
+      island: host?.getAttribute('data-state') ?? null,
+      titles: [...(host?.querySelectorAll('.cloudlet-title') ?? [])].map((title) => title.textContent?.trim() ?? ''),
+      palette: document.querySelectorAll('.agent-demo .color-palette [aria-label^="Color "]').length,
+    };
+  });
+  result.before = await state();
+  await card.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.agent-demo-status')?.textContent?.startsWith('Waiting for you'), null, { timeout: 15000 }).catch(() => {});
+  result.waiting = await state();
+  if (!result.waiting.status?.startsWith('Waiting for you') || result.waiting.lines.length < 4 || result.waiting.lines.at(-1) !== 'person') fail('waiting', result.waiting);
+  await still('agents-waiting');
+  result.axeWaiting = await axe(page);
+  // The person's press, in the Island the bridge opened.
+  const press = page.locator('.cloudlet-host').getByRole('button', { name: 'Send to client' });
+  await press.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+  result.islandButton = await press.isVisible();
+  if (!result.islandButton) fail('island button', result.waiting);
+  else await press.click();
+  await page.waitForFunction(() => document.querySelector('.agent-demo-status')?.textContent?.startsWith('Done:'), null, { timeout: 15000 }).catch(() => {});
+  result.done = await state();
+  if (!result.done.status?.startsWith('Done:') || result.done.lines.length !== 6 || result.done.lines.includes('error') || result.done.palette !== 3) fail('done', result.done);
+  if (await card.getByRole('button', { name: 'Run again' }).count() !== 1) fail('run again', result.done);
+  await still('agents-done');
+  result.axe = await axe(page);
+  result.sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (result.sideways > 0) fail('sideways', result.sideways);
+  if (phone) {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 375, height: size.height });
+    await wait(page, 300);
+    result.sideways375 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (result.sideways375 > 0) fail('sideways at 375 px', result.sideways375);
+    await page.setViewportSize(size);
+  }
+  // Leaving the page takes the demo's notifications off the page Toaster.
+  await page.goto(`${base}/docs/installation`);
+  await wait(page, 600);
+  // The search finds the page by the word "agent".
+  await page.keyboard.press('/');
+  await wait(page, 400);
+  await page.keyboard.type('agent');
+  await wait(page, 1200);
+  result.search = (await searchState(page)).pages;
+  if (!result.search.includes('Agents')) fail('search', result.search);
+  await page.keyboard.press('Escape');
+  return result;
+}
+
 /** The output for agents is served next to the pages, as text and Markdown. */
 async function agents(page, base, failures) {
   const files = { '/llms.txt': '# Cloudlet', '/llms-full.txt': '# Introduction', '/docs/components/toaster.md': '# Toaster', '/docs/components/color-picker.md': '# Color picker', '/docs/components/color-palette.md': '# Color palette', '/r/color-palette.json': '{', '/docs/components/toaster/accessibility.md': '# Accessibility', '/docs/components/toaster/api/toaster.md': '# Toaster props', '/r/toaster.json': '{', '/docs/agents.md': '# Agents', '/docs/agents/models.md': '# Connect a model', '/docs/agents/api/agent.md': '# createAgent', '/docs/agents/api/toast.md': '# toasterAgent' };
@@ -1262,6 +1333,9 @@ async function run(name, scenario, base, out) {
   report.axe.searchEmpty = report.search.axeEmpty;
   report.axe.searchResults = report.search.axeResults;
   report.agents = await agents(page, base, failures);
+  report.agentsPage = await agentsPage(page, base, phone, still, failures);
+  report.axe.agentsWaiting = report.agentsPage.axeWaiting;
+  report.axe.agentsDone = report.agentsPage.axe;
   await page.goto(`${base}/docs/components/toaster`);
   await wait(page, 500);
 

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { Children, Fragment, isValidElement, type ComponentProps, type ReactNode } from 'react';
 import { ExternalLink } from '@/components/site/external-link';
 import { DOCS_UI } from '@/lib/docs-ui-strings';
+import { AgentDemo } from './agent-demo';
 import { Callout } from './callout';
 import { CodeBlock, type CodeBlockProps } from './code-block';
 import { DemoBlock, type DemoItem } from './demo-block';
@@ -83,6 +84,7 @@ export function getMDXComponents(): MDXComponents {
     a: DocsLink,
     pre: CodeBlock,
     table: Table,
+    AgentDemo,
     Callout,
     Demos,
     Example,

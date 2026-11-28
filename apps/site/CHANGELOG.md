@@ -20,6 +20,12 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   turns, a notification tool of your own) and the references of `createAgent` and `toasterAgent`.
   The Toaster, Color picker and Color palette pages gain an Agent section, the Toaster's Types list
   the `agent` marker of commands and forms, and `llms.txt` mentions the bridge.
+- The Agents page has a live demo: Run starts a scripted agent, with no model behind it, that works
+  through the bridge's two tools on the page's own Toaster and on a color picker and palette, with a
+  log of every tool call and its JSON. Its press of an unmarked action needs a person: the Island
+  opens on that notification and the run waits until you press it there (or Skip). The demo's code
+  loads as the card nears the screen; before that, and without JavaScript, the card shows the log
+  of a sample run.
 - The site no longer shows the package size: the Toaster's FAQ drops "How big is it?" (and its
   subtitle no longer promises answers about size), and the "Fits your stack" benefit says there are
   no runtime dependencies instead of a first-load figure.
