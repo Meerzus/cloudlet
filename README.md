@@ -46,6 +46,17 @@ The Toaster's registry item is a thin wrapper over its npm package, which also w
 npm install @cloudlet/toast
 ```
 
+## Agents (experimental)
+
+An agent in your app can read and act on Cloudlet components through `@cloudlet/agent`, under the
+permission your app grants. Steps with consequences wait for a person.
+
+```sh
+npm install @cloudlet/agent
+```
+
+Try it live and read the reference in the [Agents docs](https://cloudlet.dev/docs/agents).
+
 If Cloudlet saves you some work, a star helps the next developer find it.
 
 ## Contributing
