@@ -118,8 +118,9 @@ export default function AgentDemoLive({ autoRun }: { autoRun: boolean }) {
         unsubscribe();
         signal.removeEventListener('abort', skip);
         current.skip = null;
-        setLines((list) => (list ? list.map((line, index) => (index === list.length - 1 ? { ...line, note: PERSON_NOTES[outcome] } : line)) : list));
+        // Stop (or leaving the page) ends the wait too, but the agent does not go on: no note then.
         if (!signal.aborted) {
+          setLines((list) => (list ? list.map((line, index) => (index === list.length - 1 ? { ...line, note: PERSON_NOTES[outcome] } : line)) : list));
           setPhase('running');
           setStatus(STRINGS.running);
         }
