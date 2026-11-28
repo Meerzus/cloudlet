@@ -396,7 +396,7 @@ async function checkToast(directory, archive) {
 async function checkAgent(directory, archive) {
   const { manifest } = archive;
   const common = await checkArchive(directory, archive, {
-    homepage: 'https://cloudlet.dev',
+    homepage: 'https://cloudlet.dev/docs/agents',
     exports: ['.'],
     files: ['dist/index.js', 'dist/index.d.ts'],
     clientEntries: [],

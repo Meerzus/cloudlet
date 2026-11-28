@@ -13,7 +13,7 @@ const mdxPages = (await Promise.all(DOCS_CONTENTS.map(async (dir) => (await read
   .map((entry) => entry.replaceAll('\\', '/'))
   .sort();
 // The root README carries no code: it points to the package README and the site.
-const documents = ['packages/toast/README.md', 'registry/README.md', ...mdxPages];
+const documents = ['packages/toast/README.md', 'packages/agent/README.md', 'registry/README.md', ...mdxPages];
 const output = resolve(root, 'artifacts/docs-examples');
 assert.equal(process.argv.length, 2, 'Usage: node scripts/check-doc-examples.mjs');
 await mkdir(output, { recursive: true });

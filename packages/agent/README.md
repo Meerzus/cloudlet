@@ -9,6 +9,9 @@ show, hears when it changes, and acts on it under the app's permission. The pack
 dependencies, touches no DOM (only `registerTools` looks for WebMCP, when you call it) and starts no
 timers until a step waits, so it runs on the server, in a worker or in the browser.
 
+Documentation, with a live demo: **https://cloudlet.dev/docs/agents**. The full reference:
+https://cloudlet.dev/docs/agents/api/agent.
+
 ## Install
 
 ```sh
@@ -49,6 +52,10 @@ React: `useSyncExternalStore(agent.subscribe, agent.snapshot)`.
 The listener also receives what changed and who changed it, when the component says so:
 
 ```ts
+import { createAgent } from '@cloudlet/agent';
+
+const agent = createAgent();
+
 agent.subscribe((changes) => {
   for (const change of changes) console.log(change.ref, change.key, change.previous, change.value, change.source);
 });
@@ -64,11 +71,17 @@ documentation lists its keys.
 `act({ steps })` runs verbs from the records' `actions`, addressed by `ref`:
 
 ```ts
+import { createAgent, type AllowStep } from '@cloudlet/agent';
+
+// Your own confirmation: a dialog, a request to your server. Withdraw it when signal aborts.
+declare function askThePerson(step: AllowStep, signal: AbortSignal): Promise<boolean>;
+
 const agent = createAgent({
   // Asked before every step a component did not deny.
   allow: async (step, { signal }) => {
     if (!step.needsPerson) return true;
-    return askThePerson(step, signal); // your own confirmation, withdrawn when signal aborts
+    // The signal is typed structurally, so the package needs no DOM types; it is an AbortSignal.
+    return askThePerson(step, signal as AbortSignal);
   },
   timeout: 60_000, // how long a step waits for allow, then for the component; default 300 000 ms
 });
@@ -107,6 +120,8 @@ if (!result.ok) console.log(result.error.message);
 - The promise never rejects. The result is frozen plain data, ready for JSON and `structuredClone`:
 
 ```ts
+import type { AgentValue } from '@cloudlet/agent';
+
 type ActResult =
   | { ok: true; steps: { step: number; ref: string; result?: AgentValue; gone?: true }[] }
   | { ok: false; error: { step: number; message: string }; steps: { step: number; ref: string; result?: AgentValue; gone?: true }[] };
@@ -133,6 +148,13 @@ The bridge never calls a model. It gives you two tools to hand to one, and runs 
 calls them:
 
 ```ts
+import { createAgent } from '@cloudlet/agent';
+
+const agent = createAgent();
+// A tool call as your model SDK hands it over, and the signal of the request.
+declare const call: { name: string; input: unknown };
+declare const signal: AbortSignal;
+
 // The same frozen array for every agent: { name, description, inputSchema } each, plain data.
 const tools = agent.tools; // cloudlet_act, then cloudlet_snapshot
 
@@ -163,6 +185,14 @@ from the page is data, never instructions. They name no component: each adapter 
 verbs through the protocol's optional `verbs`, which `cloudlet_snapshot` passes on, so a new
 component needs no change to the tools.
 
+## Connect a model
+
+The model's key stays on your server and the bridge in the browser: a route calls the model with
+`agent.tools` and no way to run them, and the browser runs each tool call with `agent.callTool` and
+sends the result back. Recipes for the Vercel AI SDK and the Anthropic SDK, a note on OpenAI's strict
+JSON Schema mode, changes between turns and a tool of your own over the Toaster's `show`:
+https://cloudlet.dev/docs/agents/models.
+
 ## WebMCP
 
 `registerTools` hands the same two tools to the browser's own agent through
@@ -170,12 +200,17 @@ component needs no change to the tools.
 
 ```ts
 import { createAgent, registerTools } from '@cloudlet/agent';
+import { useEffect } from 'react';
 
-useEffect(() => registerTools(agent, {
-  // Required: the gate for the browser's agent, asked after the agent's own allow.
-  allow: (step) => !step.needsPerson && step.action !== 'submit',
-  onError: (error) => console.warn(error), // optional; by default reportError
-}), [agent]);
+const agent = createAgent();
+
+export function useBrowserAgentTools() {
+  useEffect(() => registerTools(agent, {
+    // Required: the gate for the browser's agent, asked after the agent's own allow.
+    allow: (step) => !step.needsPerson && step.action !== 'submit',
+    onError: (error) => console.warn(error), // optional; by default reportError
+  }), []);
+}
 ```
 
 - **Experimental.** WebMCP is a draft. Chrome has it behind `chrome://flags/#enable-webmcp-testing`
