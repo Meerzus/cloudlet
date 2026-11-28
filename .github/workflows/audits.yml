@@ -347,7 +347,7 @@ jobs:
           done
       - run: |
           mkdir -p artifacts/audits
-          node apps/site/scripts/lighthouse-docs.mjs artifacts/audits/lighthouse --runs 3 --report-only / /toaster /color-picker /docs/components/toaster /docs/components/toaster/notifications 2>&1 | tee artifacts/audits/lighthouse.log
+          node apps/site/scripts/lighthouse-docs.mjs artifacts/audits/lighthouse --runs 3 --report-only / /toaster /color-picker /docs/components/toaster /docs/components/toaster/notifications /docs/agents 2>&1 | tee artifacts/audits/lighthouse.log
       - if: always()
         run: node apps/site/scripts/audit-summary.mjs lighthouse artifacts/audits/lighthouse/lighthouse.json --title "Lighthouse (report)"
       - uses: actions/upload-artifact@v7

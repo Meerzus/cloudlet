@@ -4,6 +4,7 @@
     "---Getting started---",
     "index",
     "installation",
+    "agents/index",
     "---Components---",
     "components/toaster/index",
     "components/color-picker",
@@ -19,6 +20,10 @@
     "components/toaster/csp",
     "components/toaster/accessibility",
     "---Toaster reference---",
-    "...components/toaster/api"
+    "...components/toaster/api",
+    "---Agents---",
+    "agents/models",
+    "agents/api/agent",
+    "agents/api/toast"
   ]
 }

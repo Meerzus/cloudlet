@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+
+- The README has an Agents section: what `@cloudlet/toast/agent` does, the line that connects a
+  controller to `@cloudlet/agent`, and links to https://cloudlet.dev/docs/agents and the adapter's
+  reference.
+
 ## 1.4.0-rc.1 — 2026-11-28
 
 A trial prerelease under the npm `next` dist-tag (`npm install @cloudlet/toast@next`); `latest` stays

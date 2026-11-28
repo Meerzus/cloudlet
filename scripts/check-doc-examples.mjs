@@ -13,7 +13,7 @@ const mdxPages = (await Promise.all(DOCS_CONTENTS.map(async (dir) => (await read
   .map((entry) => entry.replaceAll('\\', '/'))
   .sort();
 // The root README carries no code: it points to the package README and the site.
-const documents = ['packages/toast/README.md', 'registry/README.md', ...mdxPages];
+const documents = ['packages/toast/README.md', 'packages/agent/README.md', 'registry/README.md', ...mdxPages];
 const output = resolve(root, 'artifacts/docs-examples');
 assert.equal(process.argv.length, 2, 'Usage: node scripts/check-doc-examples.mjs');
 await mkdir(output, { recursive: true });
@@ -121,12 +121,19 @@ try {
       // consuming it; retain all strict API/type checks from the project config.
       noUnusedLocals: false,
       noUnusedParameters: false,
+      // The model SDKs of the agent recipes ship declarations that do not compile under this
+      // project's exactOptionalPropertyTypes; Cloudlet's own code is checked from its sources.
+      skipLibCheck: true,
       paths: {
         '@cloudlet/toast': [resolve(root, 'packages/toast/src/index.ts')],
+        '@cloudlet/toast/agent': [resolve(root, 'packages/toast/src/agent.ts')],
+        '@cloudlet/agent': [resolve(root, 'packages/agent/src/index.ts')],
         '@/components/ui/toaster': [resolve(root, 'registry/cloudlet/toaster.tsx')],
         // The color picker registry item installs the site's own files at these paths.
         '@/components/ui/color-picker/color-picker': [resolve(root, 'apps/site/src/components/ui/color-picker/color-picker.tsx')],
         '@/components/ui/color-palette/color-palette': [resolve(root, 'apps/site/src/components/ui/color-palette/color-palette.tsx')],
+        '@/components/ui/color-picker/color-picker-agent': [resolve(root, 'apps/site/src/components/ui/color-picker/color-picker-agent.ts')],
+        '@/components/ui/color-palette/color-palette-agent': [resolve(root, 'apps/site/src/components/ui/color-palette/color-palette-agent.ts')],
         '@/components/ui/color-picker/color': [resolve(root, 'apps/site/src/components/ui/color-picker/color.ts')],
         '@/components/ui/color-picker/morph': [resolve(root, 'apps/site/src/components/ui/color-picker/morph.ts')],
         '@/lib/spring': [resolve(root, 'apps/site/src/lib/spring.ts')],

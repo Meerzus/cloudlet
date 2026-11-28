@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Documentation
+
+- The package's `homepage` is the bridge's page in the docs, https://cloudlet.dev/docs/agents, with
+  a live demo, and the README links it, the full reference and the recipes for connecting a model
+  (Vercel AI SDK, Anthropic SDK). Every TypeScript example of the README now compiles as it is.
+
 ## 0.1.0-rc.1 — 2026-11-28
 
 The first version of the kit's agent bridge, a trial prerelease under the npm `next` dist-tag

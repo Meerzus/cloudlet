@@ -31,7 +31,7 @@
  * parameter, Reset preserves foreign parameters, and Back skips intermediate edits. An editor
  * screenshot and axe audit per scenario cover light/dark × desktop/phone.
  * Reference:
- * the five pages keep every section other pages link to and have no Next steps, fit the width
+ * the Toaster's five pages and the bridge's two keep every section other pages link to and have no Next steps, fit the width
  * (rows of three or more columns are a grid line with the description
  * under it, every row a card on phones), every link to a docs anchor lands on
  * an existing heading, and axe is clean. Search and agents: the search window opens from its
@@ -39,7 +39,9 @@
  * field), a word from Accessibility finds the page and Enter opens it, arrows move, there is an
  * empty and a no-result state, Escape closes and gives the focus back, axe is clean with it open;
  * the drawer opens and closes from the keyboard; `/llms.txt`, `/llms-full.txt` and the `.md` of a
- * page are served.
+ * page are served. Agents: the demo runs, waits at the press that needs a person, goes on once
+ * "Send to client" is pressed in the Island, and finishes; axe, no sideways scroll at 375 px, and the
+ * search finds the page by "agent".
  *
  *   npm run build && npm run build:site
  *   node apps/site/scripts/record-docs.mjs <out-dir> [scenario ...]
@@ -65,7 +67,7 @@ const SCENARIOS = {
 const wait = (page, ms) => page.waitForTimeout(ms);
 
 /** The component page's sections and its Examples groups (DEMO_GROUPS), as table-of-contents links. */
-const TOC_ENTRIES = ['preview', 'installation', 'usage', 'examples', 'kinds', 'content', 'actions', 'forms', 'promises', 'attention', 'stack', 'api-reference'].map((id) => `#${id}`);
+const TOC_ENTRIES = ['preview', 'installation', 'usage', 'examples', 'kinds', 'content', 'actions', 'forms', 'promises', 'attention', 'stack', 'agent', 'api-reference'].map((id) => `#${id}`);
 
 /** What the page Toaster shows: edge, state and the visible titles. */
 async function toaster(page) {
@@ -605,19 +607,19 @@ async function kitPages(page, base, still, failures) {
 const COLOR_PAGES = {
   picker: {
     path: PICKER_PAGE,
-    toc: ['preview', 'installation', 'usage', 'styling', 'placement-and-limits', 'reduced-motion', 'examples', 'api-reference', 'props', 'formats', 'eyedropper-and-copy', 'keyboard-and-screen-readers', 'labels'],
+    toc: ['preview', 'installation', 'usage', 'styling', 'placement-and-limits', 'reduced-motion', 'examples', 'agent', 'api-reference', 'props', 'formats', 'eyedropper-and-copy', 'keyboard-and-screen-readers', 'labels'],
     examples: ['panel', 'one-format', 'opacity', 'format', 'swatch', 'labels'].map((name) => `color-picker/${name}`),
   },
   palette: {
     path: PALETTE_PAGE,
-    toc: ['preview', 'installation', 'usage', 'examples', 'api-reference', 'props', 'keyboard', 'labels'],
+    toc: ['preview', 'installation', 'usage', 'examples', 'agent', 'api-reference', 'props', 'keyboard', 'labels'],
     examples: ['form', 'oklch', 'opacity'].map((name) => `color-palette/${name}`),
   },
 };
 
 /**
  * The page of a color component: its sections are in the table of contents in the order Preview,
- * Installation, Usage, Examples, API Reference; every live example works in place and copies its
+ * Installation, Usage, Examples, Agent, API Reference; every live example works in place and copies its
  * code, and every code block copies; every link to a section of the docs lands on a heading;
  * axe; no sideways scroll.
  */
@@ -934,21 +936,26 @@ async function integration(page, base, still, failures) {
   return result;
 }
 
-/** Reference pages and the section ids other pages link to: each must still be a heading of its page. */
+/** Reference pages (the Toaster's by slug, the bridge's by path) and the section ids other pages link to: each must still be a heading of its page. */
 const REFERENCE = {
   'create-cloudlet': ['options', 'messages', 'onoverflow', 'ondiagnostic'],
   controller: ['show', 'admissionresult', 'update', 'mutationresult', 'gethandle', 'track', 'operationhandle', 'operationsnapshot', 'dismiss', 'clear', 'requestfocus', 'acknowledgeoverflow', 'getsnapshot-and-getserversnapshot', 'subscribe-and-onevent', 'dispose', 'notificationcontroller'],
   toaster: ['props', 'toasteroffsets', 'toasterattention', 'toastermotion', 'classnames', 'cloudletprovider', 'usecloudlet', 'useoptionalcloudlet'],
   labels: ['cloudletlabels', 'announcementformatters', 'controller-messages', 'a-complete-translation'],
-  types: ['identity', 'notifications', 'description', 'progress', 'primaryaction', 'closereason', 'operations', 'snapshots', 'notificationsnapshot', 'events', 'controller', 'react'],
+  types: ['identity', 'notifications', 'description', 'progress', 'primaryaction', 'closereason', 'operations', 'snapshots', 'notificationsnapshot', 'events', 'changesource', 'controller', 'react'],
+  '/docs/agents/api/agent': ['options', 'agent', 'connect', 'subscribe', 'act', 'tools-and-calltool', 'permissions', 'registertools', 'writing-an-adapter'],
+  '/docs/agents/api/toast': ['records', 'verbs-and-permissions', 'refusals', 'changes', 'toasteragent'],
 };
+const referencePath = (key) => (key.startsWith('/') ? key : `/docs/components/toaster/api/${key}`);
 
 /** Reference: its sections, no Next steps, no sideways scrolling of the page or a table, card rows on phones, docs links land on a real id. */
 async function reference(page, base, phone, still, failures) {
   const result = {};
   const ids = new Map();
-  for (const [slug, sections] of Object.entries(REFERENCE)) {
-    await page.goto(`${base}/docs/components/toaster/api/${slug}`);
+  for (const [key, sections] of Object.entries(REFERENCE)) {
+    const path = referencePath(key);
+    const slug = key.startsWith('/') ? key.split('/').slice(2).join('-') : key;
+    await page.goto(`${base}${path}`);
     await wait(page, 600);
     await page.screenshot({ path: still.path(`full-api-${slug}`), fullPage: true });
     const layout = await page.evaluate(() => ({
@@ -956,8 +963,8 @@ async function reference(page, base, phone, still, failures) {
       scrollingTables: [...document.querySelectorAll('.docs-table')].filter((table) => table.scrollWidth > table.clientWidth + 1).length,
       tables: document.querySelectorAll('table[data-reference]').length,
       // A Prop · Type · Default · Description row: a card on phones, a grid line on wider screens.
-      rows: getComputedStyle(document.querySelector('table[data-grid="4"] tbody tr') ?? document.body).display,
-      links: [...document.querySelectorAll('article a[href^="/docs/components/toaster"], article a[href^="#"]')].map((link) => link.getAttribute('href') ?? ''),
+      rows: getComputedStyle(document.querySelector('table[data-grid="4"] tbody tr') ?? document.querySelector('table[data-grid] tbody tr') ?? document.body).display,
+      links: [...document.querySelectorAll('article a[href^="/docs/components/"], article a[href^="/docs/agents"], article a[href^="#"]')].map((link) => link.getAttribute('href') ?? ''),
       headings: [...document.querySelectorAll('article :is(h2, h3)')].map((heading) => heading.id),
     }));
     const missing = sections.filter((id) => !layout.headings.includes(id));
@@ -967,13 +974,13 @@ async function reference(page, base, phone, still, failures) {
     if (entry.overflow > 0 || entry.scrollingTables > 0) failures.push(`reference ${slug}: overflow ${entry.overflow}px, ${entry.scrollingTables} scrolling tables`);
     if (entry.tables === 0 || entry.rows !== (phone ? 'block' : 'grid')) failures.push(`reference ${slug}: ${entry.tables} tables, rows ${entry.rows}`);
     for (const href of new Set(layout.links)) {
-      const [path, hash] = href.startsWith('#') ? [`/docs/components/toaster/api/${slug}`, href.slice(1)] : href.split('#');
+      const [target, hash] = href.startsWith('#') ? [path, href.slice(1)] : href.split('#');
       if (!hash) continue;
-      if (!ids.has(path)) {
-        const html = await page.evaluate(async (url) => (await fetch(url)).text(), path);
-        ids.set(path, new Set([...html.matchAll(/ id="([^"]+)"/gu)].map((match) => match[1])));
+      if (!ids.has(target)) {
+        const html = await page.evaluate(async (url) => (await fetch(url)).text(), target);
+        ids.set(target, new Set([...html.matchAll(/ id="([^"]+)"/gu)].map((match) => match[1])));
       }
-      if (!ids.get(path).has(decodeURIComponent(hash))) entry.brokenLinks.push(href);
+      if (!ids.get(target).has(decodeURIComponent(hash))) entry.brokenLinks.push(href);
     }
     if (entry.brokenLinks.length) failures.push(`reference ${slug}: links without a target ${entry.brokenLinks.join(', ')}`);
     result[slug] = entry;
@@ -1107,9 +1114,78 @@ async function search(page, base, phone, still, failures) {
   return result;
 }
 
+/**
+ * The Agents page and its live demo: Run starts the scripted agent on the page's own Toaster, the
+ * log grows, the press that needs a person opens the Island on "Invoice ready" and the run waits;
+ * pressing "Send to client" there lets it finish with the picker and the palette changed. The page
+ * never scrolls sideways (at 375 px too), axe is clean with the Island open and at the end, and
+ * the search finds the page by the word "agent".
+ */
+async function agentsPage(page, base, phone, still, failures) {
+  const fail = (step, state) => failures.push(`agents page ${step}: ${JSON.stringify(state)}`);
+  const result = {};
+  await page.goto(`${base}/docs/agents`);
+  await wait(page, 600);
+  const card = page.locator('.agent-demo');
+  await card.scrollIntoViewIfNeeded();
+  // The live chunk arrives as the card nears the screen: the picker replaces its stand-in.
+  await card.locator('.color-picker').first().waitFor({ timeout: 10000 });
+  const state = () => page.evaluate(() => {
+    const host = [...document.querySelectorAll('.cloudlet-host')].find((element) => !element.closest('article'));
+    return {
+      status: document.querySelector('.agent-demo-status')?.textContent?.trim() ?? null,
+      lines: [...document.querySelectorAll('.agent-demo-log:not([data-sample]) .agent-demo-line')].map((line) => line.getAttribute('data-status')),
+      island: host?.getAttribute('data-state') ?? null,
+      titles: [...(host?.querySelectorAll('.cloudlet-title') ?? [])].map((title) => title.textContent?.trim() ?? ''),
+      palette: document.querySelectorAll('.agent-demo .color-palette [aria-label^="Color "]').length,
+    };
+  });
+  result.before = await state();
+  await card.getByRole('button', { name: 'Run', exact: true }).click();
+  await page.waitForFunction(() => document.querySelector('.agent-demo-status')?.textContent?.startsWith('Waiting for you'), null, { timeout: 15000 }).catch(() => {});
+  result.waiting = await state();
+  if (!result.waiting.status?.startsWith('Waiting for you') || result.waiting.lines.length < 4 || result.waiting.lines.at(-1) !== 'person') fail('waiting', result.waiting);
+  await still('agents-waiting');
+  result.axeWaiting = await axe(page);
+  // The person's press, in the Island the bridge opened.
+  const press = page.locator('.cloudlet-host').getByRole('button', { name: 'Send to client' });
+  await press.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
+  result.islandButton = await press.isVisible();
+  if (!result.islandButton) fail('island button', result.waiting);
+  else await press.click();
+  await page.waitForFunction(() => document.querySelector('.agent-demo-status')?.textContent?.startsWith('Done:'), null, { timeout: 15000 }).catch(() => {});
+  result.done = await state();
+  if (!result.done.status?.startsWith('Done:') || result.done.lines.length !== 6 || result.done.lines.includes('error') || result.done.palette !== 3) fail('done', result.done);
+  if (await card.getByRole('button', { name: 'Run again' }).count() !== 1) fail('run again', result.done);
+  await still('agents-done');
+  result.axe = await axe(page);
+  result.sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (result.sideways > 0) fail('sideways', result.sideways);
+  if (phone) {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 375, height: size.height });
+    await wait(page, 300);
+    result.sideways375 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (result.sideways375 > 0) fail('sideways at 375 px', result.sideways375);
+    await page.setViewportSize(size);
+  }
+  // Leaving the page takes the demo's notifications off the page Toaster.
+  await page.goto(`${base}/docs/installation`);
+  await wait(page, 600);
+  // The search finds the page by the word "agent".
+  await page.keyboard.press('/');
+  await wait(page, 400);
+  await page.keyboard.type('agent');
+  await wait(page, 1200);
+  result.search = (await searchState(page)).pages;
+  if (!result.search.includes('Agents')) fail('search', result.search);
+  await page.keyboard.press('Escape');
+  return result;
+}
+
 /** The output for agents is served next to the pages, as text and Markdown. */
 async function agents(page, base, failures) {
-  const files = { '/llms.txt': '# Cloudlet', '/llms-full.txt': '# Introduction', '/docs/components/toaster.md': '# Toaster', '/docs/components/color-picker.md': '# Color picker', '/docs/components/color-palette.md': '# Color palette', '/r/color-palette.json': '{', '/docs/components/toaster/accessibility.md': '# Accessibility', '/docs/components/toaster/api/toaster.md': '# Toaster props', '/r/toaster.json': '{' };
+  const files = { '/llms.txt': '# Cloudlet', '/llms-full.txt': '# Introduction', '/docs/components/toaster.md': '# Toaster', '/docs/components/color-picker.md': '# Color picker', '/docs/components/color-palette.md': '# Color palette', '/r/color-palette.json': '{', '/docs/components/toaster/accessibility.md': '# Accessibility', '/docs/components/toaster/api/toaster.md': '# Toaster props', '/r/toaster.json': '{', '/docs/agents.md': '# Agents', '/docs/agents/models.md': '# Connect a model', '/docs/agents/api/agent.md': '# createAgent', '/docs/agents/api/toast.md': '# toasterAgent' };
   const result = {};
   for (const [path, start] of Object.entries(files)) {
     result[path] = await page.evaluate(async (url) => {
@@ -1118,10 +1194,10 @@ async function agents(page, base, failures) {
     }, `${base}${path}`);
     if (result[path].status !== 200 || result[path].start !== start) failures.push(`agents ${path}: ${JSON.stringify(result[path])}`);
   }
-  // The lists for agents, the sitemap and the search index know the color picker's and the color palette's pages.
+  // The lists for agents, the sitemap and the search index know the color picker's, the color palette's and the agents' pages.
   for (const [file, mark] of [['/llms.txt', (url) => `](${url}.md)`], ['/llms-full.txt', (url) => `Source: ${url}\n`], ['/sitemap.xml', (url) => `<loc>${url}</loc>`], ['/api/search', (url) => `"${new URL(url).pathname}#`]]) {
     const text = await page.evaluate(async (url) => (await fetch(url)).text(), `${base}${file}`);
-    for (const path of [PICKER_PAGE, PALETTE_PAGE]) if (!text.includes(mark(`https://cloudlet.dev${path}`))) failures.push(`agents ${file}: no ${path}`);
+    for (const path of [PICKER_PAGE, PALETTE_PAGE, '/docs/agents', '/docs/agents/models']) if (!text.includes(mark(`https://cloudlet.dev${path}`))) failures.push(`agents ${file}: no ${path}`);
   }
   return result;
 }
@@ -1257,6 +1333,9 @@ async function run(name, scenario, base, out) {
   report.axe.searchEmpty = report.search.axeEmpty;
   report.axe.searchResults = report.search.axeResults;
   report.agents = await agents(page, base, failures);
+  report.agentsPage = await agentsPage(page, base, phone, still, failures);
+  report.axe.agentsWaiting = report.agentsPage.axeWaiting;
+  report.axe.agentsDone = report.agentsPage.axe;
   await page.goto(`${base}/docs/components/toaster`);
   await wait(page, 500);
 

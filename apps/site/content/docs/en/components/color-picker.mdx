@@ -128,6 +128,36 @@ A full `labels` object: every name and announcement in Spanish.
 
 <Example name="color-picker/labels" />
 
+## Agent
+
+`color-picker-agent.ts` connects the picker to the [agent bridge](/docs/agents), experimental for now. `useColorPickerAgent(agent, props, options)` takes the picker's props and returns them wrapped; spread them on `ColorPicker` or `ColorPickerPanel`:
+
+```tsx title="accent-agent.tsx"
+"use client";
+
+import { createAgent } from "@cloudlet/agent";
+import { useState } from "react";
+import { ColorPicker } from "@/components/ui/color-picker/color-picker";
+import { useColorPickerAgent } from "@/components/ui/color-picker/color-picker-agent";
+
+const agent = createAgent();
+
+export function AccentAgent() {
+  const [accent, setAccent] = useState("#245cdb");
+  const picker = useColorPickerAgent(agent, { color: accent, onChange: setAccent }, { name: "accent", label: "Accent color" });
+  return <ColorPicker {...picker} />;
+}
+```
+
+The picker is one `ColorPickerEntry` in the snapshot: `ref` (its name), `component: 'color-picker'`, `label`, `value` as the field shows it, `format`, `formats` and `alpha`. Its one verb is `set [color]`: hex, `rgb()`, `hsl()` or `oklch()`, written in the picker's format, without opacity unless `alpha` is on. It runs unless the bridge's `allow` says no, and answers with the color the picker shows. `ColorPickerAgentOptions` are `name` (default `color-picker`; a second picker on one agent needs its own) and `label` (default `labels.open`). `COLOR_PICKER_VERBS` is the verb's text for a model. With `agent` null or undefined the props come back as they are. Each change reaches `agent.subscribe` under the key `color`, with its source.
+
+- **The answer is what the picker shows.** A step reads the picker after React commits the app's update. An app that sets the value later, after a server answers or in a transition, reads as not taking it: `The app did not take "#ff0000": "Accent color" is still "#245cdb".` Other refusals: a color it cannot read (`… is not a color "Accent color" can read. Use hex, rgb(), hsl() or oklch().`) and wrong arguments (`"set" on "accent" takes a color.`).
+- **One author per commit.** The color adapters on one agent share who started a change: `user` through the picker, `agent` through a step, `app` otherwise. A value your app passes on in a later commit, from an effect, is `app`. React 19 may merge a deferred update of your app into the next synchronous commit; then that value is named after the person's or the step's change in the same commit.
+- **Format changed by the app.** After your app itself changes a controlled `format`, the snapshot's `value` can differ from the field in the last digit until the next change.
+- **Connecting later.** An uncontrolled picker whose `agent` goes from null to a bridge starts again from `defaultColor`.
+
+The file also exports what the palette's adapter shares with it, which you do not need to call: copies of the bridge's protocol types (`AgentEntryShape`, `AgentSignalShape`, `AgentValueShape`, `AgentPermissionShape`, `AgentStepCallShape`, `AgentStepNamesShape`, `AgentStepCheckShape`, `AgentRunContextShape`, `AgentRunOutcomeShape`, `AgentSummonOutcomeShape`, `AgentChangeShape`, `AgentVerbsShape`, `AgentComponentShape`, `AgentConnectorShape`, `ChangeSourceShape`), so the file needs no `@cloudlet/agent` import, and the helpers `colorTexts`, `writeColor`, `commitNow`, `useChangeAuthor` with `ChangeAuthor`, and `useAgentPort` with `AgentPortMethods`.
+
 ## API Reference
 
 ### Props

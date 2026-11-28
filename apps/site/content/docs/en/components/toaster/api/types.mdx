@@ -66,6 +66,7 @@ Handles and tokens are capabilities minted by the controller. They are never bui
 | `label` | `string` | — | Required, non-empty. The button text. |
 | `run` | `(context: ActionContext) => unknown` | — | Required. May return a value, nothing or a promise. While it runs the button is pending and a second press is refused; success closes the notification (`action-success`), failure keeps it with a message and allows another try. |
 | `errorMessage` | `(error: unknown) => string` | `messages.actionError` | Turns a failure into the message shown on the card. |
+| `agent` | `'allow' \| 'confirm' \| 'deny'` | `'confirm'` | What an agent may do with this command through [`@cloudlet/toast/agent`](/docs/agents/api/toast): press it, press it once a person approves, or never. |
 
 `ActionContext`, passed to `run`:
 
@@ -96,6 +97,7 @@ Following the link closes the notification with the reason `navigation`; modifie
 | `run` | `(context: FormContext) => unknown` | — | Required. Called with the values once they pass the checks; pending, success and failure work as for a command. |
 | `errorMessage` | `(error: unknown) => string` | `messages.actionError` | Turns a failure into the message under the form. |
 | `validate` | `(values: FormValues) => FormValidation` | — | Runs on submit after `required` and `maxLength`. |
+| `agent` | `'allow' \| 'confirm' \| 'deny'` | `'confirm'` | What an agent may do with this form through [`@cloudlet/toast/agent`](/docs/agents/api/toast): submit it, submit it once a person approves, or never. None of them stops an agent from filling the fields; a person can always submit. |
 
 `FormField` describes one field:
 
@@ -224,7 +226,7 @@ One notification in `ControllerSnapshot.notifications`, also passed to the [anno
 | Source | Who |
 |---|---|
 | `'user'` | A person, through the `Toaster` on screen. |
-| `'agent'` | An agent, through a step of `@cloudlet/toast/agent`. |
+| `'agent'` | An agent, through a step of `@cloudlet/toast/agent` ([Agents](/docs/agents)). |
 | `'app'` | Your code, through the controller or an operation handle. |
 | `'system'` | Cloudlet itself: a timer, the outcome of an operation, `dispose()`. |
 
