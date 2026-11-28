@@ -4,7 +4,9 @@
     "incremental": false,
     "paths": {
       "@/*": ["./src/*"],
-      "@cloudlet/toast": ["../../packages/toast/src/index.ts"]
+      "@cloudlet/toast": ["../../packages/toast/src/index.ts"],
+      "@cloudlet/toast/agent": ["../../packages/toast/src/agent.ts"],
+      "@cloudlet/agent": ["../../packages/agent/src/index.ts"]
     }
   },
   "include": ["src", "source.config.ts"]
