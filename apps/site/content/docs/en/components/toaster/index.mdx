@@ -446,7 +446,7 @@ import { useEffect } from 'react';
 
 const agent = createAgent();
 
-export function ToasterAgent() {
+export function ConnectToasterAgent() {
   const cloudlet = useCloudlet();
   useEffect(() => agent.connect(toasterAgent(cloudlet)), [cloudlet]);
   return null;
