@@ -23,7 +23,7 @@ import { AUTO_BREAKPOINT, codeText, DIRECTIONS, POSITIONS, toasterCode } from '.
 
 /** One line about the kit at the top of `/llms.txt`; the site's own description lives in the root layout. */
 export const LLMS_SUMMARY =
-  'Cloudlet is a kit of React components on interruptible springs: engines such as the Toaster ship as npm packages (`@cloudlet/toast`), simple components such as the color picker and the color palette as source through the shadcn registry (`npx shadcn@latest add @cloudlet/<item>`).';
+  'Cloudlet is a kit of React components on interruptible springs: engines such as the Toaster ship as npm packages (`@cloudlet/toast`), simple components such as the color picker and the color palette as source through the shadcn registry (`npx shadcn@latest add @cloudlet/<item>`). An experimental bridge, `@cloudlet/agent`, lets an AI agent inside an app read every component and act on it under the app\'s permission.';
 
 const fence = (lang: string, code: string, title?: string) => `\`\`\`${lang}${title ? ` title="${title}"` : ''}\n${code}\n\`\`\``;
 

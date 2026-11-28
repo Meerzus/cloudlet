@@ -121,6 +121,9 @@ try {
       // consuming it; retain all strict API/type checks from the project config.
       noUnusedLocals: false,
       noUnusedParameters: false,
+      // The model SDKs of the agent recipes ship declarations that do not compile under this
+      // project's exactOptionalPropertyTypes; Cloudlet's own code is checked from its sources.
+      skipLibCheck: true,
       paths: {
         '@cloudlet/toast': [resolve(root, 'packages/toast/src/index.ts')],
         '@cloudlet/toast/agent': [resolve(root, 'packages/toast/src/agent.ts')],

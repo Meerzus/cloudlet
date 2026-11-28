@@ -13,6 +13,13 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   too: the Island of the page and the Toaster on the scene's phones change state without motion while
   the switch is on, and move again when it is off. The note under the switch no longer says the
   Toaster only follows the system setting.
+- The docs have an Agents page, `/docs/agents`, next to Installation: what the experimental agent
+  bridge `@cloudlet/agent` is for, how each component connects, permissions and the person's part,
+  who changed what, tools for a model and WebMCP. A new Agents group in the sidebar holds Connect a
+  model (recipes for the Vercel AI SDK and the Anthropic SDK, OpenAI's JSON Schema, changes between
+  turns, a notification tool of your own) and the references of `createAgent` and `toasterAgent`.
+  The Toaster, Color picker and Color palette pages gain an Agent section, the Toaster's Types list
+  the `agent` marker of commands and forms, and `llms.txt` mentions the bridge.
 - The site no longer shows the package size: the Toaster's FAQ drops "How big is it?" (and its
   subtitle no longer promises answers about size), and the "Fits your stack" benefit says there are
   no runtime dependencies instead of a first-load figure.
