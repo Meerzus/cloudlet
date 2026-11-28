@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.1.0 — 2026-11-28
+
+The first release of the kit's agent bridge under the npm `latest` dist-tag
+(`npm install @cloudlet/agent`); the code is the one of 0.1.0-rc.1. Experimental and 0.x: the API
+may change before 1.0. An agent reads the connected Cloudlet components and acts on them under the
+app's permission, and a step with consequences waits for a person. `@cloudlet/toast/agent` (in
+`@cloudlet/toast` from 1.4.0) and the registry items' `useColorPickerAgent` and
+`useColorPaletteAgent` connect to it. Everything the bridge does is listed in this changelog under
+0.1.0-rc.1; the guide, with a live demo, is https://cloudlet.dev/docs/agents.
 
 ### Documentation
 

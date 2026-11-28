@@ -5,7 +5,7 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
-## Unreleased
+## 2026-11-28
 
 ### Website
 
@@ -25,17 +25,16 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   log of every tool call and its JSON. Its press of an unmarked action needs a person: the Island
   opens on that notification and the run waits until you press it there (or Skip). The demo's code
   loads as the card nears the screen; before that, and without JavaScript, the card shows the log
-  of a sample run.
-- The Agents page's demo now starts, sets and adds soft pastel colors of one harmony: the palette
-  holds the Analogous colors of a sky blue, and the agent turns the accent to its peach complement.
+  of a sample run. Its colors are soft pastels of one harmony: the palette holds the Analogous
+  colors of a sky blue, and the agent turns the accent to its peach complement.
 - The site no longer shows the package size: the Toaster's FAQ drops "How big is it?" (and its
   subtitle no longer promises answers about size), and the "Fits your stack" benefit says there are
   no runtime dependencies instead of a first-load figure.
 
 ### Toaster
 
-- The `toaster` item installs `@cloudlet/toast@1.4.0-rc.1`, the prerelease under the npm `next`
-  dist-tag; what changed in the package is in [its changelog](../../packages/toast/CHANGELOG.md).
+- The `toaster` item installs `@cloudlet/toast@1.4.0`; what changed in the package is in
+  [its changelog](../../packages/toast/CHANGELOG.md).
 
 ### Color picker and Color palette
 
