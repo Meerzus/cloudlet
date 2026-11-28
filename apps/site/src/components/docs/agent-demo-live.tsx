@@ -9,7 +9,8 @@ import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { useColorPaletteAgent } from '@/components/ui/color-palette/color-palette-agent';
 import { ColorPicker } from '@/components/ui/color-picker/color-picker';
 import { useColorPickerAgent } from '@/components/ui/color-picker/color-picker-agent';
-import { DEMO, DEMO_PAUSE, PERSON_NOTES, runDemoScenario, SAMPLE_LOG, type DemoLine, type PersonOutcome } from '@/lib/agent-demo';
+import { DEMO, DEMO_PAUSE, PERSON_NOTES, SAMPLE_LOG, type DemoLine, type PersonOutcome } from '@/lib/agent-demo';
+import { runDemoScenario } from '@/lib/agent-demo-script';
 import { DOCS_UI } from '@/lib/docs-ui-strings';
 import { AgentDemoFrame, StageItem } from './agent-demo';
 

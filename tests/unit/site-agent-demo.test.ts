@@ -2,7 +2,8 @@ import { createAgent, type AgentComponent, type AgentEntry } from '@cloudlet/age
 import { createCloudlet } from '../../packages/toast/src/index';
 import { describe, expect, it } from 'vitest';
 import { toasterAgent } from '../../packages/toast/src/agent';
-import { agentDemoMarkdown, DEMO, describeSnapshot, runDemoScenario, SAMPLE_LOG, SAMPLE_SUMMARY, type DemoLine } from '../../apps/site/src/lib/agent-demo';
+import { agentDemoMarkdown, DEMO, SAMPLE_LOG, SAMPLE_SUMMARY, type DemoLine } from '../../apps/site/src/lib/agent-demo';
+import { describeSnapshot, runDemoScenario } from '../../apps/site/src/lib/agent-demo-script';
 
 /**
  * The scripted agent of the Agents page against the real bridge and the real Toaster adapter: it
