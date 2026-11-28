@@ -26,6 +26,8 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   opens on that notification and the run waits until you press it there (or Skip). The demo's code
   loads as the card nears the screen; before that, and without JavaScript, the card shows the log
   of a sample run.
+- The Agents page's demo now starts, sets and adds soft pastel colors of one harmony: the palette
+  holds the Analogous colors of a sky blue, and the agent turns the accent to its peach complement.
 - The site no longer shows the package size: the Toaster's FAQ drops "How big is it?" (and its
   subtitle no longer promises answers about size), and the "Fits your stack" benefit says there are
   no runtime dependencies instead of a first-load figure.
