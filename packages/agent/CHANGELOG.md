@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.1.0 — 2026-11-28
+## 0.1.0 — 2026-11-29
 
 The first release of the kit's agent bridge under the npm `latest` dist-tag
 (`npm install @cloudlet/agent`); the code is the one of 0.1.0-rc.1. Experimental and 0.x: the API

@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.4.0 — 2026-11-28
+## 1.4.0 — 2026-11-29
 
 The stable release of 1.4.0-rc.1, published to npm as `latest` (`npm install @cloudlet/toast`); the
 code is the prerelease's. New since 1.3.0: the `reducedMotion` prop, `source` on every event and

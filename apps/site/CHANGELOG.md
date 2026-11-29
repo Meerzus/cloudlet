@@ -5,7 +5,7 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
-## 2026-11-28
+## 2026-11-29
 
 ### Website
 
