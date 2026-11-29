@@ -119,13 +119,15 @@ export function createNotificationCenter<Slot>(controller: object): Notification
   let open = false;
   let source: unknown;
   let snapshot: NotificationCenterSnapshot<Slot> = SERVER;
-  // The time of the record `add` is admitting; any other record takes the time it is admitted.
+  // The time of the record `add` is admitting; any other record takes the time it is admitted. The
+  // record's admission takes it, so a listener that shows a toast while the add commits does not.
   let stamp: number | undefined;
 
   const takes = (record: RecordState<Slot>) => arrivals.has(record) && goesToCenter(record as RecordState<unknown>);
   k.center = freeze({
     admitted(record: RecordState<Slot>) {
       arrivals.set(record, { time: stamp ?? Date.now(), order: ++arrived });
+      stamp = undefined;
       if (open) seen = arrived;
     },
     receives: (spec: NotificationSpec<Slot>, operation: boolean) => open && rule(spec.center, spec, operation),

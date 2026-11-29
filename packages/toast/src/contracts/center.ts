@@ -18,7 +18,7 @@ export interface NotificationCenterEntry<Slot = never> {
   readonly action: ActionSnapshot;
   /** The spec's `group`; null for a notification that stands alone. */
   readonly group: string | null;
-  /** Wall-clock time in milliseconds since the epoch: when the controller admitted the notification. */
+  /** Wall-clock time in milliseconds since the epoch: when the controller admitted the notification, or the `time` given to `add`. */
   readonly time: number;
   /** The notification's toast is still in the Toaster. */
   readonly toast: boolean;

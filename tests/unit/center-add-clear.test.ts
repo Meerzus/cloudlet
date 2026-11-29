@@ -143,6 +143,22 @@ describe('adding to the center', () => {
     expect(t.toaster()).toEqual([toast, later]);
   });
 
+  it('keeps its time to itself: a toast shown by a listener while the add commits takes the time it is shown', () => {
+    const t = connected();
+    const onClose = (notice: CloseNotice) => { if (notice.handle.id === 'first') t.show({ id: 'from-close', title: 'From close', description: described }); };
+    t.controller.onEvent((event) => {
+      if (event.type === 'admitted' && event.handle.id === 'backend') t.show({ id: 'from-event', title: 'From event', description: described });
+    });
+    t.add({ id: 'backend', title: 'Backend', time: 5 });
+    expect(t.entries()).toEqual([['from-event', NOW, true], ['backend', 5, false]]);
+    // An eviction's onClose runs inside the add's commit too.
+    t.center.clear();
+    t.add({ id: 'first', title: 'First', time: 10, onClose });
+    t.fill(99, 20);
+    t.add({ id: 'newest', title: 'Newest', time: 30_000_000 });
+    expect(t.entry(t.controller.getHandle('from-close')!)).toMatchObject({ time: NOW, toast: true });
+  });
+
   it('counts an added record as unseen while the center is closed, not while it is open', () => {
     const t = connected();
     t.add({ title: 'One' });
