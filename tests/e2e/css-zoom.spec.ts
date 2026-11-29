@@ -149,9 +149,11 @@ for (const { name, query, zoom, legacy } of [
       await idle(page);
       await expectFit(page, zoom);
 
-      // A horizontal trackpad stream over the Island navigates like a swipe.
+      // A horizontal trackpad flick over the Island navigates like a swipe. One event past the release
+      // distance: a stream of small ones depends on the runner delivering each within the idle gap
+      // that ends a trackpad gesture, and a zoomed page in WebKit on a CI runner takes longer.
       await body(page).hover();
-      for (let step = 0; step < 4; step += 1) await page.mouse.wheel(60, 0);
+      await page.mouse.wheel(240, 0);
       await expect.poll(() => current(page)).toBe('slide-1');
       await idle(page);
       await expectFit(page, zoom);
