@@ -230,7 +230,8 @@
   .onboarding-button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; }
   /* The system draws the checkbox in its own colours. */
   .onboarding-optout label { color: CanvasText; }
-  .onboarding-optout input { appearance: auto; -webkit-appearance: auto; width: auto; height: auto; border: 0; background: none; }
+  /* The browser's own box and size: as a grid with its mark hidden it would have no width. */
+  .onboarding-optout input { display: inline-block; appearance: auto; -webkit-appearance: auto; width: 14px; height: 14px; border: 0; background: none; }
   .onboarding-optout input::before { display: none; }
   .onboarding-optout input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; }
 }
