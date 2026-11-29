@@ -6,10 +6,17 @@ import { ColorPicker } from '@/components/ui/color-picker/color-picker';
 import { useColorPickerAgent } from '@/components/ui/color-picker/color-picker-agent';
 import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { useColorPaletteAgent } from '@/components/ui/color-palette/color-palette-agent';
+import { Onboarding, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
+import { useOnboardingAgent } from '@/components/ui/onboarding/onboarding-agent';
+
+const TOUR: readonly OnboardingStep[] = [
+  { id: 'colors', target: '[data-bridge-tour="colors"]', title: 'Your colors', body: 'The accent and the palette live here.' },
+  { id: 'finish', title: 'That is all' },
+];
 
 declare global { interface Window { cloudletAgent?: Agent } }
 
-// The installed adapters connect the installed picker and palette to the bridge from its own archive;
+// The installed adapters connect the installed picker, palette and tour to the bridge from its own archive;
 // the page hands the agent to the test through window, as an app would hand it to a model.
 export function BridgeDemo() {
   const [agent] = useState(createAgent);
@@ -17,13 +24,17 @@ export function BridgeDemo() {
   const [colors, setColors] = useState(['#ff6a3d', '#2f8f9d']);
   const picker = useColorPickerAgent(agent, { color, onChange: setColor, labels: { open: 'Bridge accent', panel: 'Bridge accent picker' } }, { name: 'accent', label: 'Accent color' });
   const palette = useColorPaletteAgent(agent, { colors, onChange: setColors, labels: { group: 'Bridge palette' } }, { name: 'palette' });
+  const [tourOpen, setTourOpen] = useState(false);
+  const tour = useOnboardingAgent(agent, { steps: TOUR, open: tourOpen, onOpenChange: setTourOpen }, { label: 'Bridge tour' });
   useEffect(() => {
     window.cloudletAgent = agent;
     return () => { delete window.cloudletAgent; };
   }, [agent]);
-  return <section>
+  return <section data-bridge-tour="colors">
     <div><ColorPicker {...picker} /> <output data-bridge-color>{color}</output></div>
     <ColorPalette {...palette} />
     <output data-bridge-palette>{colors.join(' ')}</output>
+    <output data-bridge-tour-open>{String(tourOpen)}</output>
+    <Onboarding {...tour} />
   </section>;
 }

@@ -20,12 +20,15 @@ const validateItem = ajv.getSchema('https://ui.shadcn.com/schema/registry-item.j
 const source = await readJSON('registry/registry.json');
 const candidate = await readJSON('packages/toast/package.json');
 assert(validateCatalog(source), JSON.stringify(validateCatalog.errors));
-assert.deepEqual(source.items.map((entry) => entry.name), ['toaster', 'color-picker', 'color-palette']);
+assert.deepEqual(source.items.map((entry) => entry.name), ['toaster', 'color-picker', 'color-palette', 'onboarding']);
 assert.deepEqual(source.items[0].dependencies, [`${candidate.name}@${candidate.version}`]);
 assert.equal(source.items[1].dependencies, undefined);
 // The palette brings the picker through the @cloudlet namespace (the shadcn directory), no npm dependencies.
 assert.equal(source.items[2].dependencies, undefined);
 assert.deepEqual(source.items[2].registryDependencies, ['@cloudlet/color-picker']);
+// The tour: source files only, no npm or registry dependencies.
+assert.equal(source.items[3].dependencies, undefined);
+assert.equal(source.items[3].registryDependencies, undefined);
 const result = spawnSync(process.execPath, [resolve(root, 'registry/tooling/node_modules/shadcn/dist/index.js'), 'build', 'registry/registry.json', '--output', 'registry/r'], { cwd: root, stdio: 'inherit' });
 assert.equal(result.status, 0, 'shadcn build failed');
 const item = await readJSON('registry/r/toaster.json');
@@ -78,15 +81,35 @@ const paletteAdapter = palette.files[2];
 assert(paletteAdapter.content.startsWith("'use client';"));
 assertImports(paletteAdapter, ['react', '@/components/ui/color-picker/color-picker-agent', '@/components/ui/color-picker/color', './color-palette']);
 assert(palette.files[1].content.includes('var(--ring'));
+// The tour ships the site's own files. Its component files may import React, react-dom (the portal),
+// lib/spring, their siblings and its CSS — not the adapter, so a component that imports it fails the
+// build. The adapter may import React, react-dom (flushSync), ./geometry, ./storage and types from the
+// component; neither reaches for @cloudlet/agent or the color picker.
+const onboarding = await readJSON('registry/r/onboarding.json');
+assert(validateItem(onboarding), JSON.stringify(validateItem.errors));
+assert.deepEqual(onboarding.files.map((file) => [file.path.split('/').pop(), file.type]), [['onboarding.tsx', 'registry:ui'], ['onboarding.css', 'registry:ui'], ['geometry.ts', 'registry:ui'], ['spring-channel.ts', 'registry:ui'], ['storage.ts', 'registry:ui'], ['onboarding-agent.ts', 'registry:ui'], ['spring.ts', 'registry:lib']]);
+assert.equal(onboarding.dependencies, undefined);
+assert.equal(onboarding.registryDependencies, undefined);
+const tour = onboarding.files[0].content;
+assert(tour.startsWith("'use client';"));
+assert(tour.includes("import './onboarding.css';"));
+const onboardingAdapter = onboarding.files[5];
+assert(onboardingAdapter.content.startsWith("'use client';"));
+assertImports(onboardingAdapter, ['react', 'react-dom', './geometry', './onboarding', './storage']);
+for (const file of onboarding.files.filter((entry) => !entry.path.endsWith('.css') && entry !== onboardingAdapter && !entry.path.endsWith('/lib/spring.ts'))) {
+  assertImports(file, ['react', 'react-dom', '@/lib/spring', './geometry', './spring-channel', './storage', './onboarding.css']);
+}
+assert(onboarding.files.every((file) => !/color-picker/.test(importsOf(file).join(' '))));
+assert(onboarding.files[1].content.includes('var(--ring'));
 // The catalog lists items without their source: the CLI reads `content` from `/r/<item>.json`, and the
 // shadcn registry index rejects a catalog whose files carry `content`.
-const catalog = { ...source, items: [item, picker, palette].map((entry) => ({ ...entry, files: entry.files.map(({ content, ...file }) => file) })) };
+const catalog = { ...source, items: [item, picker, palette, onboarding].map((entry) => ({ ...entry, files: entry.files.map(({ content, ...file }) => file) })) };
 assert(validateCatalog(catalog), JSON.stringify(validateCatalog.errors));
 assert(catalog.items.every((entry) => entry.files.every((file) => !('content' in file))));
 await writeFile(resolve(root, 'registry/r/registry.json'), JSON.stringify(catalog, null, 2) + '\n');
 // The site serves the built catalog at `/r/*.json`; tests/unit/site-registry.test.ts keeps the copies equal.
 await mkdir(resolve(root, 'apps/site/public/r'), { recursive: true });
-for (const name of ['registry.json', 'toaster.json', 'color-picker.json', 'color-palette.json']) await copyFile(resolve(root, `registry/r/${name}`), resolve(root, `apps/site/public/r/${name}`));
+for (const name of ['registry.json', 'toaster.json', 'color-picker.json', 'color-palette.json', 'onboarding.json']) await copyFile(resolve(root, `registry/r/${name}`), resolve(root, `apps/site/public/r/${name}`));
 const evidence = {
   date: '2026-10-16',
   shadcn: (await readJSON('registry/tooling/node_modules/shadcn/package.json')).version,
@@ -95,7 +118,7 @@ const evidence = {
     `https://ui.shadcn.com/schema/${name}.json`,
     createHash('sha256').update(await readFile(resolve(root, `registry/schema/${name}.json`))).digest('hex'),
   ]))),
-  checks: { officialCatalogSchema: 'passed', officialItemSchema: 'passed', shadcnBuild: 'passed', clientDirective: 'passed', publicRuntimeOnly: 'passed', explicitCssImports: 'passed', colorPickerFiles: 'passed', colorPickerImports: 'passed', colorPaletteFiles: 'passed', colorPaletteImports: 'passed', colorPickerAdapterImports: 'passed', colorPaletteAdapterImports: 'passed', noAgentPackageImports: 'passed' },
+  checks: { officialCatalogSchema: 'passed', officialItemSchema: 'passed', shadcnBuild: 'passed', clientDirective: 'passed', publicRuntimeOnly: 'passed', explicitCssImports: 'passed', colorPickerFiles: 'passed', colorPickerImports: 'passed', colorPaletteFiles: 'passed', colorPaletteImports: 'passed', colorPickerAdapterImports: 'passed', colorPaletteAdapterImports: 'passed', onboardingFiles: 'passed', onboardingImports: 'passed', onboardingAdapterImports: 'passed', noAgentPackageImports: 'passed' },
 };
 await mkdir(resolve(root, 'artifacts/integration/registry'), { recursive: true });
 await writeFile(resolve(root, 'artifacts/integration/registry/build.json'), JSON.stringify(evidence, null, 2) + '\n');

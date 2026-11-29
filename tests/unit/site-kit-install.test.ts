@@ -30,7 +30,8 @@ function exportsName(source: string, name: string): boolean {
 
 describe('kit install section', () => {
   it('installs every component of the kit by the namespace and by the address, as the docs write them', () => {
-    expect(registry.items.map((entry) => entry.name)).toEqual([...REGISTRY_ITEMS]);
+    // The tour is in the registry before the site lists it: its docs page and install snippet come next.
+    expect(registry.items.map((entry) => entry.name)).toEqual([...REGISTRY_ITEMS, 'onboarding']);
     expect(COMPONENTS.map((component) => component.id)).toEqual([...REGISTRY_ITEMS]);
     for (const item of REGISTRY_ITEMS) {
       expect(registryCommand(item)).toBe(`npx shadcn@latest add @cloudlet/${item}`);

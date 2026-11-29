@@ -182,7 +182,8 @@ describe('site docs tree', () => {
     expect(commands).toEqual([registryCommand('color-picker'), registryUrlCommand('color-picker'), INSTALL_COMMAND]);
     for (const item of REGISTRY_ITEMS) expect(installation, `installation: item ${item}`).toMatch(new RegExp(`^\\| \`${item}\` \\|`, 'mu'));
     const registry = JSON.parse(readFileSync(new URL('../../registry/registry.json', import.meta.url), 'utf8')) as { items: { name: string }[] };
-    expect(registry.items.map((entry) => entry.name)).toEqual([...REGISTRY_ITEMS]);
+    // The tour is in the registry before the docs list it.
+    expect(registry.items.map((entry) => entry.name)).toEqual([...REGISTRY_ITEMS, 'onboarding']);
     expect(installation).toContain('`https://cloudlet.dev/r/<item>.json`');
     expect(installation).toContain('](/docs/components/toaster#installation)');
   });
