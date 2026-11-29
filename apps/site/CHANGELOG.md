@@ -30,6 +30,10 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 - The site no longer shows the package size: the Toaster's FAQ drops "How big is it?" (and its
   subtitle no longer promises answers about size), and the "Fits your stack" benefit says there are
   no runtime dependencies instead of a first-load figure.
+- The docs search lists pages whose title holds every word of the query first, and keeps at most
+  five matching sections of a page, so a page that only mentions a word often no longer pushes the
+  page about it out of the results: "agent" finds Agents, `createAgent` and `toasterAgent` at the
+  top.
 
 ### Toaster
 
