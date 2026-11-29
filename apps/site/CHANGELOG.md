@@ -112,6 +112,16 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   `remind` in the agent's snapshot, and the Props, Labels and keyboard references. A new Remind
   example has a +6 h button that moves the record's times back, so a reminder, the checkbox and the
   end of the week can be tried without waiting.
+- A step whose target is not on the page yet waits for it instead of jumping to the centre: the pill
+  already shows the step with Next turned off (Back, Skip, Esc and ← still work), the cutout stays on
+  the previous target — or, when that has gone too, closes into a point where it was — and when the
+  target appears the cutout flies to it from there. The step's `timeout` (5000 ms by default, `0` to
+  not wait) bounds the wait; past it the step shows in the centre as before, with a development
+  warning and Next back on a step with `advanceOn`. While it waits the tour's layer carries
+  `data-pending`, and `onWaitChange` reports `{ step, for: 'target' }` when the wait starts and
+  `null` when it ends. A target that leaves the page while its step shows closes the cutout where it
+  was, not in the screen's corner, and under reduced motion the pill lands beside the new cutout
+  rather than the previous one.
 
 ## 2026-11-25
 

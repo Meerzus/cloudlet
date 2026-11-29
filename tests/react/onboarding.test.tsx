@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Onboarding, type OnboardingDuration, type OnboardingFinish, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
+import { Onboarding, type OnboardingDuration, type OnboardingFinish, type OnboardingProps, type OnboardingStep, type OnboardingWait } from '@/components/ui/onboarding/onboarding';
 
 const STEPS: readonly OnboardingStep[] = [
   { id: 'create', target: '#create', title: 'Create a project', body: 'Start here.' },
@@ -249,7 +249,8 @@ describe('Onboarding', () => {
 
   it('shows a step whose target is missing in the centre, warns in development and keeps the count', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const steps: OnboardingStep[] = [{ id: 'ghost', target: '#nowhere', title: 'Ghost' }, { id: 'two', target: '#create', title: 'Two' }];
+    // timeout: 0 does not wait for the target (waiting is covered below).
+    const steps: OnboardingStep[] = [{ id: 'ghost', target: '#nowhere', title: 'Ghost', timeout: 0 }, { id: 'two', target: '#create', title: 'Two' }];
     render(<Page><Onboarding steps={steps} defaultOpen reducedMotion /></Page>);
     await screen.findByRole('dialog', { name: 'Ghost' });
     expect(warn).toHaveBeenCalledTimes(1);
@@ -477,11 +478,332 @@ describe('Onboarding steps that wait for the target', () => {
 
   it('keeps Next when the target is not found', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    render(<Page><Onboarding steps={[{ id: 'ghost', target: '#nowhere', title: 'Ghost', advanceOn: 'click' }, { id: 'two', title: 'Two' }]} defaultOpen reducedMotion /></Page>);
+    render(<Page><Onboarding steps={[{ id: 'ghost', target: '#nowhere', title: 'Ghost', advanceOn: 'click', timeout: 0 }, { id: 'two', title: 'Two' }]} defaultOpen reducedMotion /></Page>);
     await screen.findByRole('dialog', { name: 'Ghost' });
     expect(button('Next')).toBeInTheDocument();
     key('ArrowRight');
     expect(dialog()).toHaveAccessibleName('Two');
+  });
+});
+
+describe('Onboarding steps that wait for their target to appear', () => {
+  const LATE: readonly OnboardingStep[] = [
+    { id: 'create', target: '#create', title: 'Create a project' },
+    { id: 'settings', target: '#settings', title: 'Settings live here' },
+    { id: 'done', title: 'All set' },
+  ];
+  /** Where each element stands (jsdom lays nothing out): the pill's corner tells which cutout it stands beside. */
+  const BOXES: Record<string, { x: number; y: number; width: number; height: number }> = {
+    create: { x: 100, y: 200, width: 120, height: 40 },
+    settings: { x: 400, y: 300, width: 100, height: 30 },
+  };
+  // The pill measures 0 × 0 in jsdom; under a cutout (inflated by 6 px) it stands centred, 12 px below.
+  const BESIDE_CREATE = 'translate3d(160px, 258px, 0)';
+  const BESIDE_SETTINGS = 'translate3d(450px, 348px, 0)';
+  /** The cutout around #create closed into a point at its middle (160, 220), the pill 12 px below. */
+  const AT_CREATE_POINT = 'translate3d(160px, 232px, 0)';
+
+  function Late({ create = true, settings = false, ...props }: { create?: boolean; settings?: boolean } & Partial<OnboardingProps>) {
+    return (
+      <>
+        {create ? <button id="create" type="button">New project</button> : null}
+        {settings ? <button id="settings" type="button">Settings</button> : null}
+        <Onboarding steps={LATE} defaultOpen reducedMotion {...props} />
+      </>
+    );
+  }
+
+  /** Lets the page's mutations reach the tour's watch (a microtask), then runs the frame it schedules. */
+  const settle = async (ms = 20) => {
+    await act(async () => {});
+    act(() => vi.advanceTimersByTime(ms));
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const box = BOXES[this.id] ?? { x: 0, y: 0, width: 352, height: 56 };
+      return { ...box, top: box.y, left: box.x, right: box.x + box.width, bottom: box.y + box.height, toJSON() {} } as DOMRect;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows a target that is already there at once: no data-pending, no onWaitChange', () => {
+    const onWaitChange = vi.fn();
+    render(<Late settings onWaitChange={onWaitChange} />);
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('Settings live here');
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(button('Next')).toBeEnabled();
+    expect(dialog().style.transform).toBe(BESIDE_SETTINGS);
+    act(() => vi.advanceTimersByTime(6000));
+    expect(onWaitChange).not.toHaveBeenCalled();
+  });
+
+  it('waits for a target that appears a second later: the pill shows the step, Next is off, the cutout holds, then it lands on the target', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { rerender } = render(<Late onWaitChange={onWaitChange} />);
+    button('Next').focus();
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    expect(dialog()).toHaveAccessibleName('Settings live here');
+    expect(within(dialog()).getByText('2/3')).toBeInTheDocument();
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(button('Next')).toBeDisabled();
+    // Next turned off under focus: focus moves into the pill.
+    expect(dialog()).toHaveFocus();
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'settings', for: 'target' }]]);
+    // The previous target is still on the page: the cutout stays on it.
+    expect(dimPath().match(/Z/g)).toHaveLength(2);
+    expect(dialog().style.transform).toBe(BESIDE_CREATE);
+    // → does not step over a waiting step; Next does nothing either.
+    key('ArrowRight');
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('Settings live here');
+
+    await settle(1000);
+    expect(layer()).toHaveAttribute('data-pending');
+    await act(async () => {
+      rerender(<Late settings onWaitChange={onWaitChange} />);
+    });
+    await settle();
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(button('Next')).toBeEnabled();
+    expect(dialog().style.transform).toBe(BESIDE_SETTINGS);
+    expect(dimPath().match(/Z/g)).toHaveLength(2);
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'settings', for: 'target' }], [null]]);
+    act(() => vi.advanceTimersByTime(6000));
+    expect(warn).not.toHaveBeenCalled();
+    expect(onWaitChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('closes the cutout where it is when the previous target leaves the page, not in a corner', async () => {
+    const { rerender } = render(<Late />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    expect(dialog().style.transform).toBe(BESIDE_CREATE);
+    await act(async () => {
+      rerender(<Late create={false} />);
+    });
+    await settle();
+    expect(dimPath().match(/Z/g)).toHaveLength(1);
+    expect(dialog().style.transform).toBe(AT_CREATE_POINT);
+    expect(layer()).toHaveAttribute('data-pending');
+    await act(async () => {
+      rerender(<Late create={false} settings />);
+    });
+    await settle();
+    expect(dialog().style.transform).toBe(BESIDE_SETTINGS);
+  });
+
+  it('opens on a waiting step out of the focused element and lands on the target when it appears', async () => {
+    const steps: OnboardingStep[] = [{ id: 'settings', target: '#settings', title: 'Settings live here' }];
+    function Opener({ open, settings }: { open: boolean; settings: boolean }) {
+      return (
+        <>
+          <button id="create" type="button">New project</button>
+          {settings ? <button id="settings" type="button">Settings</button> : null}
+          <Onboarding steps={steps} open={open} reducedMotion />
+        </>
+      );
+    }
+    const { rerender } = render(<Opener open={false} settings={false} />);
+    screen.getByRole('button', { name: 'New project' }).focus();
+    rerender(<Opener open settings={false} />);
+    await act(async () => {});
+    expect(layer()).toHaveAttribute('data-pending');
+    // Grown out of the focused button (inflated by 2 px) and closed into its middle, the pill beside it.
+    expect(dialog().style.transform).toBe(AT_CREATE_POINT);
+    await act(async () => {
+      rerender(<Opener open settings />);
+    });
+    await settle();
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(dialog().style.transform).toBe(BESIDE_SETTINGS);
+  });
+
+  it('shows the step in the centre when the target does not appear in time, warns, and stops waiting', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const { rerender } = render(<Late onWaitChange={onWaitChange} />);
+    fireEvent.click(button('Next'));
+    await settle(4990);
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(warn).not.toHaveBeenCalled();
+    act(() => vi.advanceTimersByTime(10));
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(button('Next')).toBeEnabled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('"settings"');
+    expect(warn.mock.calls[0]?.[0]).toContain('#settings');
+    expect(warn.mock.calls[0]?.[0]).toContain('within 5000 ms');
+    expect(dimPath().match(/Z/g)).toHaveLength(1);
+    expect(dialog().style.transform).toBe(`translate3d(${window.innerWidth / 2}px, ${window.innerHeight / 2}px, 0)`);
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'settings', for: 'target' }], [null]]);
+    // A target that turns up afterwards is no longer waited for.
+    await act(async () => {
+      rerender(<Late settings onWaitChange={onWaitChange} />);
+    });
+    await settle();
+    expect(dimPath().match(/Z/g)).toHaveLength(1);
+    expect(onWaitChange).toHaveBeenCalledTimes(2);
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('All set');
+  });
+
+  it('gives a step with advanceOn its Next back after the timeout, and takes its own timeout', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = [{ id: 'press', target: '#settings', title: 'Press Settings', advanceOn: 'click', timeout: 1500 }, { id: 'after', title: 'After' }];
+    render(<Page><Onboarding steps={steps} defaultOpen reducedMotion /></Page>);
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
+    await settle(1500);
+    expect(layer()).not.toHaveAttribute('data-pending');
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('waits for a step with advanceOn and listens on the target once it appears', async () => {
+    const steps: OnboardingStep[] = [{ id: 'press', target: '#settings', title: 'Press Settings', advanceOn: 'click' }, { id: 'after', title: 'After' }];
+    function Shell({ settings }: { settings: boolean }) {
+      return (
+        <>
+          {settings ? <button id="settings" type="button">Settings</button> : null}
+          <Onboarding steps={steps} defaultOpen reducedMotion />
+        </>
+      );
+    }
+    const { rerender } = render(<Shell settings={false} />);
+    expect(layer()).toHaveAttribute('data-pending');
+    await act(async () => {
+      rerender(<Shell settings />);
+    });
+    await settle();
+    expect(layer()).not.toHaveAttribute('data-pending');
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('does not wait with timeout: 0, as a step whose target is missing', () => {
+    const onWaitChange = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<Onboarding steps={[{ id: 'ghost', target: '#nowhere', title: 'Ghost', timeout: 0 }]} defaultOpen reducedMotion onWaitChange={onWaitChange} />);
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(button('Done')).toBeEnabled();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('is not on the page');
+    expect(dimPath().match(/Z/g)).toHaveLength(1);
+    expect(onWaitChange).not.toHaveBeenCalled();
+  });
+
+  it('goes back with Back and ←, and closes with Esc and Skip while waiting, reporting null once', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const onFinish = vi.fn();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<Late onWaitChange={onWaitChange} onFinish={onFinish} />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    fireEvent.click(button('Back'));
+    await act(async () => {});
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'settings', for: 'target' }], [null]]);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    key('ArrowLeft');
+    await act(async () => {});
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    expect(onWaitChange).toHaveBeenCalledTimes(4);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    key('Escape');
+    await act(async () => {});
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'settings' });
+    expect(onWaitChange).toHaveBeenCalledTimes(6);
+    expect(onWaitChange).toHaveBeenLastCalledWith(null);
+    // The watch and its timer went with the step: no timeout warning later.
+    act(() => vi.advanceTimersByTime(6000));
+    expect(warn).not.toHaveBeenCalled();
+    expect(onWaitChange).toHaveBeenCalledTimes(6);
+  });
+
+  it('unmounts while waiting without errors or a late timeout', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error');
+    const onWaitChange = vi.fn();
+    const { unmount } = render(<Late onWaitChange={onWaitChange} />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    unmount();
+    act(() => vi.advanceTimersByTime(6000));
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    expect(onWaitChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('scrolls a target inside a scrolling panel into view and follows the panel as it scrolls', () => {
+    const saved = Element.prototype.scrollIntoView;
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    // Below the viewport (768 px high in jsdom) inside the panel, until the panel scrolls.
+    BOXES.deep = { x: 100, y: 900, width: 120, height: 40 };
+    try {
+      render(
+        <div className="panel" style={{ overflow: 'auto', height: 200 }}>
+          <button id="deep" type="button">Deep</button>
+          <Onboarding steps={[{ id: 'deep', target: '#deep', title: 'Deep inside' }]} defaultOpen reducedMotion />
+        </div>,
+      );
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.contexts[0]).toBe(document.querySelector('#deep'));
+      // Out of view, the pill is held at the viewport's bottom margin.
+      expect(dialog().style.transform).toBe('translate3d(160px, 756px, 0)');
+      BOXES.deep = { x: 100, y: 300, width: 120, height: 40 };
+      fireEvent.scroll(document.querySelector('.panel')!);
+      // The cutout moved with the target, and the pill with it: 12 px under the cutout.
+      expect(dialog().style.transform).toBe('translate3d(160px, 358px, 0)');
+    } finally {
+      Element.prototype.scrollIntoView = saved;
+      delete BOXES.deep;
+    }
+  });
+
+  it('lets the last of several quick waiting steps win', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = ['one', 'two', 'three'].map((id) => ({ id, target: `#${id}`, title: `Step ${id}` }));
+    function Quick({ step, shown = [] }: { step: string; shown?: string[] }) {
+      return (
+        <>
+          {shown.map((id) => <button key={id} id={id} type="button">{id}</button>)}
+          <Onboarding steps={steps} defaultOpen step={step} reducedMotion onWaitChange={onWaitChange} />
+        </>
+      );
+    }
+    const { rerender } = render(<Quick step="one" />);
+    await settle(2000);
+    rerender(<Quick step="two" />);
+    await settle(2000);
+    rerender(<Quick step="three" />);
+    await act(async () => {});
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'one', for: 'target' }], [{ step: 'two', for: 'target' }], [{ step: 'three', for: 'target' }]]);
+    // The earlier steps' targets turning up and their timeouts passing change nothing.
+    await act(async () => {
+      rerender(<Quick step="three" shown={['one', 'two']} />);
+    });
+    await settle(2000);
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(warn).not.toHaveBeenCalled();
+    await act(async () => {
+      rerender(<Quick step="three" shown={['one', 'two', 'three']} />);
+    });
+    await settle();
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(onWaitChange).toHaveBeenLastCalledWith(null);
+    expect(onWaitChange).toHaveBeenCalledTimes(4);
   });
 });
 

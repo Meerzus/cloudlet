@@ -15,6 +15,7 @@ import {
   placePill,
   resolveTarget,
   roundedRectPath,
+  targetShown,
   type OnboardingPlacement,
   type OnboardingTarget,
   type PillLayout,
@@ -43,7 +44,10 @@ export type { OnboardingDuration, OnboardingRemind } from './storage';
 export interface OnboardingStep {
   /** Unique within the list; `step`, `defaultStep` and `onStepChange` speak in ids. */
   readonly id: string;
-  /** What the step points at; without one (or when it is not found) the pill stands in the centre. */
+  /**
+   * What the step points at; without one the pill stands in the centre. A target that is not on the
+   * page yet is waited for (see `timeout`); one that never shows leaves the step in the centre.
+   */
   readonly target?: OnboardingTarget;
   readonly title: string;
   readonly body?: string;
@@ -51,6 +55,22 @@ export interface OnboardingStep {
   readonly placement?: OnboardingPlacement;
   /** Go on when the person presses the target: the pill has no Next and → does nothing (a target that is not found keeps Next). */
   readonly advanceOn?: 'click';
+  /**
+   * How long, in ms, the step waits for a target that is not on the page (or not shown) when it
+   * becomes current: the pill already shows the step with Next off, the cutout holds where it was,
+   * and the target is picked up as soon as it appears. Past this the step shows in the centre, as a
+   * step without a target. `0` does not wait; `Infinity` waits as long as the step is current.
+   * Default 5000.
+   */
+  readonly timeout?: number;
+}
+
+/** What the current step is waiting for before it shows: its `target` to appear on the page. */
+export interface OnboardingWait {
+  /** Id of the waiting step. */
+  readonly step: string;
+  /** `target`: the step's target is not on the page yet. */
+  readonly for: 'before' | 'target';
 }
 
 export interface OnboardingFinish {
@@ -103,6 +123,12 @@ export interface OnboardingProps {
   readonly onStepChange?: (id: string) => void;
   /** How the person closed the tour; not called when the app closes it through `open`. */
   readonly onFinish?: (finish: OnboardingFinish) => void;
+  /**
+   * The current step starts or stops waiting: called with what it waits for when it begins, and with
+   * `null` once it shows — its target appeared, or its `timeout` ran out — or when the tour closes or
+   * moves to a step that does not wait. Not called when the tour unmounts.
+   */
+  readonly onWaitChange?: (wait: OnboardingWait | null) => void;
   /**
    * localStorage key for "show once": the tour records its first show and how it finished, and a
    * `defaultOpen` tour that was completed or skipped stays closed. An explicit `open` always shows it.
@@ -273,8 +299,14 @@ class Stage {
   private target: Element | null = null;
   /** The target's rectangle at the last measure: a scroll moves the cutout by the difference. */
   private targetRect: Rect | null = null;
-  /** Where the cutout is headed (around the target); `null` for a step without a target. */
+  /** Where the cutout is headed (around the target, or the point it closes into); `null` for a step without a target. */
   private aim: Rect | null = null;
+  /** The step waits for its target: the cutout holds on the previous target or closes where it is. */
+  private waiting = false;
+  /** The point the cutout closes into after its target went away; kept so later re-aims do not drift. */
+  private point: Rect | null = null;
+  /** The pill stands beside that point; a cutout that was already closed (a step in the centre) keeps the pill in the centre. */
+  private besidePoint = false;
   private placement: OnboardingPlacement = 'auto';
   private pillSize: Size = { width: 0, height: 0 };
   /** Where a collapsing pill shrinks to. */
@@ -328,6 +360,8 @@ class Stage {
     this.settled = null;
     this.target = null;
     this.targetRect = null;
+    this.waiting = false;
+    this.point = null;
     this.written.dim = this.written.ring = this.written.transform = this.written.width = this.written.height = '';
   }
 
@@ -343,7 +377,7 @@ class Stage {
    * frame is placed before paint; only then do the springs move. An open that interrupts a close
    * picks the shapes up where they are.
    */
-  open(origin: Element | null, target: Element | null, placement: OnboardingPlacement) {
+  open(origin: Element | null, target: Element | null, placement: OnboardingPlacement, waiting = false) {
     const parts = this.parts;
     if (!parts) return;
     clearTimeout(this.timer);
@@ -365,22 +399,20 @@ class Stage {
       if (!this.still) this.fadeText(true);
     }
     parts.root.dataset.state = 'open';
-    this.show(target, placement, false);
+    if (waiting) this.hold(placement, false);
+    else this.show(target, placement, false);
   }
 
-  /** Points the cutout at `target` (or closes it in the centre) and moves the pill next to it. */
+  /**
+   * Points the cutout at `target` (or closes it in the centre) and moves the pill next to it. From a
+   * waiting step the cutout flies on from wherever it is.
+   */
   show(target: Element | null, placement: OnboardingPlacement, changed: boolean) {
     const parts = this.parts;
     if (!parts || this.mode !== 'step') return;
     this.placement = placement;
-    if (target !== this.target) {
-      this.targetObserver?.disconnect();
-      this.target = target;
-      if (target && typeof ResizeObserver === 'function') {
-        this.targetObserver = new ResizeObserver(() => this.aimAtTarget(MOTION.shapeOpen));
-        this.targetObserver.observe(target);
-      }
-    }
+    this.waiting = false;
+    this.follow(target);
     this.viewport = viewportOf(parts.root);
     if (target) {
       const rect = rectOf(target);
@@ -395,6 +427,31 @@ class Stage {
     if (this.still && changed && typeof parts.pill.animate === 'function') {
       parts.pill.animate({ opacity: [0, 1] }, { duration: MOTION.reduced, easing: 'linear' });
     }
+  }
+
+  /**
+   * The step waits for its target. The cutout stays on the previous step's target while that is
+   * still shown, and keeps following it; otherwise it closes into a point in the middle of where it
+   * is now — not the viewport's corner a detached element measures at, nor its centre. The pill
+   * stands beside it.
+   */
+  hold(placement: OnboardingPlacement, changed: boolean) {
+    const parts = this.parts;
+    if (!parts || this.mode !== 'step') return;
+    this.placement = placement;
+    this.waiting = true;
+    if (this.target && !targetShown(this.target)) this.follow(null);
+    this.viewport = viewportOf(parts.root);
+    this.measurePill(false);
+    this.aimAtTarget(MOTION.shapeOpen);
+    if (this.still && changed && typeof parts.pill.animate === 'function') {
+      parts.pill.animate({ opacity: [0, 1] }, { duration: MOTION.reduced, easing: 'linear' });
+    }
+  }
+
+  /** Something on the page changed: a target that went away closes the cutout where it is. */
+  recheck() {
+    if (this.mode === 'step' && this.target && !this.point && !targetShown(this.target)) this.aimAtTarget(MOTION.shapeOpen);
   }
 
   /**
@@ -436,6 +493,8 @@ class Stage {
     this.targetObserver?.disconnect();
     this.targetObserver = null;
     this.target = null;
+    this.waiting = false;
+    this.point = null;
     parts.root.dataset.state = 'closing';
     this.viewport = viewportOf(parts.root);
     if (kind === 'complete') {
@@ -489,15 +548,42 @@ class Stage {
     this.hole.radius.retarget(radius, config);
   }
 
-  /** Re-measures the target and aims the cutout there (a step without a target closes it in the centre). */
+  /** Watches `target`'s size, so the cutout follows it. */
+  private follow(target: Element | null) {
+    if (target === this.target) return;
+    this.targetObserver?.disconnect();
+    this.targetObserver = null;
+    this.target = target;
+    this.point = null;
+    if (target && typeof ResizeObserver === 'function') {
+      this.targetObserver = new ResizeObserver(() => this.aimAtTarget(MOTION.shapeOpen));
+      this.targetObserver.observe(target);
+    }
+  }
+
+  /**
+   * Re-measures the target and aims the cutout there. A target that went away (removed, or hidden so
+   * it measures 0 × 0 in the corner) and a waiting step without one close the cutout into a point
+   * where it is; a step without a target closes it in the centre.
+   */
   private aimAtTarget(config: SpringConfig) {
     if (!this.parts || this.mode !== 'step') return;
     const target = this.target;
-    if (target && target.isConnected) {
+    if (target && targetShown(target)) {
       const raw = rectOf(target);
+      this.point = null;
       this.targetRect = raw;
       this.aim = inflate(raw, PADDING);
       this.aimHole(this.aim, radiusOf(target, raw) + PADDING, config);
+    } else if (target || this.waiting) {
+      if (!this.point) {
+        const hole = this.holeNow();
+        this.point = centerOf(hole);
+        this.besidePoint = hole.width >= 0.5 || hole.height >= 0.5;
+      }
+      this.targetRect = null;
+      this.aim = this.besidePoint ? this.point : null;
+      this.aimHole(this.point, 0, config);
     } else {
       this.targetRect = null;
       this.aim = null;
@@ -546,10 +632,11 @@ class Stage {
     }
   }
 
-  /** Every channel at its target, nothing moving. */
+  /** Every channel at its target, nothing moving. The cutout lands first, so the pill is steered beside where it now is. */
   private finishNow() {
+    for (const channel of Object.values(this.hole)) channel.jump(channel.target);
     this.steer();
-    for (const channel of this.channels) channel.jump(channel.target);
+    for (const channel of Object.values(this.pill)) channel.jump(channel.target);
   }
 
   private kick() {
@@ -800,6 +887,29 @@ function announcement(position: string, title: string, body: string | undefined)
     .reduce((text, part) => (text ? `${text}${/[.!?…:]$/.test(text) ? '' : '.'} ${part}` : part), '');
 }
 
+/** How long a step waits for its target by default, in ms. */
+const WAIT_TIMEOUT = 5000;
+/** The longest delay `setTimeout` keeps; a longer wait runs without a timer. */
+const MAX_DELAY = 2 ** 31 - 1;
+
+/** The step's `timeout`: the default when it is not given, `0` (no wait) for a negative or NaN one. */
+function waitLimit(step: OnboardingStep): number {
+  const limit = step.timeout ?? WAIT_TIMEOUT;
+  return Number.isNaN(limit) || limit < 0 ? 0 : limit;
+}
+
+/** The step's target, when it is on the page and shown. */
+function shownTarget(step: OnboardingStep, document: Document): Element | null {
+  const element = resolveTarget(step.target, document);
+  return element && targetShown(element) ? element : null;
+}
+
+/** Where the current step is with its target: still waiting for it, or done waiting after the timeout. */
+interface WaitGate {
+  readonly index: number;
+  readonly state: 'waiting' | 'timed-out';
+}
+
 /** The live region speaks a step this long after it shows: quick presses speak only where they stop, and the region exists before it changes (Safari's VoiceOver skips a region that changes as it appears). */
 const ANNOUNCE_DELAY = 300;
 
@@ -923,7 +1033,9 @@ export function useOnboardingReminder({ enabled, storageKey, remind, onDue }: On
  *
  * The tour opens out of the element that had focus (or the middle of the first target), Skip folds
  * it back there, Done opens the cutout past the screen. Quick presses pick the movement up where it
- * is. A step without a target, or one whose target is not found, stands in the centre. Under
+ * is. A step whose target is not on the page yet waits for it, up to the step's `timeout`: the pill
+ * shows the step with Next off, the cutout holds where it was and flies to the target once it
+ * appears. A step without a target, or one whose target never showed, stands in the centre. Under
  * reduced motion (system, `reducedMotion`, or `data-reduced-motion` on `<body>` or `<html>`) the
  * tour moves without flight and fades in 80 ms.
  *
@@ -951,6 +1063,7 @@ export function Onboarding({
   defaultStep,
   onStepChange,
   onFinish,
+  onWaitChange,
   storageKey,
   remind,
   overlay = 'dim',
@@ -1041,6 +1154,12 @@ export function Onboarding({
   };
   /** The step's target was not found: a step that waits for a press on it keeps Next instead. */
   const [missing, setMissing] = useState(false);
+  /**
+   * The current step waits for its target to appear; `generation` tells one wait from the next, so a
+   * quick Next through waiting steps restarts the watch for the last one.
+   */
+  const [wait, setWait] = useState<{ readonly step: string; readonly generation: number } | null>(null);
+  const pending = showing && wait !== null;
   const waits = step?.advanceOn === 'click' && !missing;
 
   const ids = useId();
@@ -1064,9 +1183,13 @@ export function Onboarding({
   /** How the person closed the tour; the app closing it through `open` leaves it null (a collapse). */
   const closing = useRef<'collapse' | 'complete' | null>(null);
   const shownIndex = useRef<number | null>(null);
+  /** The current step's wait for its target, kept across re-runs of the step effect that are not a step change. */
+  const gate = useRef<WaitGate | null>(null);
+  const generation = useRef(0);
   const copy = useRef<HTMLElement | null>(null);
-  const latest = useRef({ steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit });
-  latest.current = { steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit };
+  const placement = step?.placement ?? 'auto';
+  const latest = useRef({ steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit, placement, onWaitChange });
+  latest.current = { steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit, placement, onWaitChange };
   /** The last press on the page (see `pressedOutside`). */
   const press = useRef<Press | null>(null);
   /** The tour is showing as of the last commit: an unmount then returns focus. */
@@ -1108,7 +1231,6 @@ export function Onboarding({
 
   // Open, change step, close — and where focus goes each time.
   const stepKey = step?.id;
-  const placement = step?.placement ?? 'auto';
   useLayoutEffect(() => {
     const s = stage.current;
     const element = root.current;
@@ -1119,6 +1241,8 @@ export function Onboarding({
       const kind = closing.current ?? latest.current.exit;
       closing.current = null;
       shownIndex.current = null;
+      gate.current = null;
+      setWait(null);
       // Focus goes back to where it was at the opening when it is in the tour, on its target or lost
       // (the closing layer is inert); focus the app has put elsewhere stays. First, so a scroll it
       // causes is done before the collapse measures the origin.
@@ -1137,21 +1261,40 @@ export function Onboarding({
     }
     const current = latest.current.step;
     if (!current) return;
-    const resolved = resolveTarget(current.target, document);
-    if (current.target !== undefined && resolved === null && process.env.NODE_ENV !== 'production') {
-      console.warn(`Onboarding: the target of step "${current.id}" (${describeTarget(current.target)}) is not in the document; the step shows in the centre.`);
+    // The same step again (the placement or the overlay changed): a wait goes on, a timed-out one stays in the centre.
+    const kept = gate.current;
+    if (s.active && shownIndex.current === index && kept?.index === index) {
+      if (kept.state === 'waiting') s.hold(placement, false);
+      else s.show(null, placement, false);
+      return;
     }
-    setMissing(current.target !== undefined && resolved === null);
+    gate.current = null;
+    const resolved = shownTarget(current, document);
+    // A target that is not on the page yet is waited for (the watch below); with no time to wait the step shows in the centre now.
+    const waiting = current.target !== undefined && resolved === null && waitLimit(current) > 0;
+    const lost = current.target !== undefined && resolved === null && !waiting;
+    if (lost && process.env.NODE_ENV !== 'production') {
+      console.warn(`Onboarding: the target of step "${current.id}" (${describeTarget(current.target!)}) is not on the page; the step shows in the centre.`);
+    }
+    setMissing(lost);
+    if (waiting) {
+      gate.current = { index, state: 'waiting' };
+      generation.current += 1;
+      setWait({ step: current.id, generation: generation.current });
+    } else {
+      setWait(null);
+    }
     const previous = target.current;
     target.current = resolved;
     if (!s.active) {
       origin.current = focusedOutside(element) ?? pressedOutside(element, press.current);
-      s.open(origin.current, resolved, placement);
+      s.open(origin.current, resolved, placement, waiting);
       pill.current?.focus({ preventScroll: true });
     } else {
       const changed = shownIndex.current !== null && shownIndex.current !== index;
       if (changed && copy.current) s.swap(copy.current);
-      s.show(resolved, placement, changed);
+      if (waiting) s.hold(placement, changed);
+      else s.show(resolved, placement, changed);
       // Focus stays on the pressed button; it moves into the pill when it was lost, sits on a button
       // that went away or turned off, or stayed on the previous step's target.
       const active = document.activeElement;
@@ -1161,6 +1304,92 @@ export function Onboarding({
     }
     shownIndex.current = index;
   }, [showing, present, index, stepKey, placement, overlay]);
+
+  // A step waiting for its target watches the page: after each change (a mutation outside the tour, the
+  // end of a transition or an animation, a resize) it looks again on the next frame — nothing runs
+  // while the page is still. The target showing up gets the cutout, flying on from where it is; the
+  // timeout shows the step in the centre, and the step stops waiting either way.
+  const waitGeneration = showing && wait !== null ? wait.generation : null;
+  useEffect(() => {
+    const element = root.current;
+    const s = stage.current;
+    const current = latest.current.step;
+    if (waitGeneration === null || !element || !s || !current) return;
+    const document = element.ownerDocument;
+    const view = document.defaultView;
+    const at = index;
+    const limit = waitLimit(current);
+    let done = false;
+    let cancel: (() => void) | null = null;
+    const settle = (found: Element | null) => {
+      done = true;
+      gate.current = found ? null : { index: at, state: 'timed-out' };
+      target.current = found;
+      if (!found) {
+        setMissing(true);
+        if (process.env.NODE_ENV !== 'production') {
+          console.warn(`Onboarding: the target of step "${current.id}" (${describeTarget(current.target!)}) did not appear within ${limit} ms; the step shows in the centre.`);
+        }
+      }
+      s.show(found, latest.current.placement, false);
+      setWait(null);
+    };
+    const check = () => {
+      cancel = null;
+      if (done) return;
+      const found = shownTarget(current, document);
+      if (found) settle(found);
+      else s.recheck();
+    };
+    const schedule = () => {
+      if (done || cancel) return;
+      if (typeof requestAnimationFrame === 'function') {
+        const frame = requestAnimationFrame(check);
+        cancel = () => cancelAnimationFrame(frame);
+      } else {
+        const timer = setTimeout(check, 16);
+        cancel = () => clearTimeout(timer);
+      }
+    };
+    // The tour's own frames (the cutout's path, the pill) are not news about the page.
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver((records) => records.some((record) => !element.contains(record.target)) && schedule()) : null;
+    observer?.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
+    document.addEventListener('transitionend', schedule, true);
+    document.addEventListener('animationend', schedule, true);
+    view?.addEventListener('resize', schedule);
+    const timer = Number.isFinite(limit) && limit <= MAX_DELAY ? setTimeout(() => !done && settle(shownTarget(current, document)), limit) : undefined;
+    // The app's own effects may have put the target in place since the step showed.
+    schedule();
+    return () => {
+      done = true;
+      cancel?.();
+      clearTimeout(timer);
+      observer?.disconnect();
+      document.removeEventListener('transitionend', schedule, true);
+      document.removeEventListener('animationend', schedule, true);
+      view?.removeEventListener('resize', schedule);
+    };
+    // A new wait each generation; `index` belongs to it.
+  }, [waitGeneration]);
+
+  // Tell the app when the step starts and stops waiting: once per change, so a close or a step change
+  // after a wait reports `null` once and a quick Next from one waiting step to another reports the new one.
+  const waitingStep = pending ? wait.step : null;
+  const reportedWait = useRef<string | null>(null);
+  useEffect(() => {
+    if (reportedWait.current === waitingStep) return;
+    reportedWait.current = waitingStep;
+    latest.current.onWaitChange?.(waitingStep === null ? null : { step: waitingStep, for: 'target' });
+  }, [waitingStep]);
+
+  // Next turns off while the step waits: focus on it moves into the pill, as from Back on the first step.
+  useLayoutEffect(() => {
+    const element = root.current;
+    const dialog = pill.current;
+    if (!pending || !element || !dialog) return;
+    const active = element.ownerDocument.activeElement;
+    if (focusLost(element.ownerDocument) || (active !== null && active !== dialog && dialog.contains(active) && !canFocus(active))) dialog.focus({ preventScroll: true });
+  }, [pending]);
 
   // Presses on the page, so a tour opened by a button the browser did not focus can still return there.
   useEffect(() => {
@@ -1211,7 +1440,7 @@ export function Onboarding({
     setOpen(false);
   };
   const next = () => {
-    if (!open) return;
+    if (!open || pending) return;
     const following = steps[index + 1];
     if (following) setStepId(following.id);
     else finish('completed');
@@ -1220,8 +1449,8 @@ export function Onboarding({
     const previous = steps[index - 1];
     if (open && previous) setStepId(previous.id);
   };
-  const act = useRef({ next, back, finish, waits });
-  act.current = { next, back, finish, waits };
+  const act = useRef({ next, back, finish, waits, pending });
+  act.current = { next, back, finish, waits, pending };
 
   // The live region speaks the step once it has shown and the person has stopped on it.
   const spoken = step ? announcement(fill(labels.position, index + 1, steps.length), step.title, step.body) : '';
@@ -1236,14 +1465,15 @@ export function Onboarding({
   }, [showing, spoken]);
 
   // A step that waits for the target: a press on it (its own handlers run as usual) goes on.
+  // Listens once the target is there: a step still waiting for it has none yet.
   const waitsKey = waits ? stepKey : undefined;
   useEffect(() => {
     const element = target.current;
-    if (!showing || waitsKey === undefined || !element) return;
+    if (!showing || pending || waitsKey === undefined || !element) return;
     const onClick = () => act.current.next();
     element.addEventListener('click', onClick);
     return () => element.removeEventListener('click', onClick);
-  }, [showing, waitsKey]);
+  }, [showing, pending, waitsKey]);
 
   // Keys while the tour is open: → ← Esc, and Tab round the pill and the target.
   useEffect(() => {
@@ -1286,8 +1516,8 @@ export function Onboarding({
       }
       const rtl = pill.current ? document.defaultView?.getComputedStyle(pill.current).direction === 'rtl' : false;
       const forward = (event.key === 'ArrowRight') !== rtl;
-      // A step that waits for a press on its target is not stepped over from the keyboard.
-      if (forward && actions.waits) return;
+      // A step that waits for a press on its target, or for the target itself, is not stepped over from the keyboard.
+      if (forward && (actions.waits || actions.pending)) return;
       event.preventDefault();
       if (forward) actions.next();
       else actions.back();
@@ -1324,7 +1554,7 @@ export function Onboarding({
         {labels.back}
       </button>
       {waits ? null : (
-        <button type="button" className="onboarding-button onboarding-primary" tabIndex={isLive ? undefined : -1} onClick={isLive ? next : undefined}>
+        <button type="button" className="onboarding-button onboarding-primary" disabled={pending} tabIndex={isLive ? undefined : -1} onClick={isLive ? next : undefined}>
           {last ? labels.done : labels.next}
         </button>
       )}
@@ -1337,6 +1567,7 @@ export function Onboarding({
       className={`onboarding${className ? ` ${className}` : ''}`}
       popover={popoverSupported() ? 'manual' : undefined}
       data-overlay={overlay}
+      data-pending={pending ? '' : undefined}
       data-state="enter"
       inert={!showing}
       onClick={contain}

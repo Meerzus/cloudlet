@@ -199,6 +199,19 @@ export function resolveTarget(target: OnboardingTarget | undefined, root: Pick<D
   return element && element.isConnected ? element : null;
 }
 
+/**
+ * The target is there to point at: in the document, with a box of some size, and not hidden where
+ * the browser can tell (`checkVisibility` sees `visibility: hidden` and a `display: none` ancestor).
+ * An element that is in the document but not shown measures 0 × 0 at the viewport's corner.
+ */
+export function targetShown(element: Element): boolean {
+  if (!element.isConnected) return false;
+  const box = element.getBoundingClientRect();
+  if (!(box.width > 0 || box.height > 0)) return false;
+  const check = (element as Element & { checkVisibility?: (options?: object) => boolean }).checkVisibility;
+  return typeof check === 'function' ? check.call(element, { visibilityProperty: true }) : true;
+}
+
 /** How a target reads in a development warning: the selector, or what kind of reference it was. */
 export function describeTarget(target: OnboardingTarget): string {
   if (typeof target === 'string') return `selector "${target}"`;
