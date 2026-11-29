@@ -92,6 +92,12 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 - The record under `storageKey` remembers more: `lastShownAt`, written every time the tour shows,
   and `completedAt`, the first time it was completed, which a later Skip keeps. It stays
   `version: 1`, and a record written before reads as it is. Showing a tour once works as before.
+- `remind` brings a tour back: `<Onboarding defaultOpen storageKey="tour" remind={{ every: '6h',
+  for: '7d' }} />` opens on its own again once `every` has passed since it last showed, until `for`
+  has passed since it first showed. It checks at mount and when the person comes back to the tab,
+  and waits while focus is in a field or a modal dialog is open; Skip and Esc put it off until next
+  time. Opening on its own after mount calls `onOpenChange(true)`. A controlled `open` is never
+  changed, and without `remind` the tour still shows once.
 
 ## 2026-11-25
 

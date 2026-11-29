@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { renderToString } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
-import { Onboarding, type OnboardingFinish, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Onboarding, type OnboardingDuration, type OnboardingFinish, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
 
 const STEPS: readonly OnboardingStep[] = [
   { id: 'create', target: '#create', title: 'Create a project', body: 'Start here.' },
@@ -798,5 +798,215 @@ describe('Onboarding with storageKey', () => {
     localStorage.setItem('tour', JSON.stringify({ version: 1, firstShownAt: 1, outcome: 'completed', finishedAt: 2 }));
     expect(renderToString(<Onboarding steps={STEPS} defaultOpen storageKey="tour" />)).toBe('');
     expect(renderToString(<Onboarding steps={STEPS} defaultOpen />)).toBe('');
+  });
+});
+
+describe('Onboarding with remind', () => {
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  const T0 = Date.UTC(2026, 10, 29, 9);
+  const REMIND = { every: '6h', for: '7d' } as const;
+  let visibility: DocumentVisibilityState = 'visible';
+  const stored = () => JSON.parse(localStorage.getItem('tour') ?? 'null') as Record<string, unknown> | null;
+  const seed = (record: Record<string, unknown>) => localStorage.setItem('tour', JSON.stringify({ version: 1, ...record }));
+  /** The person leaves the tab and comes back at `at`. */
+  const comeBack = (at: number) => {
+    act(() => {
+      visibility = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    vi.setSystemTime(at);
+    act(() => {
+      visibility = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  };
+  const settled = () => act(async () => {});
+  const closed = () => waitFor(() => expect(layer()).toBeNull());
+
+  beforeEach(() => {
+    // Only the clock is faked: the tour's own timers (the close fade) and Testing Library's waits run as usual.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(T0);
+    visibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, 'visibilityState');
+    localStorage.clear();
+  });
+
+  it('opens at mount the first time and records the show, without onOpenChange', async () => {
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} onOpenChange={onOpenChange} /></Page>);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    await waitFor(() => expect(stored()).toEqual({ version: 1, firstShownAt: T0, lastShownAt: T0 }));
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('puts Skip off until every has passed: a mount before it stays closed, one after it opens', async () => {
+    const first = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Skip'));
+    first.unmount();
+    vi.setSystemTime(T0 + 5 * HOUR);
+    const early = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await settled();
+    expect(layer()).toBeNull();
+    early.unmount();
+    vi.setSystemTime(T0 + 6 * HOUR);
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    await waitFor(() => expect(stored()).toMatchObject({ firstShownAt: T0, lastShownAt: T0 + 6 * HOUR, outcome: 'skipped' }));
+  });
+
+  it('opens again on a return to the tab once every has passed, from the first step, with onOpenChange(true)', async () => {
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} onOpenChange={onOpenChange} /></Page>);
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Next'));
+    fireEvent.click(button('Skip'));
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    await closed();
+    comeBack(T0 + 2 * HOUR);
+    await settled();
+    expect(layer()).toBeNull();
+    comeBack(T0 + 6 * HOUR);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    expect(onOpenChange).toHaveBeenCalledTimes(2);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    await waitFor(() => expect(stored()?.lastShownAt).toBe(T0 + 6 * HOUR));
+    // The next show is every after this one.
+    fireEvent.click(button('Skip'));
+    await closed();
+    comeBack(T0 + 11 * HOUR);
+    await settled();
+    expect(layer()).toBeNull();
+    comeBack(T0 + 12 * HOUR);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    await waitFor(() => expect(stored()?.lastShownAt).toBe(T0 + 12 * HOUR));
+  });
+
+  it('listens for the return to the tab only while closed and mounted', async () => {
+    const added = vi.spyOn(document, 'addEventListener');
+    const removed = vi.spyOn(document, 'removeEventListener');
+    const listening = () => added.mock.calls.filter(([type]) => type === 'visibilitychange').length - removed.mock.calls.filter(([type]) => type === 'visibilitychange').length;
+    const { unmount } = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await screen.findByRole('dialog');
+    expect(listening()).toBe(0);
+    fireEvent.click(button('Skip'));
+    await settled();
+    expect(listening()).toBe(1);
+    unmount();
+    expect(listening()).toBe(0);
+  });
+
+  it('waits at mount while focus is in a field and opens once it leaves', async () => {
+    seed({ firstShownAt: T0, lastShownAt: T0, outcome: 'skipped', finishedAt: T0 });
+    vi.setSystemTime(T0 + 7 * HOUR);
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    render(
+      <Page>
+        <input aria-label="Name" autoFocus />
+        <Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} onOpenChange={onOpenChange} />
+      </Page>,
+    );
+    await settled();
+    expect(screen.getByRole('textbox', { name: 'Name' })).toHaveFocus();
+    expect(layer()).toBeNull();
+    act(() => screen.getByRole('textbox', { name: 'Name' }).blur());
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    // Opened after mount, so the app hears of it.
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+  });
+
+  it('waits on a return to the tab while focus is in a field, not on a checkbox', async () => {
+    seed({ firstShownAt: T0, lastShownAt: T0 });
+    vi.setSystemTime(T0 + HOUR);
+    render(
+      <Page>
+        <textarea aria-label="Notes" />
+        <input type="checkbox" aria-label="Agree" />
+        <Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} />
+      </Page>,
+    );
+    await settled();
+    expect(layer()).toBeNull();
+    act(() => screen.getByRole('textbox', { name: 'Notes' }).focus());
+    comeBack(T0 + 7 * HOUR);
+    await settled();
+    expect(layer()).toBeNull();
+    // Focus moves from the field to a checkbox: the wait is over.
+    act(() => screen.getByRole('checkbox', { name: 'Agree' }).focus());
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('waits while a modal dialog is open and opens once it closes', async () => {
+    // jsdom has no showModal, so `:modal` matches nothing there; the page's query answers with the dialog instead.
+    const modal = document.createElement('dialog');
+    document.body.append(modal);
+    let isModal = true;
+    const query = document.querySelector.bind(document);
+    vi.spyOn(document, 'querySelector').mockImplementation(((selector: string) => (selector === ':modal' ? (isModal ? modal : null) : query(selector))) as typeof document.querySelector);
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await settled();
+    expect(layer()).toBeNull();
+    isModal = false;
+    act(() => {
+      modal.dispatchEvent(new Event('close'));
+    });
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    modal.remove();
+  });
+
+  it('does not open once for has passed or after the person declined', async () => {
+    seed({ firstShownAt: T0, lastShownAt: T0 + 6 * DAY + 20 * HOUR });
+    vi.setSystemTime(T0 + 7 * DAY);
+    const ended = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await settled();
+    expect(layer()).toBeNull();
+    comeBack(T0 + 8 * DAY);
+    await settled();
+    expect(layer()).toBeNull();
+    ended.unmount();
+    vi.setSystemTime(T0);
+    seed({ firstShownAt: T0 - DAY, lastShownAt: T0 - DAY, dismissedAt: T0 - DAY });
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await settled();
+    expect(layer()).toBeNull();
+  });
+
+  it('leaves a controlled open alone', async () => {
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    render(<Page><Onboarding steps={STEPS} open={false} defaultOpen reducedMotion storageKey="tour" remind={REMIND} onOpenChange={onOpenChange} /></Page>);
+    await settled();
+    comeBack(T0 + DAY);
+    await settled();
+    expect(layer()).toBeNull();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(stored()).toBeNull();
+  });
+
+  it('warns in development without storageKey or with a duration it cannot read, and falls back', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const keyless = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion remind={REMIND} /></Page>);
+    // Without memory the tour opens at every mount, as it does without remind.
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('remind needs storageKey'));
+    keyless.unmount();
+    warn.mockClear();
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={{ every: 'soon' as OnboardingDuration, for: -1 }} /></Page>);
+    await screen.findByRole('dialog');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('remind.every ("soon")'));
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('remind.for (-1)'));
+    fireEvent.click(button('Skip'));
+    await closed();
+    // The defaults stand in: every 6 h.
+    comeBack(T0 + 5 * HOUR);
+    await settled();
+    expect(layer()).toBeNull();
+    comeBack(T0 + 6 * HOUR);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 });

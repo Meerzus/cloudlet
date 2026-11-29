@@ -22,10 +22,11 @@ import {
   type Size,
 } from './geometry';
 import { SPRING_STEP, SpringChannel } from './spring-channel';
-import { isFinished, localStore, markFinished, markShown, readRecord, writeRecord } from './storage';
+import { isFinished, isRemindDue, localStore, markFinished, markShown, readRecord, resolveRemind, writeRecord, type OnboardingRemind } from './storage';
 import './onboarding.css';
 
 export type { OnboardingPlacement, OnboardingTarget } from './geometry';
+export type { OnboardingDuration, OnboardingRemind } from './storage';
 
 export interface OnboardingStep {
   /** Unique within the list; `step`, `defaultStep` and `onStepChange` speak in ids. */
@@ -74,7 +75,11 @@ export interface OnboardingProps {
   readonly open?: boolean;
   /** Whether the tour opens on its own after mount (uncontrolled). */
   readonly defaultOpen?: boolean;
-  /** Called when the person closes the tour (Done, Skip, Esc); not when the app closes it through `open`. */
+  /**
+   * Called when the person closes the tour (Done, Skip, Esc), and with `true` when a `remind` tour
+   * opens on its own after mount; not when the app closes it through `open`, nor for the opening at
+   * mount, which is the `defaultOpen` state.
+   */
   readonly onOpenChange?: (open: boolean) => void;
   /** Id of the current step (controlled). */
   readonly step?: string;
@@ -88,6 +93,15 @@ export interface OnboardingProps {
    * `defaultOpen` tour that was completed or skipped stays closed. An explicit `open` always shows it.
    */
   readonly storageKey?: string;
+  /**
+   * Bring the tour back: instead of showing once, a `defaultOpen` tour with `storageKey` opens on its
+   * own again once `every` (default `'6h'`) has passed since it last showed, until `for` (default
+   * `'7d'`) has passed since it first showed. It checks at mount and when the person comes back to
+   * the tab, and waits while focus is in a field or a modal dialog is open. Skip and Esc put it off
+   * until next time. Durations are ms or a number and a unit: `'90s'`, `'30m'`, `'6h'`, `'7d'`, `'2w'`.
+   * Needs `storageKey`; a controlled `open` is never changed.
+   */
+  readonly remind?: OnboardingRemind;
   /** `dim` (default) darkens the page around a cutout; `none` leaves the page bright with a ring on the target. */
   readonly overlay?: 'dim' | 'none';
   /**
@@ -773,6 +787,107 @@ function announcement(position: string, title: string, body: string | undefined)
 /** The live region speaks a step this long after it shows: quick presses speak only where they stop, and the region exists before it changes (Safari's VoiceOver skips a region that changes as it appears). */
 const ANNOUNCE_DELAY = 300;
 
+// --- Reminders ------------------------------------------------------------------------------------
+
+/** Inputs that do not take typing: pressing or picking them is not being in the middle of something. */
+const NOT_TYPED = new Set([...PRESS_INPUTS, 'radio', 'range']);
+
+/** Focus is where the person types: a text input, a `textarea`, a `select` or an editable region. */
+function typing(element: Element | null): boolean {
+  if (!element) return false;
+  if (element.closest('[contenteditable]:not([contenteditable="false"])')) return true;
+  if (element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) return true;
+  return element instanceof HTMLInputElement && !NOT_TYPED.has(element.type);
+}
+
+/** A modal dialog (or a fullscreen element) is open; a browser without `:modal` is taken as having none. */
+function modalOpen(document: Document): boolean {
+  try {
+    return document.querySelector(':modal') !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** The person is in the middle of something a tour must not jump over: typing in a field or inside a modal dialog. */
+function busy(document: Document): boolean {
+  return typing(document.activeElement) || modalOpen(document);
+}
+
+export interface OnboardingReminderOptions {
+  /** Check and listen; `false` while the tour is open or the app controls it. */
+  readonly enabled: boolean;
+  /** Where the tour's record is; without it nothing happens. */
+  readonly storageKey: string | undefined;
+  /** The reminder schedule; without it nothing happens. */
+  readonly remind: OnboardingRemind | undefined;
+  /**
+   * The tour should open now. `initial`: decided by the first check after mount, so it is the tour's
+   * starting state rather than news; later ones come from a return to the tab or the end of a wait.
+   */
+  readonly onDue: (due: { readonly initial: boolean }) => void;
+}
+
+/**
+ * When a tour with reminders should open on its own. The first time it is enabled it checks at once;
+ * from then on, while enabled, it checks again each time the tab becomes visible. A check finds the
+ * reminder due (`isRemindDue` on the stored record) and the person not busy — focus in a field or a
+ * modal dialog open — and calls `onDue`. While busy it waits: the check runs again when focus leaves
+ * the field (`focusout`) or a dialog closes (`close`, caught on the way down), as well as on the next
+ * return to the tab. There is no timer: the tour never jumps out in the middle of work.
+ */
+export function useOnboardingReminder({ enabled, storageKey, remind, onDue }: OnboardingReminderOptions): void {
+  const schedule = remind !== undefined && storageKey !== undefined ? resolveRemind(remind) : null;
+  const every = schedule?.every;
+  const span = schedule?.for;
+  const due = useRef(onDue);
+  useLayoutEffect(() => {
+    due.current = onDue;
+  });
+  /** The first enabled check has not run yet. */
+  const first = useRef(true);
+  /** Due, but the person was busy: the next focusout or dialog close checks again. */
+  const waiting = useRef(false);
+
+  useEffect(() => {
+    if (!enabled || storageKey === undefined || every === undefined || span === undefined) return;
+    const document = window.document;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = (initial: boolean) => {
+      waiting.current = false;
+      if (!isRemindDue(readRecord(localStore(), storageKey), { every, for: span }, Date.now())) return;
+      if (busy(document)) {
+        waiting.current = true;
+        return;
+      }
+      due.current({ initial });
+    };
+    // Focus has not landed yet while focusout runs, and a closing dialog hands focus back after it closes.
+    const later = () => {
+      if (!waiting.current) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => check(false), 0);
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') check(false);
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    document.addEventListener('focusout', later);
+    // `close` does not bubble; a capturing listener on the document still sees every dialog's.
+    document.addEventListener('close', later, true);
+    if (first.current) {
+      first.current = false;
+      check(true);
+    }
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      document.removeEventListener('focusout', later);
+      document.removeEventListener('close', later, true);
+    };
+  }, [enabled, storageKey, every, span]);
+}
+
 // --- Component ------------------------------------------------------------------------------------
 
 /**
@@ -796,7 +911,9 @@ const ANNOUNCE_DELAY = 300;
  * where the browser does not focus a pressed button. The app closing it through `open` folds it back,
  * or opens it away like Done with `exit="complete"`. A step with `advanceOn: 'click'` goes on when
  * the target is pressed. With `storageKey` the tour remembers that it was completed or skipped and
- * does not open on its own again.
+ * does not open on its own again; with `remind` as well it opens on its own again every so often for
+ * a while — at mount or when the person comes back to the tab, never while they type in a field or
+ * have a modal dialog open.
  *
  * Renders into `<body>` in the top layer (`popover="manual"`; `position: fixed` where popovers are
  * missing), nothing on the server. Styles: onboarding.css, imported here (`--onboarding-*`).
@@ -811,6 +928,7 @@ export function Onboarding({
   onStepChange,
   onFinish,
   storageKey,
+  remind,
   overlay = 'dim',
   exit = 'collapse',
   labels: partial,
@@ -819,7 +937,9 @@ export function Onboarding({
 }: OnboardingProps) {
   const labels = { ...DEFAULT_LABELS, ...partial };
   const initialStep = defaultStep ?? steps[0]?.id ?? '';
-  const [open, setOpen, setOwnOpen] = useControllable(openProp, defaultOpen, onOpenChange);
+  /** The tour opens on its own when a reminder is due rather than once: it starts closed and asks the schedule. */
+  const reminds = openProp === undefined && defaultOpen && storageKey !== undefined && remind !== undefined;
+  const [open, setOpen, setOwnOpen] = useControllable(openProp, defaultOpen && !reminds, onOpenChange);
   const [stepId, setStepId, setOwnStep] = useControllable(stepProp, initialStep, onStepChange);
   const found = steps.findIndex((item) => item.id === stepId);
   const index = found === -1 ? 0 : found;
@@ -827,13 +947,46 @@ export function Onboarding({
   const last = index === steps.length - 1;
 
   // Nothing renders on the server or in the hydration pass; the tour decides after mount. A tour
-  // that would open on its own stays closed when its record says it was already finished.
+  // that would open on its own stays closed when its record says it was already finished; one with
+  // `remind` is opened by the reminder below instead.
   const [mounted, setMounted] = useState(false);
   useEffect(() => {
-    if (storageKey !== undefined && openProp === undefined && defaultOpen && isFinished(readRecord(localStore(), storageKey))) setOwnOpen(false);
+    if (!reminds && storageKey !== undefined && openProp === undefined && defaultOpen && isFinished(readRecord(localStore(), storageKey))) setOwnOpen(false);
     setMounted(true);
     // Decided once, at mount.
   }, []);
+
+  // Reminders: due at mount, the tour simply starts open; later it opens as the app would open it,
+  // reporting `onOpenChange(true)`, and an uncontrolled step starts over.
+  useOnboardingReminder({
+    enabled: reminds && !open,
+    storageKey,
+    remind,
+    onDue: ({ initial }) => {
+      if (initial) {
+        setOwnOpen(true);
+        return;
+      }
+      if (stepProp === undefined) setOwnStep(initialStep);
+      setOpen(true);
+    },
+  });
+
+  const remindEvery = remind?.every;
+  const remindFor = remind?.for;
+  const remindGiven = remind !== undefined;
+  const keyGiven = storageKey !== undefined;
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production' || !remindGiven) return;
+    if (!keyGiven) {
+      console.warn('Onboarding: remind needs storageKey to remember when the tour showed; without it the tour does not remind.');
+      return;
+    }
+    const given: OnboardingRemind = { ...(remindEvery === undefined ? {} : { every: remindEvery }), ...(remindFor === undefined ? {} : { for: remindFor }) };
+    for (const field of resolveRemind(given).invalid) {
+      console.warn(`Onboarding: remind.${field} (${JSON.stringify(given[field])}) is not a positive duration such as '6h' or '7d'; the default is used.`);
+    }
+  }, [remindGiven, keyGiven, remindEvery, remindFor]);
   const showing = mounted && open && step !== undefined;
   // The layer stays while it closes: `exiting` holds it until the stage has settled.
   const [wasShowing, setWasShowing] = useState(showing);
