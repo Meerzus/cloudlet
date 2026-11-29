@@ -74,10 +74,14 @@ describe('the install section on the kit landing', () => {
     expect(view.active().querySelector('.color-palette')).not.toBeNull();
     // The others stay in place for the height, out of reach.
     const hidden = [...view.container.querySelectorAll<HTMLElement>('.ki-snippet:not([data-active])')];
-    expect(hidden).toHaveLength(2);
+    expect(hidden).toHaveLength(3);
     for (const snippet of hidden) expect(snippet.hasAttribute('inert')).toBe(true);
     act(() => view.byLabel('Color picker').click());
     expect(view.active().querySelector('.color-picker')).not.toBeNull();
+    act(() => view.byLabel('Onboarding').click());
+    expect(view.byLabel(`Copy command: ${registryUrlCommand('onboarding')}`)).toBeDefined();
+    expect(view.active().textContent).toContain('<Onboarding steps={steps} open={open} onOpenChange={setOpen} />');
+    expect(view.active().textContent).toContain('Start tour');
   });
 });
 

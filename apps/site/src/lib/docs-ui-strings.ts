@@ -72,6 +72,18 @@ export const DOCS_UI = {
     value: 'Colors from onChange',
     codeTitle: 'ColorPalette',
   },
+  onboardingPreview: {
+    settings: 'Onboarding settings',
+    overlay: 'Overlay',
+    advance: 'First step',
+    app: 'Example app',
+    search: 'Search',
+    newProject: 'New project',
+    appSettings: 'Settings',
+    start: 'Start tour',
+    finish: 'onFinish',
+    codeTitle: 'Onboarding',
+  },
   styleEditor: {
     stage: 'Live preview',
     region: 'Style editor notifications',

@@ -9,6 +9,7 @@
     "components/toaster/index",
     "components/color-picker",
     "components/color-palette",
+    "components/onboarding",
     "---Toaster guides---",
     "components/toaster/notifications",
     "components/toaster/operations",

@@ -22,6 +22,7 @@ const SPEC_ORDER = [
   `${TOASTER}/index`,
   'components/color-picker',
   'components/color-palette',
+  'components/onboarding',
   '---Toaster guides---',
   `${TOASTER}/notifications`,
   `${TOASTER}/operations`,
@@ -98,7 +99,7 @@ describe('site docs tree', () => {
 
   it('lists only component pages under Components', () => {
     const group = meta.pages.slice(meta.pages.indexOf('---Components---') + 1, meta.pages.indexOf('---Toaster guides---'));
-    expect(group).toEqual([`${TOASTER}/index`, 'components/color-picker', 'components/color-palette']);
+    expect(group).toEqual([`${TOASTER}/index`, 'components/color-picker', 'components/color-palette', 'components/onboarding']);
   });
 
   it('has the notification Guides written, with Run blocks', () => {
@@ -170,7 +171,7 @@ describe('site docs tree', () => {
 
   it("has the kit's Introduction and Installation, with commands in the forms of site.ts", () => {
     const intro = frontmatter('index').body;
-    for (const link of ['/docs/components/toaster', '/docs/components/color-picker', '/docs/components/color-palette', '/docs/installation']) {
+    for (const link of ['/docs/components/toaster', '/docs/components/color-picker', '/docs/components/color-palette', '/docs/components/onboarding', '/docs/installation']) {
       expect(intro, `index: link to ${link}`).toContain(`](${link})`);
     }
     // The Markdown of every page and llms.txt are said once, for the whole docs, here.
@@ -182,8 +183,7 @@ describe('site docs tree', () => {
     expect(commands).toEqual([registryCommand('color-picker'), registryUrlCommand('color-picker'), INSTALL_COMMAND]);
     for (const item of REGISTRY_ITEMS) expect(installation, `installation: item ${item}`).toMatch(new RegExp(`^\\| \`${item}\` \\|`, 'mu'));
     const registry = JSON.parse(readFileSync(new URL('../../registry/registry.json', import.meta.url), 'utf8')) as { items: { name: string }[] };
-    // The tour is in the registry before the docs list it.
-    expect(registry.items.map((entry) => entry.name)).toEqual([...REGISTRY_ITEMS, 'onboarding']);
+    expect(registry.items.map((entry) => entry.name)).toEqual([...REGISTRY_ITEMS]);
     expect(installation).toContain('`https://cloudlet.dev/r/<item>.json`');
     expect(installation).toContain('](/docs/components/toaster#installation)');
   });
@@ -228,7 +228,7 @@ describe('site docs tree', () => {
   });
 
   it('gives every component an Agent section before its API Reference, linking to the Agents page', () => {
-    for (const page of [`${TOASTER}/index`, 'components/color-picker', 'components/color-palette']) {
+    for (const page of [`${TOASTER}/index`, 'components/color-picker', 'components/color-palette', 'components/onboarding']) {
       const { body } = frontmatter(page);
       const headings = [...body.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
       expect(headings.indexOf('Agent'), `${page}: ## Agent`).toBe(headings.indexOf('API Reference') - 1);

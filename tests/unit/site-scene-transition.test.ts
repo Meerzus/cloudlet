@@ -16,7 +16,8 @@ describe('scene transitions', () => {
   it('gives every component of the kit a landing its scene opens, with no work of its own', () => {
     for (const component of COMPONENTS) {
       expect(SCENE_LANDINGS[component.id]).toBe(component.path);
-      expect(sceneOf(component.path)).toBe(component.id);
+      // A component without a landing yet points at its docs page, which is no scene.
+      expect(sceneOf(component.path)).toBe(component.path.startsWith('/docs/') ? null : component.id);
     }
   });
 
@@ -30,7 +31,7 @@ describe('scene transitions', () => {
   });
 
   it('is no scene for the kit page, the docs, the frame or anything else', () => {
-    for (const href of ['/', '/#faq', '/docs', '/docs/components/toaster', '/toaster/frame', '/nope']) {
+    for (const href of ['/', '/#faq', '/docs', '/docs/components/toaster', '/docs/components/onboarding', '/toaster/frame', '/nope']) {
       expect(sceneOf(href)).toBeNull();
     }
   });

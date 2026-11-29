@@ -52,6 +52,25 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   treats it like any other text it cannot read, instead of sending `#NaNNaNNaN` to `onChange`, and the
   palette keeps such a string as written. Ordinary colors parse as before.
 
+### Onboarding
+
+- New registry item `onboarding` (`npx shadcn@latest add @cloudlet/onboarding`): a product tour that
+  dims the page around a cutout springing from target to target as one shape, with a dark pill
+  beside it that carries the step's title, text, count and Back, Next, Done and Skip. Steps are data
+  (a selector, a ref or a function for the target, or none for a step in the centre); `open`,
+  `step`, `onOpenChange` and `onFinish` with the reason; → ← and Esc, focus kept in the pill and
+  returned after, each step announced; `advanceOn: "click"` for a step that goes on when the target
+  is pressed; `overlay="none"` for a ring on a bright page; `storageKey` to show a tour once.
+  Reduced motion, forced colors and reduced transparency have calm equivalents. Nothing goes into
+  `package.json`.
+- `useOnboardingAgent` in the same item connects the tour to the experimental agent bridge: the
+  snapshot reads whether it is open, the step it shows and every step's title and text; the verbs
+  `start`, `next`, `back`, `go` and `close` never move past a step that waits for the person.
+- The docs have its page, `/docs/components/onboarding`, with a live Preview over a small app and
+  examples without dimming, with a controlled step, shown once and with steps in the centre.
+  Onboarding joins the header's Components panel, the footers, the docs' Introduction and
+  Installation, `llms.txt`, and the switch of the install section and the FAQ on the kit's page.
+
 ## 2026-11-25
 
 ### Website

@@ -2,6 +2,10 @@ import type { ComponentType } from 'react';
 import { BrandForm } from './color-palette/form';
 import { OklchPalette } from './color-palette/oklch';
 import { TranslucentPalette } from './color-palette/opacity';
+import { CenteredSteps } from './onboarding/centered';
+import { ControlledStep } from './onboarding/controlled';
+import { RingTour } from './onboarding/no-overlay';
+import { ShowOnce } from './onboarding/show-once';
 import { SavedFormat } from './color-picker/format';
 import { SpanishPicker } from './color-picker/labels';
 import { HexOnly } from './color-picker/one-format';
@@ -24,4 +28,8 @@ export const EXAMPLES: Readonly<Record<string, ComponentType>> = {
   'color-picker/opacity': WithOpacity,
   'color-picker/panel': InlinePanel,
   'color-picker/swatch': AccentVariable,
+  'onboarding/centered': CenteredSteps,
+  'onboarding/controlled': ControlledStep,
+  'onboarding/no-overlay': RingTour,
+  'onboarding/show-once': ShowOnce,
 };
