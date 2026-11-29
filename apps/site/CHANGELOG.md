@@ -162,6 +162,10 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   `advanceOn`, `onWaitChange` and `labels.waiting` in the references, and what a screen reader hears
   while a step waits. Two new examples: Menu, where pressing File opens a menu and the next step
   lands on its item, and Waiting, with a target that appears a moment later and one that never does.
+- A step with `advanceOn` moves on once the event has reached the page's own handlers, not in the
+  middle of them: with a real press the next step's `before` ran before the target's own `onClick`,
+  so a File button that toggles its menu closed the menu that `before` had just opened, and the next
+  step waited out its `timeout` in the centre. The registry item carries the change.
 
 ## 2026-11-25
 

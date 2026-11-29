@@ -25,6 +25,11 @@ const dialog = () => screen.getByRole('dialog');
 const layer = () => document.querySelector<HTMLElement>('.onboarding');
 const button = (name: string) => within(dialog()).getByRole('button', { name });
 const dimPath = () => document.querySelector('.onboarding-dim')?.getAttribute('d') ?? '';
+/** A step with `advanceOn` moves on in a task of its own, once the event has reached every listener. */
+const passed = () => act(async () => {
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(0);
+  else await new Promise((resolve) => setTimeout(resolve, 0));
+});
 
 describe('Onboarding', () => {
   it('renders nothing while closed and opens on its own with defaultOpen', async () => {
@@ -455,12 +460,18 @@ describe('Onboarding steps that wait for the target', () => {
     expect(dialog()).toHaveAccessibleName('Press New project');
     fireEvent.click(screen.getByRole('button', { name: 'New project' }));
     expect(onCreate).toHaveBeenCalledTimes(1);
+    // Not while the press is still reaching the page's own listeners.
+    await act(async () => {});
+    expect(dialog()).toHaveAccessibleName('Press New project');
+    await passed();
     expect(dialog()).toHaveAccessibleName('Now search');
     // The previous target no longer moves the tour.
     fireEvent.click(screen.getByRole('button', { name: 'New project' }));
+    await passed();
     expect(dialog()).toHaveAccessibleName('Now search');
     // A press inside the target counts too; on the last step it completes.
     fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await passed();
     expect(onFinish).toHaveBeenCalledWith({ reason: 'completed', step: 'search' });
   });
 
@@ -473,6 +484,7 @@ describe('Onboarding steps that wait for the target', () => {
     );
     await screen.findByRole('dialog', { name: 'Open the card' });
     fireEvent.click(screen.getByRole('button', { name: 'Open card' }));
+    await passed();
     expect(dialog()).toHaveAccessibleName('After');
   });
 
@@ -501,14 +513,18 @@ describe('Onboarding steps that wait for the target', () => {
     const field = screen.getByRole('textbox', { name: 'Project name' });
     // A press is not the step's event.
     fireEvent.click(field);
+    await passed();
     expect(dialog()).toHaveAccessibleName('Name it');
     fireEvent.input(field, { target: { value: 'Ac' } });
     expect(when).toHaveBeenCalledTimes(1);
+    await passed();
     expect(dialog()).toHaveAccessibleName('Name it');
     fireEvent.input(field, { target: { value: 'Acme' } });
+    await passed();
     expect(dialog()).toHaveAccessibleName('After');
     // The field no longer moves the tour once the step has gone.
     fireEvent.input(field, { target: { value: 'Acme 2' } });
+    await passed();
     expect(when).toHaveBeenCalledTimes(2);
     expect(onFinish).not.toHaveBeenCalled();
   });
@@ -525,6 +541,7 @@ describe('Onboarding steps that wait for the target', () => {
     );
     await screen.findByRole('dialog', { name: 'Pick a plan' });
     fireEvent.click(screen.getByRole('radio', { name: 'Pro' }));
+    await passed();
     expect(dialog()).toHaveAccessibleName('After');
   });
 
@@ -539,8 +556,10 @@ describe('Onboarding steps that wait for the target', () => {
     await screen.findByRole('dialog', { name: 'Create one' });
     const projects = document.getElementById('projects')!;
     act(() => { projects.dispatchEvent(new CustomEvent('project-created', { detail: { id: '' } })); });
+    await passed();
     expect(onFinish).not.toHaveBeenCalled();
     act(() => { projects.dispatchEvent(new CustomEvent('project-created', { detail: { id: 'p1' } })); });
+    await passed();
     expect(onFinish).toHaveBeenCalledWith({ reason: 'completed', step: 'create' });
   });
 
@@ -560,9 +579,11 @@ describe('Onboarding steps that wait for the target', () => {
     await screen.findByRole('dialog', { name: 'Name it' });
     const field = screen.getByRole('textbox', { name: 'Project name' });
     fireEvent.input(field, { target: { value: 'boom' } });
+    await passed();
     expect(dialog()).toHaveAccessibleName('Name it');
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('advanceOn "when" of step "name" threw'), expect.any(Error));
     fireEvent.input(field, { target: { value: 'ok' } });
+    await passed();
     expect(dialog()).toHaveAccessibleName('After');
   });
 
@@ -848,6 +869,7 @@ describe('Onboarding steps that wait for their target to appear', () => {
     await settle();
     expect(layer()).not.toHaveAttribute('data-pending');
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await passed();
     expect(dialog()).toHaveAccessibleName('After');
   });
 
@@ -1500,6 +1522,7 @@ describe('Onboarding focus and announcements', () => {
     const create = screen.getByRole('button', { name: 'New project' });
     create.focus();
     fireEvent.click(create);
+    await passed();
     expect(dialog()).toHaveAccessibleName('Search');
     expect(dialog()).toHaveFocus();
   });

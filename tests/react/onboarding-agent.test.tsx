@@ -62,6 +62,11 @@ const errorOf = async (agent: Agent, action: string, args: unknown[] = []) => {
   return result.ok ? undefined : result.error.message;
 };
 const entry = (agent: Agent) => agent.snapshot()[0];
+/** A step with `advanceOn` moves on in a task of its own, once the event has reached every listener. */
+const passed = () => act(async () => {
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(0);
+  else await new Promise((resolve) => setTimeout(resolve, 0));
+});
 const recorder = (agent: Agent) => {
   const changes: AgentChange[] = [];
   agent.subscribe((delivered) => { changes.push(...delivered); });
@@ -184,6 +189,7 @@ describe('useOnboardingAgent', () => {
 
     // The person presses the target: the tour goes on, and the agent may continue.
     fireEvent.click(screen.getByRole('button', { name: 'Invite' }));
+    await passed();
     expect(entry(agent)?.step).toBe('done');
     expect((await run(agent, 'next')).ok).toBe(true);
   });
@@ -695,6 +701,7 @@ describe('useOnboardingAgent with steps that wait', () => {
     expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
     expect(await errorOf(agent, 'next')).toMatch(/waits for the person to act on what it points at/);
     fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    await passed();
     expect(entry(agent)?.step).toBe('done');
   });
 

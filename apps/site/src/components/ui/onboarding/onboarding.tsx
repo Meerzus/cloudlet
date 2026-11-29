@@ -1649,7 +1649,10 @@ export function Onboarding({
   // A step that waits for the person: a press on its target, or its `advanceOn` event there that
   // `when` lets through, goes on (the target's own handlers run as usual). Listens once the target is
   // there: a step still waiting for it has none yet. `when` is read when the event comes, so a new
-  // function on every render does not re-attach the listener.
+  // function on every render does not re-attach the listener. The tour moves on once the event has
+  // reached every listener: a browser renders between listeners of a real press, so moving on at
+  // once would run the next step's `before` before the app's own handler — a File button that
+  // toggles its menu would close the menu that `before` just opened.
   const advance = step?.advanceOn;
   const advanceEvent = advance === undefined ? undefined : advance === 'click' ? 'click' : advance.event;
   const waitsKey = waits ? stepKey : undefined;
@@ -1672,10 +1675,14 @@ export function Onboarding({
         }
         if (!pass) return;
       }
-      act.current.next();
+      if (moving === undefined) moving = setTimeout(() => act.current.next(), 0);
     };
+    let moving: ReturnType<typeof setTimeout> | undefined;
     element.addEventListener(advanceEvent, onEvent);
-    return () => element.removeEventListener(advanceEvent, onEvent);
+    return () => {
+      clearTimeout(moving);
+      element.removeEventListener(advanceEvent, onEvent);
+    };
   }, [showing, pending, waitsKey, advanceEvent]);
 
   // Keys while the tour is open: → ← Esc, and Tab round the pill and the target.
