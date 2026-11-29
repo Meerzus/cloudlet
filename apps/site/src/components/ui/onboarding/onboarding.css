@@ -120,6 +120,18 @@
   font: 400 0.6875rem/1 var(--onboarding-mono);
   font-variant-numeric: tabular-nums;
 }
+/*
+ * A step that waits for its before or its target: the count pulses softly (PULSE in onboarding.tsx keeps
+ * the same cycle and low point to ease it back when the wait ends). Only the live text; the outgoing copy keeps still.
+ */
+.onboarding-sizer .onboarding-count { transition: opacity 160ms ease-out; }
+.onboarding[data-pending] .onboarding-sizer .onboarding-count { animation: onboarding-pulse 1200ms cubic-bezier(0.37, 0, 0.63, 1) infinite; }
+@keyframes onboarding-pulse {
+  50% { opacity: 0.45; }
+}
+/* Reduced motion: no pulse, the count stays dimmed while the step waits. */
+.onboarding[data-motion='reduced'] .onboarding-sizer .onboarding-count { transition-duration: 80ms; transition-timing-function: linear; }
+.onboarding[data-motion='reduced'][data-pending] .onboarding-sizer .onboarding-count { animation: none; opacity: 0.6; }
 .onboarding-body { margin: 4px 0 0; color: var(--onboarding-muted); text-wrap: pretty; }
 /* The outgoing copy of the text during a blur swap. */
 .onboarding-leaving { position: absolute; top: 0; left: 0; pointer-events: none; }
@@ -209,6 +221,7 @@
 @media (prefers-reduced-motion: reduce) {
   .onboarding-scrim,
   .onboarding-pill { transition-duration: 80ms; transition-timing-function: linear; }
+  .onboarding[data-pending] .onboarding-sizer .onboarding-count { animation: none; opacity: 0.6; }
   .onboarding-button,
   .onboarding-optout input,
   .onboarding-optout input::before { transition: none; }
@@ -225,6 +238,8 @@
   .onboarding-pill { background: Canvas; color: CanvasText; box-shadow: none; outline: 1px solid CanvasText; outline-offset: -1px; }
   .onboarding-count,
   .onboarding-body { color: CanvasText; }
+  /* A waiting step: the count in the system's grey, solid, with no pulse ([data-motion], always set, outranks the reduced rule). */
+  .onboarding[data-motion][data-pending] .onboarding-sizer .onboarding-count { animation: none; opacity: 1; color: GrayText; }
   .onboarding-button { background: ButtonFace; color: ButtonText; outline: 1px solid ButtonText; outline-offset: -1px; }
   .onboarding-button:disabled { color: GrayText; outline-color: GrayText; opacity: 1; }
   .onboarding-button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; }

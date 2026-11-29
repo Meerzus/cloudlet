@@ -132,6 +132,11 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   and the step goes on to its target; a rejection caused by the aborted signal is not. A `before`
   that returns nothing, with its target already there, shows the step at once. New type
   `OnboardingBeforeContext`.
+- A waiting step looks and sounds like one: the count in the pill pulses softly (still and dimmed
+  under reduced motion, in the system's grey in forced colours) and eases back to full when the step
+  shows, the pill is `aria-busy`, and the live region says "Step 3 of 5. Title. Loading…" until the
+  step shows, then the whole step as before. A step that shows within the announcement's delay is
+  spoken whole, with no loading words first. New label `labels.waiting` (`"Loading…"`).
 
 ## 2026-11-25
 

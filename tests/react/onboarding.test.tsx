@@ -654,6 +654,58 @@ describe('Onboarding steps that wait for their target to appear', () => {
     expect(dialog()).toHaveAccessibleName('All set');
   });
 
+  it('marks the pill busy and speaks the waiting step as loading, then the whole step once it shows', async () => {
+    const { rerender } = render(<Late />);
+    expect(dialog()).not.toHaveAttribute('aria-busy');
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    expect(dialog()).toHaveAttribute('aria-busy', 'true');
+    expect(announcer()).toHaveTextContent(/^$/);
+    act(() => vi.advanceTimersByTime(300));
+    expect(announcer()).toHaveTextContent(/^Step 2 of 3\. Settings live here\. Loading…$/);
+    await settle(1000);
+    expect(announcer()).toHaveTextContent(/^Step 2 of 3\. Settings live here\. Loading…$/);
+    await act(async () => {
+      rerender(<Late settings />);
+    });
+    await settle();
+    expect(dialog()).not.toHaveAttribute('aria-busy');
+    expect(announcer()).toHaveTextContent(/^Step 2 of 3\. Settings live here$/);
+  });
+
+  it('speaks a step that shows before the delay whole, with no loading words first', async () => {
+    const { rerender } = render(<Late />);
+    fireEvent.click(button('Next'));
+    await settle(100);
+    await act(async () => {
+      rerender(<Late settings />);
+    });
+    await settle();
+    expect(dialog()).not.toHaveAttribute('aria-busy');
+    expect(announcer()).toHaveTextContent(/^$/);
+    act(() => vi.advanceTimersByTime(300));
+    expect(announcer()).toHaveTextContent(/^Step 2 of 3\. Settings live here$/);
+  });
+
+  it('takes the loading words from labels.waiting', async () => {
+    render(<Late labels={{ waiting: 'Wird geladen…', position: 'Schritt {n} von {total}' }} />);
+    fireEvent.click(button('Next'));
+    await settle(300);
+    expect(announcer()).toHaveTextContent(/^Schritt 2 von 3\. Settings live here\. Wird geladen…$/);
+  });
+
+  it('speaks the whole step and drops aria-busy when the wait times out', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = [{ id: 'ghost', target: '#nowhere', title: 'Ghost', body: 'It never came.', timeout: 1000 }];
+    render(<Onboarding steps={steps} defaultOpen reducedMotion />);
+    await settle(300);
+    expect(dialog()).toHaveAttribute('aria-busy', 'true');
+    expect(announcer()).toHaveTextContent(/^Step 1 of 1\. Ghost\. Loading…$/);
+    await settle(700);
+    expect(dialog()).not.toHaveAttribute('aria-busy');
+    expect(announcer()).toHaveTextContent(/^Step 1 of 1\. Ghost\. It never came\.$/);
+  });
+
   it('gives a step with advanceOn its Next back after the timeout, and takes its own timeout', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const steps: OnboardingStep[] = [{ id: 'press', target: '#settings', title: 'Press Settings', advanceOn: 'click', timeout: 1500 }, { id: 'after', title: 'After' }];

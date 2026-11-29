@@ -108,6 +108,8 @@ export interface OnboardingLabels {
   readonly counter: string;
   /** Spoken before the step's title and text when a step shows: "Step 2 of 5". */
   readonly position: string;
+  /** Spoken in place of the step's text while the step waits for its `before` or its target: "Step 2 of 5. Title. Loading…". */
+  readonly waiting: string;
   /** The checkbox a `remind` tour shows once it has been completed: checked, the tour stops opening on its own. */
   readonly dontShowAgain: string;
 }
@@ -119,6 +121,7 @@ export const DEFAULT_LABELS: OnboardingLabels = {
   skip: 'Skip',
   counter: '{n}/{total}',
   position: 'Step {n} of {total}',
+  waiting: 'Loading…',
   dontShowAgain: "Don't show again",
 };
 
@@ -949,6 +952,14 @@ function warnBefore(step: OnboardingStep, signal: AbortSignal, error: unknown) {
 /** The live region speaks a step this long after it shows: quick presses speak only where they stop, and the region exists before it changes (Safari's VoiceOver skips a region that changes as it appears). */
 const ANNOUNCE_DELAY = 300;
 
+/** The count's pulse while a step waits (onboarding.css, `onboarding-pulse`): its cycle in ms and its lowest opacity. */
+const PULSE = { cycle: 1200, low: 0.45, settle: 240 } as const;
+
+/** The pulse's opacity this long after it started: a cosine from 1 down to `low` and back, as the CSS keyframes ease it. */
+function pulseOpacity(elapsed: number): number {
+  return 1 - ((1 - PULSE.low) * (1 - Math.cos((2 * Math.PI * elapsed) / PULSE.cycle))) / 2;
+}
+
 // --- Reminders ------------------------------------------------------------------------------------
 
 /** Inputs that do not take typing: pressing or picking them is not being in the middle of something. */
@@ -1215,6 +1226,7 @@ export function Onboarding({
   const leaving = useRef<HTMLDivElement>(null);
   const buttons = useRef<HTMLDivElement>(null);
   const live = useRef<HTMLDivElement>(null);
+  const count = useRef<HTMLSpanElement>(null);
   const origin = useRef<Element | null>(null);
   /** The element the current step points at, as resolved when it showed. */
   const target = useRef<Element | null>(null);
@@ -1571,17 +1583,50 @@ export function Onboarding({
   const act = useRef({ next, back, finish, waits, pending });
   act.current = { next, back, finish, waits, pending };
 
-  // The live region speaks the step once it has shown and the person has stopped on it.
-  const spoken = step ? announcement(fill(labels.position, index + 1, steps.length), step.title, step.body) : '';
+  // The live region speaks the step once the person has stopped on it: while the step waits, its place,
+  // its title and `labels.waiting`; once it shows, the whole step. A step that shows before the delay
+  // is spoken whole at the delay, with no waiting words first.
+  const position = step ? fill(labels.position, index + 1, steps.length) : '';
+  const spoken = step ? announcement(position, step.title, step.body) : '';
+  const speech = step ? (pending ? announcement(position, step.title, labels.waiting) : spoken) : '';
+  const said = useRef(false);
+  const saying = useRef(speech);
+  saying.current = speech;
   useEffect(() => {
     const region = live.current;
+    said.current = false;
     if (!showing || !region) return;
     region.textContent = '';
     const timer = setTimeout(() => {
-      region.textContent = spoken;
+      said.current = true;
+      region.textContent = saying.current;
     }, ANNOUNCE_DELAY);
     return () => clearTimeout(timer);
   }, [showing, spoken]);
+  // The wait ends after the step was spoken as waiting: the whole step now. Runs after the effect above, which resets `said` on a new step.
+  useEffect(() => {
+    const region = live.current;
+    if (said.current && region && region.textContent !== speech) region.textContent = speech;
+  }, [speech]);
+
+  // The count pulses while the step waits (onboarding.css). When the wait ends the pulse is gone at
+  // once, so the count eases from the opacity it had back to full instead of snapping. A count that did
+  // not pulse (reduced motion, forced colours, the app's own styles) has nothing to ease.
+  const pulseSince = useRef<number | null>(null);
+  useLayoutEffect(() => {
+    const element = count.current;
+    if (pending) {
+      const pulsing = element !== null && element.ownerDocument.defaultView?.getComputedStyle(element).animationName === 'onboarding-pulse';
+      pulseSince.current = pulsing ? now() : null;
+      return;
+    }
+    const since = pulseSince.current;
+    pulseSince.current = null;
+    if (since === null || !element || typeof element.animate !== 'function') return;
+    const opacity = pulseOpacity(now() - since);
+    if (opacity > 0.98) return;
+    element.animate({ opacity: [opacity, 1] }, { duration: (PULSE.settle * (1 - opacity)) / (1 - PULSE.low), easing: 'ease-out' });
+  }, [pending]);
 
   // A step that waits for the target: a press on it (its own handlers run as usual) goes on.
   // Listens once the target is there: a step still waiting for it has none yet.
@@ -1699,12 +1744,12 @@ export function Onboarding({
         <path ref={halo} className="onboarding-halo" />
         <path ref={ring} className="onboarding-ring" />
       </svg>
-      <div ref={pill} className="onboarding-pill" role="dialog" aria-modal="false" aria-labelledby={titleId} aria-describedby={step.body ? bodyId : undefined} tabIndex={-1}>
+      <div ref={pill} className="onboarding-pill" role="dialog" aria-modal="false" aria-busy={pending ? true : undefined} aria-labelledby={titleId} aria-describedby={step.body ? bodyId : undefined} tabIndex={-1}>
         <div ref={sizer} className="onboarding-sizer">
           <div ref={text} className="onboarding-text">
             <div className="onboarding-head">
               <span id={titleId} className="onboarding-title">{step.title}</span>
-              <span className="onboarding-count">{counter}</span>
+              <span ref={count} className="onboarding-count">{counter}</span>
             </div>
             {step.body ? <p id={bodyId} className="onboarding-body">{step.body}</p> : null}
           </div>
