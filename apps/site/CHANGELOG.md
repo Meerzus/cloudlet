@@ -5,6 +5,15 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
+## Unreleased
+
+### Color picker and Color palette
+
+- A color whose hue does not reduce to a finite number, such as `hsl(1e309 100% 50%)`, `hsl(1e308turn
+  100% 50%)` or an `oklch()` with an infinite hue or chroma, no longer parses: the picker's value field
+  treats it like any other text it cannot read, instead of sending `#NaNNaNNaN` to `onChange`, and the
+  palette keeps such a string as written. Ordinary colors parse as before.
+
 ## 2026-11-29
 
 ### Website
