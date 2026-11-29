@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -804,6 +804,406 @@ describe('Onboarding steps that wait for their target to appear', () => {
     expect(layer()).not.toHaveAttribute('data-pending');
     expect(onWaitChange).toHaveBeenLastCalledWith(null);
     expect(onWaitChange).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('Onboarding steps that get ready with before', () => {
+  /** A promise the test settles by hand. */
+  function deferred() {
+    let resolve!: () => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<void>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+  type Before = NonNullable<OnboardingStep['before']>;
+  const BOXES: Record<string, { x: number; y: number; width: number; height: number }> = {
+    create: { x: 100, y: 200, width: 120, height: 40 },
+    item: { x: 400, y: 300, width: 100, height: 30 },
+  };
+  const BESIDE_CREATE = 'translate3d(160px, 258px, 0)';
+  const BESIDE_ITEM = 'translate3d(450px, 348px, 0)';
+  const CENTRE = () => `translate3d(${window.innerWidth / 2}px, ${window.innerHeight / 2}px, 0)`;
+
+  /** #create is always there; #item (a menu entry) only while `menu` is set. */
+  function Menu({ before, menu = false, timeout, ...props }: { before: Before; menu?: boolean; timeout?: number } & Partial<OnboardingProps>) {
+    const steps: OnboardingStep[] = [
+      { id: 'create', target: '#create', title: 'Create a project' },
+      { id: 'item', target: '#item', title: 'Pick an item', before, ...(timeout === undefined ? {} : { timeout }) },
+      { id: 'done', title: 'All set' },
+    ];
+    return (
+      <>
+        <button id="create" type="button">New project</button>
+        {menu ? <button id="item" type="button">Item</button> : null}
+        <Onboarding steps={steps} defaultOpen reducedMotion {...props} />
+      </>
+    );
+  }
+
+  const settle = async (ms = 20) => {
+    await act(async () => {});
+    act(() => vi.advanceTimersByTime(ms));
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const box = BOXES[this.id] ?? { x: 0, y: 0, width: 352, height: 56 };
+      return { ...box, top: box.y, left: box.x, right: box.x + box.width, bottom: box.y + box.height, toJSON() {} } as DOMRect;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('waits for the promise before returns, then for the target, then shows the step on it', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ready = deferred();
+    const before = vi.fn<Before>(() => ready.promise);
+    const { rerender } = render(<Menu before={before} onWaitChange={onWaitChange} />);
+    expect(before).not.toHaveBeenCalled();
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    expect(before).toHaveBeenCalledTimes(1);
+    const { signal } = before.mock.calls[0]![0];
+    expect(signal.aborted).toBe(false);
+    expect(dialog()).toHaveAccessibleName('Pick an item');
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(button('Next')).toBeDisabled();
+    expect(dialog().style.transform).toBe(BESIDE_CREATE);
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'item', for: 'before' }]]);
+    // The menu entry turning up while before runs is not picked up yet: the step waits for before first.
+    await act(async () => {
+      rerender(<Menu before={before} onWaitChange={onWaitChange} menu />);
+    });
+    await settle();
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(dialog().style.transform).toBe(BESIDE_CREATE);
+    await act(async () => {
+      rerender(<Menu before={before} onWaitChange={onWaitChange} />);
+    });
+    // before settles with the entry not there yet: the step waits for its target.
+    await act(async () => ready.resolve());
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'item', for: 'before' }], [{ step: 'item', for: 'target' }]]);
+    await act(async () => {
+      rerender(<Menu before={before} onWaitChange={onWaitChange} menu />);
+    });
+    await settle();
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(button('Next')).toBeEnabled();
+    expect(dialog().style.transform).toBe(BESIDE_ITEM);
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'item', for: 'before' }], [{ step: 'item', for: 'target' }], [null]]);
+    // The step is still current: its signal is live until it goes.
+    expect(signal.aborted).toBe(false);
+    fireEvent.click(button('Next'));
+    expect(signal.aborted).toBe(true);
+    act(() => vi.advanceTimersByTime(6000));
+    expect(warn).not.toHaveBeenCalled();
+    expect(before).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows the step on its target as soon as before settles when the target is there by then', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const ready = deferred();
+    const { rerender } = render(<Menu before={() => ready.promise} onWaitChange={onWaitChange} />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    await act(async () => {
+      rerender(<Menu before={() => ready.promise} onWaitChange={onWaitChange} menu />);
+    });
+    await act(async () => ready.resolve());
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(dialog().style.transform).toBe(BESIDE_ITEM);
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'item', for: 'before' }], [null]]);
+  });
+
+  it('does not wait for a before that returns nothing when the target is there: no data-pending, no onWaitChange', () => {
+    const onWaitChange = vi.fn();
+    const before = vi.fn<Before>(() => {});
+    render(<Menu before={before} onWaitChange={onWaitChange} menu />);
+    fireEvent.click(button('Next'));
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(button('Next')).toBeEnabled();
+    expect(dialog().style.transform).toBe(BESIDE_ITEM);
+    // Its signal still goes with the step.
+    fireEvent.click(button('Back'));
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(true);
+    expect(onWaitChange).not.toHaveBeenCalled();
+  });
+
+  it('calls before for the step the tour opens on, and once under StrictMode', async () => {
+    const before = vi.fn<Before>(() => {});
+    const steps: OnboardingStep[] = [{ id: 'first', title: 'First', before }];
+    const { unmount } = render(<StrictMode><Onboarding steps={steps} defaultOpen reducedMotion /></StrictMode>);
+    await act(async () => {});
+    expect(dialog()).toHaveAccessibleName('First');
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(false);
+    unmount();
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(true);
+  });
+
+  it('keeps Next off while before runs; Back aborts the signal, shows the previous step, and a late result changes nothing', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const ready = deferred();
+    const before = vi.fn<Before>(() => ready.promise);
+    const { rerender } = render(<Menu before={before} onWaitChange={onWaitChange} />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    fireEvent.click(button('Next'));
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('Pick an item');
+    fireEvent.click(button('Back'));
+    await act(async () => {});
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(true);
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(dialog().style.transform).toBe(BESIDE_CREATE);
+    await act(async () => {
+      rerender(<Menu before={before} onWaitChange={onWaitChange} menu />);
+    });
+    await act(async () => ready.resolve());
+    await settle();
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    expect(dialog().style.transform).toBe(BESIDE_CREATE);
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'item', for: 'before' }], [null]]);
+    // Coming back to the step calls its before again, with a fresh signal.
+    fireEvent.click(button('Next'));
+    expect(before).toHaveBeenCalledTimes(2);
+    expect(before.mock.calls[1]![0].signal.aborted).toBe(false);
+  });
+
+  it('aborts the signal on Skip and on Esc while before runs, and finishes as usual', async () => {
+    const onFinish = vi.fn<(finish: OnboardingFinish) => void>();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const opened = vi.fn();
+    // An app that honours the signal: the menu opens after 300 ms unless the step went first.
+    const before = vi.fn<Before>(({ signal }) => new Promise<void>((resolve) => {
+      setTimeout(() => {
+        if (!signal.aborted) opened();
+        resolve();
+      }, 300);
+    }));
+    for (const close of [() => fireEvent.click(button('Skip')), () => key('Escape')]) {
+      onFinish.mockClear();
+      const { unmount } = render(<Menu before={before} onFinish={onFinish} />);
+      fireEvent.click(button('Next'));
+      await act(async () => {});
+      close();
+      await act(async () => {});
+      expect(before.mock.lastCall![0].signal.aborted).toBe(true);
+      expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'item' });
+      await settle(400);
+      expect(opened).not.toHaveBeenCalled();
+      unmount();
+    }
+    act(() => vi.advanceTimersByTime(6000));
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('aborts the signal when the app closes the tour through open, and calls before again when it reopens', async () => {
+    const before = vi.fn<Before>(() => new Promise<void>(() => {}));
+    const steps: OnboardingStep[] = [{ id: 'only', title: 'Only', before }];
+    const { rerender } = render(<Onboarding steps={steps} open reducedMotion />);
+    await act(async () => {});
+    expect(before).toHaveBeenCalledTimes(1);
+    rerender(<Onboarding steps={steps} open={false} reducedMotion />);
+    await act(async () => {});
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(true);
+    rerender(<Onboarding steps={steps} open reducedMotion />);
+    await act(async () => {});
+    expect(before).toHaveBeenCalledTimes(2);
+    expect(before.mock.calls[1]![0].signal.aborted).toBe(false);
+  });
+
+  it('aborts the signal on unmount without React warnings, and a late result changes nothing', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error');
+    const onWaitChange = vi.fn();
+    const ready = deferred();
+    const before = vi.fn<Before>(() => ready.promise);
+    const { unmount } = render(<Menu before={before} onWaitChange={onWaitChange} />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    unmount();
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(true);
+    await act(async () => ready.resolve());
+    act(() => vi.advanceTimersByTime(6000));
+    expect(warn).not.toHaveBeenCalled();
+    expect(error).not.toHaveBeenCalled();
+    expect(onWaitChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('warns with the step id when before throws or rejects, and goes on to wait for the target', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const ready = deferred();
+    const { rerender, unmount } = render(<Menu before={() => ready.promise} onWaitChange={onWaitChange} />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    const failure = new Error('menu failed');
+    await act(async () => ready.reject(failure));
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('"item"');
+    expect(warn.mock.calls[0]?.[1]).toBe(failure);
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(onWaitChange).toHaveBeenLastCalledWith({ step: 'item', for: 'target' });
+    await act(async () => {
+      rerender(<Menu before={() => ready.promise} onWaitChange={onWaitChange} menu />);
+    });
+    await settle();
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(dialog().style.transform).toBe(BESIDE_ITEM);
+    unmount();
+
+    warn.mockClear();
+    render(<Menu before={() => {
+      throw new Error('no menu');
+    }} />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('"item"');
+    expect(dialog()).toHaveAccessibleName('Pick an item');
+    expect(layer()).toHaveAttribute('data-pending');
+  });
+
+  it('does not warn about an AbortError the aborted signal caused', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    // Rejects the way fetch does when its signal aborts.
+    const before: Before = ({ signal }) => new Promise<void>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason));
+    });
+    render(<Menu before={before} />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    fireEvent.click(button('Back'));
+    await act(async () => {});
+    act(() => vi.advanceTimersByTime(6000));
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('shows the step in the centre when its timeout runs out in the middle of before, and aborts the signal', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ready = deferred();
+    const before = vi.fn<Before>(() => ready.promise);
+    const { rerender } = render(<Menu before={before} timeout={1000} onWaitChange={onWaitChange} />);
+    fireEvent.click(button('Next'));
+    await settle(990);
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(false);
+    act(() => vi.advanceTimersByTime(10));
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(true);
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(button('Next')).toBeEnabled();
+    expect(dialog().style.transform).toBe(CENTRE());
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('"item"');
+    expect(warn.mock.calls[0]?.[0]).toContain('within 1000 ms');
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'item', for: 'before' }], [null]]);
+    // The late result and a target turning up afterwards change nothing.
+    await act(async () => {
+      rerender(<Menu before={before} timeout={1000} onWaitChange={onWaitChange} menu />);
+    });
+    await act(async () => ready.resolve());
+    await settle();
+    expect(dialog().style.transform).toBe(CENTRE());
+    expect(onWaitChange).toHaveBeenCalledTimes(2);
+  });
+
+  it('counts the timeout from the start of the step across before and the target', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const ready = deferred();
+    render(<Menu before={() => ready.promise} timeout={1000} />);
+    fireEvent.click(button('Next'));
+    await settle(600);
+    await act(async () => ready.resolve());
+    expect(layer()).toHaveAttribute('data-pending');
+    act(() => vi.advanceTimersByTime(390));
+    expect(layer()).toHaveAttribute('data-pending');
+    act(() => vi.advanceTimersByTime(10));
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('#item');
+  });
+
+  it('does not wait for before with timeout: 0, and still aborts its signal when the step goes', async () => {
+    const onWaitChange = vi.fn();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const before = vi.fn<Before>(() => new Promise<void>(() => {}));
+    render(<Menu before={before} timeout={0} onWaitChange={onWaitChange} />);
+    fireEvent.click(button('Next'));
+    await act(async () => {});
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(dialog().style.transform).toBe(CENTRE());
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(false);
+    fireEvent.click(button('Next'));
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(true);
+    expect(onWaitChange).not.toHaveBeenCalled();
+  });
+
+  it('runs before when a controlled step moves to it, not again when only the placement or the overlay changes', async () => {
+    const before = vi.fn<Before>(() => {});
+    function Controlled({ step, overlay = 'dim' }: { step: string; overlay?: 'dim' | 'none' }) {
+      const steps: OnboardingStep[] = [{ id: 'one', title: 'One' }, { id: 'two', title: 'Two', before }];
+      return <Onboarding steps={steps} defaultOpen step={step} overlay={overlay} reducedMotion />;
+    }
+    const { rerender } = render(<Controlled step="one" />);
+    await act(async () => {});
+    expect(before).not.toHaveBeenCalled();
+    rerender(<Controlled step="two" />);
+    await act(async () => {});
+    expect(before).toHaveBeenCalledTimes(1);
+    rerender(<Controlled step="two" overlay="none" />);
+    await act(async () => {});
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(before.mock.calls[0]![0].signal.aborted).toBe(false);
+  });
+
+  it('lets the last of several quick steps with before run, the earlier ones aborted', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const pending = { one: deferred(), two: deferred(), three: deferred() };
+    const calls: Record<string, AbortSignal> = {};
+    const steps: OnboardingStep[] = (['one', 'two', 'three'] as const).map((id) => ({
+      id,
+      title: `Step ${id}`,
+      before: ({ signal }) => {
+        calls[id] = signal;
+        return pending[id].promise;
+      },
+    }));
+    function Quick({ step }: { step: string }) {
+      return <Onboarding steps={steps} defaultOpen step={step} reducedMotion onWaitChange={onWaitChange} />;
+    }
+    const { rerender } = render(<Quick step="one" />);
+    await act(async () => {});
+    rerender(<Quick step="two" />);
+    await act(async () => {});
+    rerender(<Quick step="three" />);
+    await act(async () => {});
+    expect(calls.one?.aborted).toBe(true);
+    expect(calls.two?.aborted).toBe(true);
+    expect(calls.three?.aborted).toBe(false);
+    await act(async () => {
+      pending.one.resolve();
+      pending.two.resolve();
+    });
+    expect(layer()).toHaveAttribute('data-pending');
+    expect(dialog()).toHaveAccessibleName('Step three');
+    await act(async () => pending.three.resolve());
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'one', for: 'before' }], [{ step: 'two', for: 'before' }], [{ step: 'three', for: 'before' }], [null]]);
+    act(() => vi.advanceTimersByTime(6000));
+    expect(warn).not.toHaveBeenCalled();
   });
 });
 

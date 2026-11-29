@@ -60,16 +60,34 @@ export interface OnboardingStep {
    * becomes current: the pill already shows the step with Next off, the cutout holds where it was,
    * and the target is picked up as soon as it appears. Past this the step shows in the centre, as a
    * step without a target. `0` does not wait; `Infinity` waits as long as the step is current.
-   * Default 5000.
+   * Default 5000. The time counts from when the step became current and covers `before` too.
    */
   readonly timeout?: number;
+  /**
+   * Gets the page ready for the step — open a menu, go to another page with the app's router —
+   * called each time the step becomes current, however it got there (Next, Back, the keys, a press
+   * on an `advanceOn` target, a controlled `step`, the tour opening on it). A returned promise is
+   * waited for (the pill shows the step with Next off, as while waiting for the target), then the
+   * target is waited for as usual, all within `timeout`. The signal aborts when the step stops being
+   * current — another step, the tour closing however it closes, unmounting — or when `timeout` runs
+   * out first; a promise that settles after that changes nothing. A throw or a rejection is warned
+   * about in development and the step goes on to its target. Nothing needs to be returned: there is
+   * no clean-up function.
+   */
+  readonly before?: (context: OnboardingBeforeContext) => void | Promise<void>;
 }
 
-/** What the current step is waiting for before it shows: its `target` to appear on the page. */
+/** What a step's `before` is given. */
+export interface OnboardingBeforeContext {
+  /** Aborts once the step is no longer current or its `timeout` runs out: stop, and leave the page as it is. */
+  readonly signal: AbortSignal;
+}
+
+/** What the current step is waiting for before it shows. */
 export interface OnboardingWait {
   /** Id of the waiting step. */
   readonly step: string;
-  /** `target`: the step's target is not on the page yet. */
+  /** `before`: the promise the step's `before` returned has not settled yet. `target`: the step's target is not on the page yet. */
   readonly for: 'before' | 'target';
 }
 
@@ -124,9 +142,10 @@ export interface OnboardingProps {
   /** How the person closed the tour; not called when the app closes it through `open`. */
   readonly onFinish?: (finish: OnboardingFinish) => void;
   /**
-   * The current step starts or stops waiting: called with what it waits for when it begins, and with
-   * `null` once it shows — its target appeared, or its `timeout` ran out — or when the tour closes or
-   * moves to a step that does not wait. Not called when the tour unmounts.
+   * The current step starts or stops waiting: called with what it waits for when it begins and when
+   * that changes (from `before` to `target`), and with `null` once it shows — `before` settled and
+   * its target is there, or its `timeout` ran out — or when the tour closes or moves to a step that
+   * does not wait. Not called when the tour unmounts.
    */
   readonly onWaitChange?: (wait: OnboardingWait | null) => void;
   /**
@@ -910,6 +929,23 @@ interface WaitGate {
   readonly state: 'waiting' | 'timed-out';
 }
 
+/** The current step's `before`: its signal aborts when the step stops being current. */
+interface BeforeRun {
+  readonly controller: AbortController;
+  /** Whether the tour waits for the promise it returned (the step's `timeout` leaves time to). */
+  readonly awaited: boolean;
+}
+
+function thenable(value: unknown): value is PromiseLike<unknown> {
+  return (typeof value === 'object' || typeof value === 'function') && value !== null && typeof (value as PromiseLike<unknown>).then === 'function';
+}
+
+/** A `before` that threw or rejected: warned about in development, unless the tour had already aborted it. */
+function warnBefore(step: OnboardingStep, signal: AbortSignal, error: unknown) {
+  if (signal.aborted || process.env.NODE_ENV === 'production') return;
+  console.warn(`Onboarding: before of step "${step.id}" failed; the step goes on to its ${step.target === undefined ? 'show' : 'target'}.`, error);
+}
+
 /** The live region speaks a step this long after it shows: quick presses speak only where they stop, and the region exists before it changes (Safari's VoiceOver skips a region that changes as it appears). */
 const ANNOUNCE_DELAY = 300;
 
@@ -1035,7 +1071,9 @@ export function useOnboardingReminder({ enabled, storageKey, remind, onDue }: On
  * it back there, Done opens the cutout past the screen. Quick presses pick the movement up where it
  * is. A step whose target is not on the page yet waits for it, up to the step's `timeout`: the pill
  * shows the step with Next off, the cutout holds where it was and flies to the target once it
- * appears. A step without a target, or one whose target never showed, stands in the centre. Under
+ * appears. A step's `before` runs each time it becomes current, to open a menu or go to another page,
+ * and the promise it returns is waited for the same way; its signal aborts when the step stops being
+ * current. A step without a target, or one whose target never showed, stands in the centre. Under
  * reduced motion (system, `reducedMotion`, or `data-reduced-motion` on `<body>` or `<html>`) the
  * tour moves without flight and fades in 80 ms.
  *
@@ -1155,10 +1193,10 @@ export function Onboarding({
   /** The step's target was not found: a step that waits for a press on it keeps Next instead. */
   const [missing, setMissing] = useState(false);
   /**
-   * The current step waits for its target to appear; `generation` tells one wait from the next, so a
-   * quick Next through waiting steps restarts the watch for the last one.
+   * The current step waits for its `before` to settle or its target to appear; `generation` tells one
+   * wait from the next, so a quick Next through waiting steps restarts the watch for the last one.
    */
-  const [wait, setWait] = useState<{ readonly step: string; readonly generation: number } | null>(null);
+  const [wait, setWait] = useState<{ readonly step: string; readonly generation: number; readonly for: OnboardingWait['for'] } | null>(null);
   const pending = showing && wait !== null;
   const waits = step?.advanceOn === 'click' && !missing;
 
@@ -1186,6 +1224,12 @@ export function Onboarding({
   /** The current step's wait for its target, kept across re-runs of the step effect that are not a step change. */
   const gate = useRef<WaitGate | null>(null);
   const generation = useRef(0);
+  /** What the current wait is on, read synchronously by the watch: `before` until its promise settles. */
+  const waitFor = useRef<OnboardingWait['for']>('target');
+  /** The current step's `before`, aborted when the step stops being current. */
+  const run = useRef<BeforeRun | null>(null);
+  /** Id of the step shown at `shownIndex`: a new list with another step there is a new step. */
+  const shownId = useRef<string | null>(null);
   const copy = useRef<HTMLElement | null>(null);
   const placement = step?.placement ?? 'auto';
   const latest = useRef({ steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit, placement, onWaitChange });
@@ -1229,6 +1273,56 @@ export function Onboarding({
     if (present && root.current) stage.current?.setStill(prefersStill(root.current, reducedMotion));
   }, [present, reducedMotion]);
 
+  // The step's `before` settled while the step is still current and waiting for it: the target is
+  // waited for next, or the step shows (on its target, or in the centre without one).
+  const ready = (current: OnboardingStep, controller: AbortController) => {
+    const s = stage.current;
+    const element = root.current;
+    if (controller.signal.aborted || run.current?.controller !== controller || waitFor.current !== 'before' || !s || !element) return;
+    const found = shownTarget(current, element.ownerDocument);
+    if (current.target !== undefined && !found) {
+      waitFor.current = 'target';
+      setWait((now) => (now ? { ...now, for: 'target' } : now));
+      return;
+    }
+    gate.current = null;
+    target.current = found;
+    s.show(found, latest.current.placement, false);
+    setWait(null);
+  };
+
+  // A step became current: the previous step's `before` is aborted and this step's is called. True
+  // when the tour waits for the promise it returned; a `before` without one (or with `timeout: 0`)
+  // is not waited for, and its signal still aborts when the step goes.
+  const prepare = (current: OnboardingStep): boolean => {
+    run.current?.controller.abort();
+    run.current = null;
+    if (!current.before) return false;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let result: unknown;
+    try {
+      result = current.before({ signal });
+    } catch (error) {
+      warnBefore(current, signal, error);
+    }
+    const promised = thenable(result);
+    const awaited = promised && waitLimit(current) > 0;
+    run.current = { controller, awaited };
+    if (promised) {
+      Promise.resolve(result).then(
+        () => {
+          if (awaited) ready(current, controller);
+        },
+        (error: unknown) => {
+          warnBefore(current, signal, error);
+          if (awaited) ready(current, controller);
+        },
+      );
+    }
+    return awaited;
+  };
+
   // Open, change step, close — and where focus goes each time.
   const stepKey = step?.id;
   useLayoutEffect(() => {
@@ -1242,6 +1336,8 @@ export function Onboarding({
       closing.current = null;
       shownIndex.current = null;
       gate.current = null;
+      run.current?.controller.abort();
+      run.current = null;
       setWait(null);
       // Focus goes back to where it was at the opening when it is in the tour, on its target or lost
       // (the closing layer is inert); focus the app has put elsewhere stays. First, so a scroll it
@@ -1261,17 +1357,21 @@ export function Onboarding({
     }
     const current = latest.current.step;
     if (!current) return;
-    // The same step again (the placement or the overlay changed): a wait goes on, a timed-out one stays in the centre.
+    // The same step again (the placement or the overlay changed): a wait goes on, a timed-out one
+    // stays in the centre, and its `before` is not called again.
+    const same = s.active && shownIndex.current === index && shownId.current === current.id;
     const kept = gate.current;
-    if (s.active && shownIndex.current === index && kept?.index === index) {
+    if (same && kept?.index === index) {
       if (kept.state === 'waiting') s.hold(placement, false);
       else s.show(null, placement, false);
       return;
     }
     gate.current = null;
-    const resolved = shownTarget(current, document);
+    // A step that became current: the previous step's `before` is over, this step's runs now.
+    const preparing = same ? false : prepare(current);
+    const resolved = preparing ? null : shownTarget(current, document);
     // A target that is not on the page yet is waited for (the watch below); with no time to wait the step shows in the centre now.
-    const waiting = current.target !== undefined && resolved === null && waitLimit(current) > 0;
+    const waiting = preparing || (current.target !== undefined && resolved === null && waitLimit(current) > 0);
     const lost = current.target !== undefined && resolved === null && !waiting;
     if (lost && process.env.NODE_ENV !== 'production') {
       console.warn(`Onboarding: the target of step "${current.id}" (${describeTarget(current.target!)}) is not on the page; the step shows in the centre.`);
@@ -1280,7 +1380,8 @@ export function Onboarding({
     if (waiting) {
       gate.current = { index, state: 'waiting' };
       generation.current += 1;
-      setWait({ step: current.id, generation: generation.current });
+      waitFor.current = preparing ? 'before' : 'target';
+      setWait({ step: current.id, generation: generation.current, for: waitFor.current });
     } else {
       setWait(null);
     }
@@ -1303,6 +1404,7 @@ export function Onboarding({
       if (focusLost(document) || stale || behind) pill.current?.focus({ preventScroll: true });
     }
     shownIndex.current = index;
+    shownId.current = current.id;
   }, [showing, present, index, stepKey, placement, overlay]);
 
   // A step waiting for its target watches the page: after each change (a mutation outside the tour, the
@@ -1321,15 +1423,19 @@ export function Onboarding({
     const limit = waitLimit(current);
     let done = false;
     let cancel: (() => void) | null = null;
-    const settle = (found: Element | null) => {
+    // `preparing`: the timeout ran out before `before` settled; its signal aborts, and a target
+    // already on the page is still shown.
+    const settle = (found: Element | null, preparing = false) => {
       done = true;
       gate.current = found ? null : { index: at, state: 'timed-out' };
       target.current = found;
-      if (!found) {
-        setMissing(true);
-        if (process.env.NODE_ENV !== 'production') {
-          console.warn(`Onboarding: the target of step "${current.id}" (${describeTarget(current.target!)}) did not appear within ${limit} ms; the step shows in the centre.`);
-        }
+      if (!found && current.target !== undefined) setMissing(true);
+      if (!found && process.env.NODE_ENV !== 'production') {
+        console.warn(
+          preparing
+            ? `Onboarding: before of step "${current.id}" did not finish within ${limit} ms; its signal is aborted and the step shows${current.target === undefined ? '' : ' in the centre'}.`
+            : `Onboarding: the target of step "${current.id}" (${describeTarget(current.target!)}) did not appear within ${limit} ms; the step shows in the centre.`,
+        );
       }
       s.show(found, latest.current.placement, false);
       setWait(null);
@@ -1337,9 +1443,16 @@ export function Onboarding({
     const check = () => {
       cancel = null;
       if (done) return;
-      const found = shownTarget(current, document);
+      // While `before` runs the target is not looked for yet; a previous target leaving still closes the cutout where it is.
+      const found = waitFor.current === 'before' ? null : shownTarget(current, document);
       if (found) settle(found);
       else s.recheck();
+    };
+    const expire = () => {
+      if (done) return;
+      const preparing = waitFor.current === 'before';
+      if (preparing) run.current?.controller.abort();
+      settle(current.target === undefined ? null : shownTarget(current, document), preparing);
     };
     const schedule = () => {
       if (done || cancel) return;
@@ -1357,7 +1470,7 @@ export function Onboarding({
     document.addEventListener('transitionend', schedule, true);
     document.addEventListener('animationend', schedule, true);
     view?.addEventListener('resize', schedule);
-    const timer = Number.isFinite(limit) && limit <= MAX_DELAY ? setTimeout(() => !done && settle(shownTarget(current, document)), limit) : undefined;
+    const timer = Number.isFinite(limit) && limit <= MAX_DELAY ? setTimeout(expire, limit) : undefined;
     // The app's own effects may have put the target in place since the step showed.
     schedule();
     return () => {
@@ -1372,15 +1485,18 @@ export function Onboarding({
     // A new wait each generation; `index` belongs to it.
   }, [waitGeneration]);
 
-  // Tell the app when the step starts and stops waiting: once per change, so a close or a step change
-  // after a wait reports `null` once and a quick Next from one waiting step to another reports the new one.
-  const waitingStep = pending ? wait.step : null;
+  // Tell the app when the step starts and stops waiting and what for: once per change, so a close or a
+  // step change after a wait reports `null` once and a quick Next from one waiting step to another
+  // reports the new one.
+  const waiting: OnboardingWait | null = pending ? { step: wait.step, for: wait.for } : null;
+  const waitingKey = waiting ? `${waiting.for} ${waiting.step}` : null;
   const reportedWait = useRef<string | null>(null);
   useEffect(() => {
-    if (reportedWait.current === waitingStep) return;
-    reportedWait.current = waitingStep;
-    latest.current.onWaitChange?.(waitingStep === null ? null : { step: waitingStep, for: 'target' });
-  }, [waitingStep]);
+    if (reportedWait.current === waitingKey) return;
+    reportedWait.current = waitingKey;
+    latest.current.onWaitChange?.(waiting);
+    // `waitingKey` is `waiting` as a string.
+  }, [waitingKey]);
 
   // Next turns off while the step waits: focus on it moves into the pill, as from Back on the first step.
   useLayoutEffect(() => {
@@ -1407,6 +1523,9 @@ export function Onboarding({
   });
   useLayoutEffect(
     () => () => {
+      // The step's `before` ends with the tour.
+      run.current?.controller.abort();
+      run.current = null;
       const element = root.current;
       const back = origin.current;
       if (!shown.current || !element || !back || !canFocus(back)) return;

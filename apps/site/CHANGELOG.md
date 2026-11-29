@@ -122,6 +122,16 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   `null` when it ends. A target that leaves the page while its step shows closes the cutout where it
   was, not in the screen's corner, and under reduced motion the pill lands beside the new cutout
   rather than the previous one.
+- A step can get the page ready itself: its `before({ signal })` is called each time the step becomes
+  current, however it got there, to open a menu or go to another page with the app's router. The
+  tour waits for the promise it returns — the pill shows the step with Next off, `onWaitChange`
+  reports `{ step, for: 'before' }` — and then for the target as usual, all within the step's
+  `timeout`, which counts from the start of the step. The signal aborts when the step stops being
+  current (Next, Back, Skip, Esc, the app closing the tour, unmounting) or the timeout runs out, and
+  a promise that settles after that changes nothing. A throw or a rejection is a development warning
+  and the step goes on to its target; a rejection caused by the aborted signal is not. A `before`
+  that returns nothing, with its target already there, shows the step at once. New type
+  `OnboardingBeforeContext`.
 
 ## 2026-11-25
 
