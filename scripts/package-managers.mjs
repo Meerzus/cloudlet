@@ -11,7 +11,8 @@ import { defaultCandidateTarball } from './local-candidate.mjs';
  * Installs both packed archives (`@cloudlet/toast` and `@cloudlet/agent`) with npm, pnpm, yarn
  * (node_modules and Plug'n'Play) and bun into a minimal consumer each, then, the way that manager's
  * runtime resolves `exports`: imports the Toaster, resolves its stylesheet, and drives a Toaster
- * through the bridge from the `@cloudlet/toast/agent` subpath (snapshot, then a `dismiss` step).
+ * through the bridge from the `@cloudlet/toast/agent` subpath (snapshot, then a `dismiss` step) and
+ * connects the notification center from the `@cloudlet/toast/center` subpath.
  * Every manager installs React from the npm registry, so this is what "works with pnpm, yarn and
  * bun" rests on.
  *
@@ -50,7 +51,16 @@ if (!result.ok || result.steps[0]?.gone !== true) throw new Error('The dismiss s
 if (controller.getSnapshot().notifications.length !== 0) throw new Error('The notification is still in the Toaster');
 if (agent.snapshot().some((entry) => entry.component === 'notification')) throw new Error('The snapshot still lists the notification');
 controller.dispose();
-console.log('ok', Object.keys(toast).length, 'exports;', 'styles.css resolved;', 'bridge read ' + shown.ref + ' and dismissed it');
+
+// The notification center from its own subpath: a toast with a description is listed there.
+const { createNotificationCenter } = await import('@cloudlet/toast/center');
+const kept = toast.createCloudlet();
+const center = createNotificationCenter(kept);
+kept.show({ title: 'For the center', description: { kind: 'text', text: 'Kept' }, group: 'managers' });
+const listed = center.getSnapshot().entries;
+if (listed.length !== 1 || listed[0].group !== 'managers' || listed[0].toast !== true) throw new Error('The center misses the notification: ' + JSON.stringify(listed));
+kept.dispose();
+console.log('ok', Object.keys(toast).length, 'exports;', 'styles.css resolved;', 'bridge read ' + shown.ref + ' and dismissed it;', 'center listed ' + listed[0].handle.id);
 `;
 
 // pnpm and yarn come through corepack at these versions, so the check needs no global installs.
