@@ -125,11 +125,12 @@ export interface OnboardingLabels {
   readonly next: string;
   /** Replaces Next on the last step. */
   readonly done: string;
+  /** A tour of one step shows no Back. */
   readonly back: string;
   readonly skip: string;
-  /** The count in the pill; `{n}` is the step's place and `{total}` the number of steps: "2/5". */
+  /** The count in the pill; `{n}` is the step's place and `{total}` the number of steps: "2/5". A tour of one step shows none. */
   readonly counter: string;
-  /** Spoken before the step's title and text when a step shows: "Step 2 of 5". */
+  /** Spoken before the step's title and text when a step shows: "Step 2 of 5". A tour of one step speaks none. */
   readonly position: string;
   /** Spoken in place of the step's text while the step waits for its `before` or its target: "Step 2 of 5. Title. Loading…". */
   readonly waiting: string;
@@ -1609,7 +1610,8 @@ export function Onboarding({
   // The live region speaks the step once the person has stopped on it: while the step waits, its place,
   // its title and `labels.waiting`; once it shows, the whole step. A step that shows before the delay
   // is spoken whole at the delay, with no waiting words first.
-  const position = step ? fill(labels.position, index + 1, steps.length) : '';
+  // A tour of one step has no place to tell: its pill shows no count, and the region speaks no "Step 1 of 1".
+  const position = step && steps.length > 1 ? fill(labels.position, index + 1, steps.length) : '';
   const spoken = step ? announcement(position, step.title, step.body) : '';
   const speech = step ? (pending ? announcement(position, step.title, labels.waiting) : spoken) : '';
   const said = useRef(false);
@@ -1743,6 +1745,8 @@ export function Onboarding({
 
   if (!present || !step || typeof document === 'undefined') return null;
 
+  // One step leads nowhere: no count and no Back, in the live row and in its hidden copy alike.
+  const single = steps.length === 1;
   const counter = fill(labels.counter, index + 1, steps.length);
   const actions = (isLive: boolean): ReactNode => (
     <>
@@ -1765,9 +1769,11 @@ export function Onboarding({
         {labels.skip}
       </button>
       <span className="onboarding-spacer" />
-      <button type="button" className="onboarding-button" disabled={index === 0} tabIndex={isLive ? undefined : -1} onClick={isLive ? back : undefined}>
-        {labels.back}
-      </button>
+      {single ? null : (
+        <button type="button" className="onboarding-button" disabled={index === 0} tabIndex={isLive ? undefined : -1} onClick={isLive ? back : undefined}>
+          {labels.back}
+        </button>
+      )}
       {waits ? null : (
         <button type="button" className="onboarding-button onboarding-primary" disabled={pending} tabIndex={isLive ? undefined : -1} onClick={isLive ? next : undefined}>
           {last ? labels.done : labels.next}
@@ -1800,7 +1806,7 @@ export function Onboarding({
           <div ref={text} className="onboarding-text">
             <div className="onboarding-head">
               <span id={titleId} className="onboarding-title">{step.title}</span>
-              <span ref={count} className="onboarding-count">{counter}</span>
+              {single ? null : <span ref={count} className="onboarding-count">{counter}</span>}
             </div>
             {step.body ? <p id={bodyId} className="onboarding-body">{step.body}</p> : null}
           </div>

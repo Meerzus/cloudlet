@@ -172,6 +172,11 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   that is read as strictly as the tour's, ignores ids the current list no longer has, and tells
   watchers of its key about each write. The tour's record is unchanged. The registry item carries the
   change.
+- A tour of one step shows no "1/1" count and no Back in its pill, and a screen reader hears its title
+  and text without "Step 1 of 1": there is nowhere for them to lead. Skip, Done (or the wait for a
+  press on the target), the "Don't show again" checkbox and the wait for a target are as before; →
+  and Done complete the tour, ← does nothing. Tours of two or more steps are unchanged. The registry
+  item carries the change.
 
 ## 2026-11-25
 

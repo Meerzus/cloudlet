@@ -833,10 +833,10 @@ describe('Onboarding steps that wait for their target to appear', () => {
     render(<Onboarding steps={steps} defaultOpen reducedMotion />);
     await settle(300);
     expect(dialog()).toHaveAttribute('aria-busy', 'true');
-    expect(announcer()).toHaveTextContent(/^Step 1 of 1\. Ghost\. Loading…$/);
+    expect(announcer()).toHaveTextContent(/^Ghost\. Loading…$/);
     await settle(700);
     expect(dialog()).not.toHaveAttribute('aria-busy');
-    expect(announcer()).toHaveTextContent(/^Step 1 of 1\. Ghost\. It never came\.$/);
+    expect(announcer()).toHaveTextContent(/^Ghost\. It never came\.$/);
   });
 
   it('gives a step with advanceOn its Next back after the timeout, and takes its own timeout', async () => {
@@ -1576,6 +1576,60 @@ describe('Onboarding focus and announcements', () => {
       key('Tab');
       expect(button(name)).toHaveFocus();
     }
+  });
+
+  it('shows a tour of one step with no count and no Back, in the live row and its hidden copy, and Tab goes round the rest', async () => {
+    render(<Page><Onboarding steps={[STEPS[0]!]} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog', { name: 'Create a project' });
+    expect(document.querySelector('.onboarding-count')).toBeNull();
+    expect(within(dialog()).queryByRole('button', { name: 'Back' })).toBeNull();
+    const rows = [...document.querySelectorAll<HTMLElement>('.onboarding-actions')];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect([...row.querySelectorAll('button')].map((element) => element.textContent)).toEqual(['Skip', 'Done']);
+    const create = screen.getByRole('button', { name: 'New project' });
+    for (const element of [button('Skip'), button('Done'), create, button('Skip')]) {
+      key('Tab');
+      expect(element).toHaveFocus();
+    }
+  });
+
+  it('speaks a tour of one step without its place, and keeps the count and Back of a tour of two', async () => {
+    const { unmount } = render(<Page><Onboarding steps={[STEPS[0]!]} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(announcer()).toHaveTextContent(/^Create a project\. Start here\.$/));
+    unmount();
+
+    render(<Page><Onboarding steps={STEPS.slice(0, 2)} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog');
+    expect(within(dialog()).getByText('1/2')).toBeInTheDocument();
+    expect(button('Back')).toBeDisabled();
+    await waitFor(() => expect(announcer()).toHaveTextContent('Step 1 of 2. Create a project. Start here.'));
+  });
+
+  it('leaves a tour of one step alone on ←, and completes it with → or Done', async () => {
+    const onFinish = vi.fn<(finish: OnboardingFinish) => void>();
+    const { unmount } = render(<Page><Onboarding steps={[STEPS[2]!]} defaultOpen reducedMotion onFinish={onFinish} /></Page>);
+    await screen.findByRole('dialog', { name: 'You are all set' });
+    key('ArrowLeft');
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(dialog()).toHaveAccessibleName('You are all set');
+    key('ArrowRight');
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'completed', step: 'done' });
+    await waitFor(() => expect(layer()).toBeNull());
+    unmount();
+
+    onFinish.mockClear();
+    render(<Page><Onboarding steps={[STEPS[2]!]} defaultOpen reducedMotion onFinish={onFinish} /></Page>);
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Done'));
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'completed', step: 'done' });
+  });
+
+  it('gives a one-step tour that waits for a press on its target only Skip', async () => {
+    render(<Page><Onboarding steps={[{ ...STEPS[0]!, advanceOn: 'click' }]} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog');
+    expect(within(dialog()).getAllByRole('button').map((element) => element.textContent)).toEqual(['Skip']);
+    expect(document.querySelector('.onboarding-count')).toBeNull();
   });
 
   it('leaves Tab alone while focus is elsewhere on the page', async () => {
