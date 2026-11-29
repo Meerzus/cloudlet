@@ -26,13 +26,12 @@ async function fit(page: Page) {
     const clip = box('.cloudlet-clip');
     const svg = element.querySelector('.cloudlet-bg')!;
     return { content: { width: content.width, height: content.height }, drawn: { width: drawn.width, height: drawn.height },
-      clip: { width: clip.width, height: clip.height }, svgWidth: Number(svg.getAttribute('width')), zoom: (element as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1 };
+      clip: { width: clip.width, height: clip.height }, svgWidth: Number(svg.getAttribute('width')) };
   });
 }
 
 async function expectFit(page: Page, zoom: number) {
   const shape = await fit(page);
-  expect(shape.zoom).toBeCloseTo(zoom, 5);
   // The silhouette covers its content, no more: within a pixel of the layout box.
   expect(Math.abs(shape.drawn.width - shape.content.width), JSON.stringify(shape)).toBeLessThan(1.5);
   expect(Math.abs(shape.drawn.height - shape.content.height), JSON.stringify(shape)).toBeLessThan(1.5);
@@ -49,13 +48,18 @@ async function center(target: Locator) {
 /** Left edge of an element on screen, transforms included. */
 const left = async (target: Locator) => (await target.boundingBox())!.x;
 
-for (const { name, query, zoom } of [
-  { name: 'no zoom', query: '', zoom: 1 },
-  { name: 'zoom 1.5 on the page', query: '&cssZoom=1.5', zoom: 1.5 },
-  { name: 'zoom 0.75 on the page', query: '&cssZoom=0.75', zoom: 0.75 },
-  { name: 'nested zooms (2 × 0.75)', query: '&cssZoom=nested', zoom: 1.5 },
+for (const { name, query, zoom, legacy } of [
+  { name: 'no zoom', query: '', zoom: 1, legacy: false },
+  { name: 'zoom 1.5 on the page', query: '&cssZoom=1.5', zoom: 1.5, legacy: false },
+  { name: 'zoom 0.75 on the page', query: '&cssZoom=0.75', zoom: 0.75, legacy: false },
+  { name: 'nested zooms (2 × 0.75)', query: '&cssZoom=nested', zoom: 1.5, legacy: false },
+  // An engine without `currentCSSZoom` (WebKit on Linux has none): the host falls back to its own ratio.
+  { name: 'zoom 1.5 without currentCSSZoom', query: '&cssZoom=1.5', zoom: 1.5, legacy: true },
 ]) {
   test.describe(name, () => {
+    test.beforeEach(async ({ page }) => {
+      if (legacy) await page.addInitScript(() => { Reflect.deleteProperty(Element.prototype, 'currentCSSZoom'); });
+    });
     test.afterEach(async ({ page }, info) => finishAudit(page, info, 'css-zoom-audit'));
 
     async function openSlider(page: Page, extra = '') {
@@ -68,10 +72,11 @@ for (const { name, query, zoom } of [
 
     test('the shell matches its content open and collapsed, through slides and back', async ({ page }) => {
       await openSlider(page);
+      if (legacy) expect(await page.evaluate(() => 'currentCSSZoom' in document.body)).toBe(false);
       // The host sits in the 1024 × 768 viewport as without zoom, only scaled: centred, its 16 px
       // gutter and its CSS width multiplied by the zoom.
       const frame = (await host(page).boundingBox())!;
-      const cssWidth = await host(page).evaluate(element => element.getBoundingClientRect().width / ((element as Element & { currentCSSZoom?: number }).currentCSSZoom ?? 1));
+      const cssWidth = await host(page).evaluate(element => (element as HTMLElement).offsetWidth);
       expect(cssWidth).toBeGreaterThan(300);
       expect(Math.abs(frame.width - cssWidth * zoom), JSON.stringify(frame)).toBeLessThan(1);
       expect(Math.abs(frame.x - (1024 - frame.width) / 2), JSON.stringify(frame)).toBeLessThan(1);

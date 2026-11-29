@@ -32,7 +32,7 @@ attributes in the host, at most one inert snapshot per layer, focus never left i
 | `island.spec.ts` | `/` | The shell: open, slide, close, a still shell while sliding, slow motion, reduced motion |
 | `stack.spec.ts` | `?fixture=mobile` | Arrival, tails and badge, hover, swipe to dismiss, timers, overflow |
 | `slider.spec.ts` | `?fixture=slider`, `?fixture=attention` | Roles and names, keys, dots, swipes, trackpad, RTL, `attention` on `page.clock` |
-| `css-zoom.spec.ts` | `?fixture=slider&cssZoom=…` | Under a CSS `zoom` on the page (1, 1.5, 0.75, nested): the shell matches its content, the heading morph starts in place, swipes and the trackpad follow the finger |
+| `css-zoom.spec.ts` | `?fixture=slider&cssZoom=…` | Under a CSS `zoom` on the page (1, 1.5, 0.75, nested, and 1.5 without `currentCSSZoom`): the shell matches its content, the heading morph starts in place, swipes and the trackpad follow the finger |
 | `accessibility.spec.ts` | `?fixture=accessibility` | Focus order, live regions, 320 px with 200 % text, forced colours, reduced motion, axe |
 | `mobile.spec.ts` | `?fixture=mobile` | Positions, safe areas, VisualViewport, the bottom edge, touch, cancellations, portals, emulated devices |
 | `surface.spec.ts` | `?surface` | Width and font changes, loading → success/error in place, dark theme, resource release |
