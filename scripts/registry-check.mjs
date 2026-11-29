@@ -385,6 +385,30 @@ try {
       assert(await tourButton.evaluate((element) => element === document.activeElement));
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-dark.png`), fullPage: true });
+      // The tour across pages (registry/consumer/app/onboarding-pages.tsx): mounted in the root layout,
+      // its second step changes the page with router.push in before; Next takes the person to
+      // /onboarding-pages and the tour goes on there with "2/3" on the new page's target.
+      const pagesButton = page.getByRole('button', { name: 'Start pages tour', exact: true });
+      await pagesButton.scrollIntoViewIfNeeded();
+      await pagesButton.click();
+      const pagesPill = page.getByRole('dialog', { name: 'A tour across pages', exact: true });
+      await pagesPill.waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-sizer > .onboarding-text .onboarding-count')?.textContent === '1/3');
+      await settleTour('[data-tour="pages-start"]');
+      await pagesPill.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.waitForURL(`${baseURL}/onboarding-pages`);
+      await page.getByRole('dialog', { name: 'Your report', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-sizer > .onboarding-text .onboarding-count')?.textContent === '2/3');
+      await settleTour('[data-tour="pages-report"]');
+      assert(await page.locator('.onboarding').evaluate((element) => !element.hasAttribute('data-pending')));
+      assert.equal(await page.locator('[data-registry-onboarding-pages]').textContent(), 'not finished');
+      assert.deepEqual(errors, []);
+      await page.screenshot({ path: resolve(evidencePath, `${name}-onboarding-pages.png`) });
+      await page.keyboard.press('Escape');
+      await page.locator('.onboarding').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('[data-registry-onboarding-pages]').textContent(), 'skipped report');
+      assert.equal(new URL(page.url()).pathname, '/onboarding-pages');
+      assert.deepEqual(errors, []);
       // The bridge route: the installed adapters put the picker and the palette into the snapshot of
       // the bridge installed from its archive, and steps through the bridge change what they show.
       await page.goto(`${baseURL}/bridge`);
@@ -439,7 +463,7 @@ try {
       assert(tourAfter.changes.some((change) => change.key === 'open' && change.value === true));
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-bridge.png`), fullPage: true });
-      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter }, onboarding: { colors: tourColors, finish: 'skipped notes' } });
+      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter }, onboarding: { colors: tourColors, finish: 'skipped notes', acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' } } });
       await page.close();
     } finally { await browser.close(); }
   }
@@ -448,6 +472,7 @@ try {
   report.checks.colorPaletteInBrowsers = 'passed';
   report.checks.colorAdaptersOnBridgeInBrowsers = 'passed';
   report.checks.onboardingInBrowsers = 'passed';
+  report.checks.onboardingAcrossPages = 'passed';
   report.checks.onboardingAdapterOnBridgeInBrowsers = 'passed';
   await cp(join(consumer, 'package-lock.json'), resolve(evidencePath, 'installed-package-lock.json'));
   await cp(join(consumer, 'package.json'), resolve(evidencePath, 'installed-package.json'));

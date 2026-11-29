@@ -1371,6 +1371,99 @@ describe('Onboarding steps that get ready with before', () => {
   });
 });
 
+describe('Onboarding across pages of a plain React app', () => {
+  const BOXES: Record<string, { x: number; y: number; width: number; height: number }> = {
+    home: { x: 100, y: 200, width: 120, height: 40 },
+    report: { x: 400, y: 300, width: 100, height: 30 },
+    export: { x: 600, y: 100, width: 80, height: 40 },
+  };
+  const BESIDE_HOME = 'translate3d(160px, 258px, 0)';
+  const BESIDE_REPORT = 'translate3d(450px, 348px, 0)';
+
+  /**
+   * An app with no router: its page lives in its own state, the tour is mounted above the pages, and the
+   * steps switch the page in before. Each page renders only its own targets.
+   */
+  function App({ onWaitChange }: { onWaitChange: (wait: OnboardingWait | null) => void }) {
+    const [page, setPage] = useState<'home' | 'reports'>('home');
+    const steps: OnboardingStep[] = [
+      { id: 'home', target: '#home', title: 'Your home', before: () => setPage('home') },
+      { id: 'report', target: '#report', title: 'Your reports', before: () => setPage('reports') },
+      { id: 'export', target: '#export', title: 'Export a report' },
+    ];
+    return (
+      <>
+        <output data-page>{page}</output>
+        {page === 'home'
+          ? <main><button id="home" type="button">Reports</button></main>
+          : <main><p id="report">Q3 report</p><button id="export" type="button">Export</button></main>}
+        <Onboarding steps={steps} defaultOpen reducedMotion onWaitChange={onWaitChange} />
+      </>
+    );
+  }
+
+  const settle = async (ms = 20) => {
+    await act(async () => {});
+    act(() => vi.advanceTimersByTime(ms));
+  };
+  const page = () => document.querySelector('[data-page]')?.textContent;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const box = BOXES[this.id] ?? { x: 0, y: 0, width: 352, height: 56 };
+      return { ...box, top: box.y, left: box.x, right: box.x + box.width, bottom: box.y + box.height, toJSON() {} } as DOMRect;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('switches the page in before, goes on there with the next step, and Back brings the first page back', async () => {
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<App onWaitChange={onWaitChange} />);
+    await settle();
+    expect(dialog()).toHaveAccessibleName('Your home');
+    expect(dialog().style.transform).toBe(BESIDE_HOME);
+    expect(page()).toBe('home');
+
+    // Next: before switches the page; the step shows on the report, which only the second page has.
+    fireEvent.click(button('Next'));
+    await settle();
+    expect(page()).toBe('reports');
+    expect(document.querySelector('#home')).toBeNull();
+    expect(dialog()).toHaveAccessibleName('Your reports');
+    expect(within(dialog()).getByText('2/3')).toBeInTheDocument();
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(button('Next')).toBeEnabled();
+    expect(dialog().style.transform).toBe(BESIDE_REPORT);
+
+    // The tour goes on on the same page.
+    fireEvent.click(button('Next'));
+    await settle();
+    expect(dialog()).toHaveAccessibleName('Export a report');
+    expect(page()).toBe('reports');
+
+    // Back twice: the first step's before switches the page back, and the step shows on its target there.
+    fireEvent.click(button('Back'));
+    await settle();
+    fireEvent.click(button('Back'));
+    await settle();
+    expect(page()).toBe('home');
+    expect(dialog()).toHaveAccessibleName('Your home');
+    expect(layer()).not.toHaveAttribute('data-pending');
+    expect(dialog().style.transform).toBe(BESIDE_HOME);
+
+    // Every wait ended with the step shown on its target, never by the timeout.
+    expect(onWaitChange.mock.calls.at(-1)).toEqual([null]);
+    act(() => vi.advanceTimersByTime(6000));
+    expect(dialog()).toHaveAccessibleName('Your home');
+    expect(dialog().style.transform).toBe(BESIDE_HOME);
+    expect(warn).not.toHaveBeenCalled();
+  });
+});
+
 describe('Onboarding focus and announcements', () => {
   it('moves focus into the pill when it opens', async () => {
     render(<Launcher />);
