@@ -1,0 +1,355 @@
+import { createAgent, type Agent, type AgentChange } from '@cloudlet/agent';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode, useState } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Onboarding, type OnboardingFinish, type OnboardingProps, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
+import { ONBOARDING_VERBS, useOnboardingAgent, type OnboardingAgentOptions } from '@/components/ui/onboarding/onboarding-agent';
+import { verbsOf } from '../../packages/agent/src/verbs.js';
+
+const STEPS: readonly OnboardingStep[] = [
+  { id: 'create', target: '#create', title: 'Create a project', body: 'Start here.' },
+  { id: 'search', target: '#search', title: 'Find anything', body: 'Search across projects.' },
+  { id: 'invite', target: '#invite', title: 'Invite your team', advanceOn: 'click' },
+  { id: 'done', title: 'You are all set' },
+];
+
+function Page({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <button id="create" type="button">New project</button>
+      <button id="search" type="button">Search</button>
+      <button id="invite" type="button">Invite</button>
+      {children}
+    </>
+  );
+}
+
+/** An uncontrolled tour through the hook. */
+function Tour({ agent, options, ...props }: Partial<OnboardingProps> & { agent: Agent | null; options?: OnboardingAgentOptions }) {
+  return <Page><Onboarding {...useOnboardingAgent(agent, { steps: STEPS, reducedMotion: true, ...props }, options)} /></Page>;
+}
+
+/** A controlled owner: `acceptOpen` and `acceptStep` decide what the app does with what the tour hands it. */
+function Controlled({ agent, acceptOpen = (open) => open, acceptStep = (id) => id, onFinish }: {
+  agent: Agent;
+  acceptOpen?: (open: boolean) => boolean | null;
+  acceptStep?: (id: string) => string | null;
+  onFinish?: (finish: OnboardingFinish) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [step, setStep] = useState('create');
+  const tour = useOnboardingAgent(agent, {
+    steps: STEPS, reducedMotion: true, open, step, ...(onFinish ? { onFinish } : {}),
+    onOpenChange: (next: boolean) => { const taken = acceptOpen(next); if (taken !== null) setOpen(taken); },
+    onStepChange: (id: string) => { const taken = acceptStep(id); if (taken !== null) setStep(taken); },
+  });
+  return (
+    <Page>
+      <Onboarding {...tour} />
+      <output data-testid="state">{`${open} ${step}`}</output>
+      <button type="button" onClick={() => setOpen(true)}>App opens</button>
+      <button type="button" onClick={() => setStep('search')}>App moves</button>
+      <button type="button" onClick={() => setOpen(false)}>App closes</button>
+    </Page>
+  );
+}
+
+const dialog = () => screen.getByRole('dialog');
+const pillButton = (name: string) => within(dialog()).getByRole('button', { name });
+const run = (agent: Agent, action: string, args: unknown[] = [], ref = 'onboarding') => act(() => agent.act({ steps: [{ ref, action, args }] }));
+const errorOf = async (agent: Agent, action: string, args: unknown[] = []) => {
+  const result = await run(agent, action, args);
+  return result.ok ? undefined : result.error.message;
+};
+const entry = (agent: Agent) => agent.snapshot()[0];
+const recorder = (agent: Agent) => {
+  const changes: AgentChange[] = [];
+  agent.subscribe((delivered) => { changes.push(...delivered); });
+  return changes;
+};
+const change = (key: 'open' | 'step', value: boolean | string | null, previous: boolean | string | null, source: AgentChange['source'], reason?: string) => ({
+  ref: 'onboarding', component: 'onboarding', label: 'Tour', key, value, previous, source, ...(reason ? { reason } : {}),
+});
+
+afterEach(() => { localStorage.clear(); });
+
+describe('useOnboardingAgent', () => {
+  it('puts the tour in the snapshot with every step as a map of the app', () => {
+    const agent = createAgent();
+    render(<Tour agent={agent} />);
+    expect(agent.snapshot()).toEqual([{
+      ref: 'onboarding', component: 'onboarding', actions: ['start'], label: 'Tour', open: false, step: null,
+      steps: [
+        { id: 'create', title: 'Create a project', body: 'Start here.', waitsForPerson: false },
+        { id: 'search', title: 'Find anything', body: 'Search across projects.', waitsForPerson: false },
+        { id: 'invite', title: 'Invite your team', body: null, waitsForPerson: true },
+        { id: 'done', title: 'You are all set', body: null, waitsForPerson: false },
+      ],
+    }]);
+    expect(Object.isFrozen(entry(agent))).toBe(true);
+    expect(Object.isFrozen(entry(agent)?.steps)).toBe(true);
+  });
+
+  it('takes a name and a label', () => {
+    const agent = createAgent();
+    render(<Tour agent={agent} options={{ name: 'welcome', label: 'Welcome tour' }} />);
+    expect(entry(agent)).toMatchObject({ ref: 'welcome', label: 'Welcome tour' });
+  });
+
+  it('starts the tour, goes next, back and to a step, and closes it as skipped', async () => {
+    const agent = createAgent();
+    const onFinish = vi.fn();
+    render(<Tour agent={agent} onFinish={onFinish} />);
+    expect(await run(agent, 'start')).toEqual({ ok: true, steps: [{ step: 0, ref: 'onboarding', result: { open: true, step: 'create' } }] });
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    expect(entry(agent)).toMatchObject({ open: true, step: 'create', actions: ['next', 'go', 'close'] });
+
+    expect((await run(agent, 'next')).ok).toBe(true);
+    expect(dialog()).toHaveAccessibleName('Find anything');
+    expect(entry(agent)).toMatchObject({ step: 'search', actions: ['next', 'back', 'go', 'close'] });
+    expect((await run(agent, 'back')).ok).toBe(true);
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    expect(await run(agent, 'go', ['invite'])).toMatchObject({ ok: true, steps: [{ result: { open: true, step: 'invite' } }] });
+    expect(dialog()).toHaveAccessibleName('Invite your team');
+    // Waiting for the person: no next.
+    expect(entry(agent)?.actions).toEqual(['back', 'go', 'close']);
+
+    expect(await run(agent, 'close')).toMatchObject({ ok: true, steps: [{ result: { open: false, step: null } }] });
+    expect(onFinish).toHaveBeenCalledExactlyOnceWith({ reason: 'skipped', step: 'invite' });
+    expect(entry(agent)).toMatchObject({ open: false, step: null, actions: ['start'] });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  it('starts at a given step and finishes the last step as completed', async () => {
+    const agent = createAgent();
+    const onFinish = vi.fn();
+    const onOpenChange = vi.fn();
+    render(<Tour agent={agent} steps={STEPS.filter((item) => !item.advanceOn)} onFinish={onFinish} onOpenChange={onOpenChange} storageKey="tour" />);
+    expect((await run(agent, 'start', ['done'])).ok).toBe(true);
+    expect(onOpenChange).toHaveBeenCalledWith(true);
+    expect(await screen.findByRole('dialog', { name: 'You are all set' })).toBeInTheDocument();
+    expect(await run(agent, 'next')).toMatchObject({ ok: true, steps: [{ result: { open: false, step: null } }] });
+    expect(onFinish).toHaveBeenCalledExactlyOnceWith({ reason: 'completed', step: 'done' });
+    expect(onOpenChange).toHaveBeenLastCalledWith(false);
+    // The tour's memory heard it, as it hears Done.
+    expect(JSON.parse(localStorage.getItem('tour') ?? 'null')).toMatchObject({ version: 1, outcome: 'completed' });
+  });
+
+  it('does not step past a step that waits for the person', async () => {
+    const agent = createAgent();
+    render(<Tour agent={agent} />);
+    expect(await errorOf(agent, 'start', ['done'])).toBe(
+      '"start" to step "done" would move past step "invite" of "Tour", which waits for the person to press what it points at. Show "invite" and let them press it.',
+    );
+    expect(entry(agent)?.open).toBe(false);
+    expect((await run(agent, 'start', ['invite'])).ok).toBe(true);
+    expect(await errorOf(agent, 'next')).toBe(
+      'Step "invite" of "Tour" waits for the person to press what it points at; the tour goes on when they do. Wait for them, go back, or close the tour.',
+    );
+    expect(await errorOf(agent, 'go', ['done'])).toMatch(/^"go" to step "done" would move past step "invite"/);
+    expect(entry(agent)?.step).toBe('invite');
+    // Going back over it is fine, and so is going forward up to it.
+    expect((await run(agent, 'go', ['create'])).ok).toBe(true);
+    expect(await errorOf(agent, 'go', ['done'])).toMatch(/would move past step "invite"/);
+    expect((await run(agent, 'go', ['invite'])).ok).toBe(true);
+
+    // The person presses the target: the tour goes on, and the agent may continue.
+    fireEvent.click(screen.getByRole('button', { name: 'Invite' }));
+    expect(entry(agent)?.step).toBe('done');
+    expect((await run(agent, 'next')).ok).toBe(true);
+  });
+
+  it('lets an agent past a waiting step whose target is not on the page, as the tour keeps Next', async () => {
+    const agent = createAgent();
+    const steps = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click' as const }, STEPS[3]!];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<Tour agent={agent} steps={steps} />);
+    expect((entry(agent)?.steps as unknown[] | undefined)?.[1]).toMatchObject({ id: 'gone', waitsForPerson: false });
+    expect((await run(agent, 'start', ['gone'])).ok).toBe(true);
+    expect((await run(agent, 'next')).ok).toBe(true);
+    expect(entry(agent)?.step).toBe('done');
+    warn.mockRestore();
+  });
+
+  it('names the steps there are when the id is unknown', async () => {
+    const agent = createAgent();
+    render(<Tour agent={agent} />);
+    expect(await errorOf(agent, 'start', ['settings'])).toBe('There is no step "settings" in "Tour". Its steps: "create", "search", "invite", "done".');
+    await run(agent, 'start');
+    expect(await errorOf(agent, 'go', ['settings'])).toBe('There is no step "settings" in "Tour". Its steps: "create", "search", "invite", "done".');
+    expect(await errorOf(agent, 'go', [])).toBe('"go" on "onboarding" takes the id of a step.');
+    expect(await errorOf(agent, 'go', [2])).toBe('"go" on "onboarding" takes the id of a step.');
+    expect(await errorOf(agent, 'next', ['search'])).toBe('"next" on "onboarding" takes nothing.');
+  });
+
+  it('refuses steps that do not fit the state: closed, already open, no step before the first', async () => {
+    const agent = createAgent();
+    render(<Tour agent={agent} />);
+    for (const action of ['next', 'back', 'close']) expect(await errorOf(agent, action)).toBe('"Tour" is closed. Open it with "start" first.');
+    expect(await errorOf(agent, 'go', ['search'])).toBe('"Tour" is closed. Open it with "start" first.');
+    await run(agent, 'start');
+    expect(await errorOf(agent, 'start')).toBe('"Tour" is already open at step "create". Use "go" to show another step.');
+    expect(await errorOf(agent, 'back')).toBe('"Tour" is at its first step, "create": there is no step before it.');
+    expect(await errorOf(agent, 'jump')).toBe('"jump" is not available on "onboarding" now. Available: next, go, close.');
+  });
+
+  it('answers go to the current step as done without a change', async () => {
+    const agent = createAgent();
+    const onStepChange = vi.fn();
+    render(<Tour agent={agent} onStepChange={onStepChange} />);
+    await run(agent, 'start');
+    const changes = recorder(agent);
+    expect(await run(agent, 'go', ['create'])).toMatchObject({ ok: true, steps: [{ result: { open: true, step: 'create' } }] });
+    expect(onStepChange).not.toHaveBeenCalled();
+    expect(changes).toEqual([]);
+  });
+
+  it('refuses a tour without steps', async () => {
+    const agent = createAgent();
+    render(<Tour agent={agent} steps={[]} />);
+    expect(await errorOf(agent, 'start')).toBe('"Tour" has no steps.');
+  });
+
+  it('reports who changed the tour: a person, an agent, the app', async () => {
+    const agent = createAgent();
+    render(<Controlled agent={agent} />);
+    const changes = recorder(agent);
+
+    fireEvent.click(screen.getByRole('button', { name: 'App opens' }));
+    expect(changes.splice(0)).toEqual([change('open', true, false, 'app'), change('step', 'create', null, 'app')]);
+    await screen.findByRole('dialog');
+
+    fireEvent.click(pillButton('Next'));
+    expect(changes.splice(0)).toEqual([change('step', 'search', 'create', 'user')]);
+
+    await run(agent, 'next');
+    expect(changes.splice(0)).toEqual([change('step', 'invite', 'search', 'agent')]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'App moves' }));
+    expect(changes.splice(0)).toEqual([change('step', 'search', 'invite', 'app')]);
+
+    fireEvent.click(pillButton('Skip'));
+    expect(changes.splice(0)).toEqual([change('open', false, true, 'user', 'skipped'), change('step', null, 'search', 'user')]);
+
+    await run(agent, 'start', ['create']);
+    expect(changes.splice(0)).toEqual([change('open', true, false, 'agent'), change('step', 'create', null, 'agent')]);
+    await run(agent, 'close');
+    expect(changes.splice(0)).toEqual([change('open', false, true, 'agent', 'skipped'), change('step', null, 'create', 'agent')]);
+
+    // The app closing the tour itself carries no reason.
+    fireEvent.click(screen.getByRole('button', { name: 'App opens' }));
+    changes.length = 0;
+    fireEvent.click(screen.getByRole('button', { name: 'App closes' }));
+    expect(changes.splice(0)).toEqual([change('open', false, true, 'app'), change('step', null, 'create', 'app')]);
+  });
+
+  it('reports a person finishing the last step as completed', async () => {
+    const agent = createAgent();
+    render(<Tour agent={agent} defaultOpen defaultStep="done" />);
+    await screen.findByRole('dialog');
+    const changes = recorder(agent);
+    fireEvent.click(pillButton('Done'));
+    expect(changes).toEqual([change('open', false, true, 'user', 'completed'), change('step', null, 'done', 'user')]);
+  });
+
+  it('reports an app that did not take a step, and what the app showed instead', async () => {
+    const agent = createAgent();
+    const onFinish = vi.fn();
+    const { unmount } = render(<Controlled agent={agent} acceptOpen={() => null} acceptStep={() => null} onFinish={onFinish} />);
+    expect(await errorOf(agent, 'start')).toBe('The app did not open "Tour": it is still closed.');
+    unmount();
+
+    render(<Controlled agent={agent} acceptOpen={(open) => (open ? true : null)} acceptStep={(id) => (id === 'invite' ? 'done' : null)} onFinish={onFinish} />);
+    await run(agent, 'start');
+    expect(await errorOf(agent, 'next')).toBe('The app did not show step "search" of "Tour": it still shows step "create".');
+    // Another step than asked: done, with where the tour stands.
+    expect(await run(agent, 'go', ['invite'])).toMatchObject({ ok: true, steps: [{ result: { open: true, step: 'done' } }] });
+    expect(await errorOf(agent, 'close')).toBe('The app did not close "Tour": it still shows step "done".');
+    // As with the person's Skip, the app heard the finish before it kept the tour open.
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'done' });
+  });
+
+  it('holds an uncontrolled tour: starts over when it opens again and keeps the step it closed on while it closes', async () => {
+    const agent = createAgent();
+    render(<Tour agent={agent} defaultStep="search" />);
+    await run(agent, 'start');
+    expect(entry(agent)?.step).toBe('search');
+    await run(agent, 'go', ['invite']);
+    await run(agent, 'close');
+    // The closing pill keeps its text.
+    expect(screen.getByRole('dialog', { hidden: true })).toHaveAccessibleName('Invite your team');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(await run(agent, 'start')).toMatchObject({ ok: true, steps: [{ result: { open: true, step: 'search' } }] });
+    expect(await screen.findByRole('dialog', { name: 'Find anything' })).toBeInTheDocument();
+    await run(agent, 'close');
+    expect((await run(agent, 'start', ['create'])).ok).toBe(true);
+    expect(entry(agent)?.step).toBe('create');
+  });
+
+  it('keeps the storageKey rule of an uncontrolled defaultOpen tour; start still opens it', async () => {
+    localStorage.setItem('tour', JSON.stringify({ version: 1, firstShownAt: 1, outcome: 'skipped', finishedAt: 2 }));
+    const agent = createAgent();
+    render(<Tour agent={agent} defaultOpen storageKey="tour" />);
+    expect(entry(agent)?.open).toBe(false);
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect((await run(agent, 'start')).ok).toBe(true);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+  });
+
+  it('returns the props as they are without an agent', () => {
+    const props: OnboardingProps = { steps: STEPS, defaultOpen: true, onOpenChange: () => {} };
+    let returned: OnboardingProps | undefined;
+    function Probe() {
+      returned = useOnboardingAgent(null, props);
+      return null;
+    }
+    render(<Probe />);
+    expect(returned).toBe(props);
+  });
+
+  it('answers done and gone when the app unmounts the tour in answer to a step', async () => {
+    const agent = createAgent();
+    function Owner() {
+      const [shown, setShown] = useState(true);
+      return shown ? <Tour agent={agent} onOpenChange={(open) => { if (open) setShown(false); }} /> : null;
+    }
+    render(<Owner />);
+    expect(await run(agent, 'start')).toEqual({ ok: true, steps: [{ step: 0, ref: 'onboarding', gone: true }] });
+    expect(agent.snapshot()).toEqual([]);
+  });
+
+  it('connects once under StrictMode, steps and reports as usual, and leaves on unmount', async () => {
+    const agent = createAgent();
+    const { unmount } = render(<StrictMode><Tour agent={agent} /></StrictMode>);
+    expect(agent.snapshot()).toHaveLength(1);
+    const changes = recorder(agent);
+    expect((await run(agent, 'start')).ok).toBe(true);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    fireEvent.click(pillButton('Next'));
+    expect(changes).toEqual([change('open', true, false, 'agent'), change('step', 'create', null, 'agent'), change('step', 'search', 'create', 'user')]);
+    unmount();
+    expect(agent.snapshot()).toEqual([]);
+    expect(verbsOf(agent)).toEqual({});
+  });
+
+  it('describes all five verbs and every verb the snapshot lists', async () => {
+    expect(Object.keys(ONBOARDING_VERBS)).toEqual(['onboarding']);
+    const verbs = ONBOARDING_VERBS.onboarding!;
+    expect(Object.keys(verbs)).toEqual(['start', 'next', 'back', 'go', 'close']);
+    expect(verbs.start).toMatch(/^args \[\] or \[id\]/);
+    expect(verbs.go).toMatch(/^args \[id\]/);
+    expect(Object.isFrozen(verbs)).toBe(true);
+
+    const agent = createAgent();
+    render(<Tour agent={agent} />);
+    expect(verbsOf(agent)).toEqual(ONBOARDING_VERBS);
+    const described = verbsOf(agent);
+    const expectDescribed = () => {
+      for (const record of agent.snapshot()) for (const verb of record.actions) expect(described[record.component]?.[verb]).toEqual(expect.any(String));
+    };
+    expectDescribed();
+    await run(agent, 'start', ['search']);
+    expectDescribed();
+  });
+});

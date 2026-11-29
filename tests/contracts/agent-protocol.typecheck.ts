@@ -1,5 +1,5 @@
 /**
- * Compile-only: the Toaster adapter, the Color picker adapter (shared by the palette's) and the agent bridge declare the same
+ * Compile-only: the Toaster adapter, the Color picker adapter (shared by the palette's), the Onboarding adapter and the agent bridge declare the same
  * protocol on their own, because @cloudlet/toast and the registry components may not import
  * @cloudlet/agent. These checks fail the typecheck as soon as a copy drifts apart.
  */
@@ -10,6 +10,7 @@ import {
 } from '@cloudlet/agent';
 import * as palette from '@/components/ui/color-palette/color-palette-agent';
 import * as picker from '@/components/ui/color-picker/color-picker-agent';
+import * as onboarding from '@/components/ui/onboarding/onboarding-agent';
 import { createCloudlet } from '../../packages/toast/src/index.js';
 import {
   toasterAgent, type AgentChangeShape, type AgentComponentShape, type AgentEntryShape, type AgentPermissionShape, type AgentRunContextShape,
@@ -52,6 +53,22 @@ same<AgentVerbs, picker.AgentVerbsShape>(true);
 same<AgentComponent, picker.AgentComponentShape>(true);
 same<Agent['connect'], picker.AgentConnectorShape['connect']>(true);
 
+// The Onboarding tour's own copy: installing the tour does not install the picker.
+same<AgentEntry, onboarding.AgentEntryShape>(true);
+same<AgentSignal, onboarding.AgentSignalShape>(true);
+same<AgentValue, onboarding.AgentValueShape>(true);
+same<AgentPermission, onboarding.AgentPermissionShape>(true);
+same<AgentStepCall, onboarding.AgentStepCallShape>(true);
+same<AgentStepNames, onboarding.AgentStepNamesShape>(true);
+same<AgentStepCheck, onboarding.AgentStepCheckShape>(true);
+same<AgentRunContext, onboarding.AgentRunContextShape>(true);
+same<AgentRunOutcome, onboarding.AgentRunOutcomeShape>(true);
+same<AgentSummonOutcome, onboarding.AgentSummonOutcomeShape>(true);
+same<AgentChange, onboarding.AgentChangeShape>(true);
+same<AgentVerbs, onboarding.AgentVerbsShape>(true);
+same<AgentComponent, onboarding.AgentComponentShape>(true);
+same<Agent['connect'], onboarding.AgentConnectorShape['connect']>(true);
+
 export function verifyAgentProtocol(bridgeComponent: AgentComponent, bridgeEntry: AgentEntry, toasterEntry: AgentEntryShape) {
   const agent = createAgent();
   // The adapter's result is what connect takes, with no cast.
@@ -81,6 +98,16 @@ export function verifyPaletteAgent(bridgeEntry: AgentEntry, paletteRecord: palet
   // @ts-expect-error A bridge record is not necessarily the palette's.
   const narrowed: palette.ColorPaletteEntry = bridgeEntry;
   void [connector, paletteEntry, narrowed];
+}
+
+export function verifyOnboardingAgent(bridgeEntry: AgentEntry, onboardingRecord: onboarding.OnboardingEntry) {
+  // An agent is what the hook takes, with no cast, and the tour's record is a bridge record.
+  const connector: onboarding.AgentConnectorShape = createAgent();
+  const onboardingEntry: AgentEntry = onboardingRecord;
+  // @ts-expect-error A bridge record is not necessarily the tour's.
+  const narrowed: onboarding.OnboardingEntry = bridgeEntry;
+  const verbs: AgentVerbs = onboarding.ONBOARDING_VERBS;
+  void [connector, onboardingEntry, narrowed, verbs];
 }
 
 export async function verifyAct(): Promise<string | undefined> {
