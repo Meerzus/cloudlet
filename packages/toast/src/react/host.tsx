@@ -1,6 +1,6 @@
 import { Component, createRef, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
-import type { HostLease, RendererBridge, RendererSnapshot } from '../contracts/internal.js';
+import type { CardActions, HostLease, RendererBridge, RendererSnapshot } from '../contracts/internal.js';
 import type { NotificationHandle } from '../contracts/identity.js';
 import type { NotificationSnapshot } from '../contracts/snapshots.js';
 import type { ToasterOffsets, ToasterProps } from '../react.js';
@@ -25,6 +25,18 @@ interface HostProps {
 }
 
 type Presented = NotificationSnapshot<ReactNode>;
+
+/** The Island's card actions: its bridge under its lease, built once per lease. */
+function islandActions(bridge: RendererBridge<ReactNode>, lease: HostLease): CardActions {
+  return {
+    renderError: bridge.renderError,
+    invokeAction: handle => bridge.invokeAction(lease, handle),
+    setFormValue: (handle, name, value) => bridge.setFormValue(lease, handle, name, value),
+    retryOperation: (handle, expected) => bridge.retryOperation(lease, handle, expected),
+    cancelOperation: (handle, expected, reason) => bridge.cancelOperation(lease, handle, expected, reason),
+    reportDiagnostic: diagnostic => bridge.reportDiagnostic(lease, diagnostic),
+  };
+}
 
 /** Snapshots are frozen inert DOM pictures: no ids, roles, aria, links or nested snapshots. */
 function inertClone<T extends Element>(element: T): T {
@@ -121,6 +133,7 @@ function createHostRuntime(owner: Host) {
   const slideOutRef = createRef<HTMLDivElement>();
   const chromeOutRef = createRef<HTMLDivElement>();
   const announcer = createAnnouncer(bridge, lease, doc, () => owner.props.options.announcements);
+  const actions = islandActions(bridge, lease);
   let previousFocus: HTMLElement | null = null;
   let navigating: NotificationHandle | null = null;
   let focusedBefore: HTMLElement | null = null;
@@ -922,7 +935,7 @@ function createHostRuntime(owner: Host) {
     const bottom = named.startsWith('bottom-') || (position === 'auto' && view?.matchMedia?.('(min-width: 48rem)').matches === false);
     const align = named.endsWith('-left') ? 'left' : named.endsWith('-right') ? 'right' : 'center';
     const tails = Math.min(2, Math.max(current.depth, heldTails));
-    const slot = presented ? slotRenderer(bridge, lease, presented.handle, rejectSlotFocus) : null;
+    const slot = presented ? slotRenderer(actions, presented.handle, rejectSlotFocus) : null;
     const page = format(labels.page, defaultLabels.page, index + 1, total);
     const confirm = format(labels.clearAllConfirm, defaultLabels.clearAllConfirm, total);
     const part = partClasses(options.classNames);
@@ -977,8 +990,8 @@ function createHostRuntime(owner: Host) {
                   <Heading notification={presented} slot={slot} part={part} titleId={`${islandId}-title`} />
                   <div className="cloudlet-heading-out" aria-hidden="true" />
                 </div>
-                {open && <Body notification={presented} form={snapshot.forms.find(form => form.handle === presented.handle)} bridge={bridge}
-                  lease={lease} labels={labels} navigate={navigate} slot={slot} part={part} titleId={`${islandId}-title`} />}
+                {open && <Body notification={presented} form={snapshot.forms.find(form => form.handle === presented.handle)} actions={actions}
+                  labels={labels} navigate={navigate} slot={slot} part={part} titleId={`${islandId}-title`} />}
                 <div className="cloudlet-body-out" aria-hidden="true" />
               </div>}
               {preview && <div ref={inertRef} className="cloudlet-peek" aria-hidden="true"><SlidePreview notification={preview} labels={labels} part={part} /></div>}

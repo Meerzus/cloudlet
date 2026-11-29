@@ -186,6 +186,23 @@ export interface RendererBridge<Slot = never> {
   readonly reportDiagnostic: (lease: HostLease, diagnostic: Diagnostic) => BridgeResult;
 }
 
+/**
+ * What the parts of a card can do with its record, without a host lease: run its action or submit
+ * its form, write a field, retry or cancel its operation, report a slot diagnostic. The Toaster
+ * builds it from its bridge and lease; the notification center's port is one.
+ */
+export interface CardActions {
+  /** Immutable presentation fallback for a slot that failed. */
+  readonly renderError: string;
+  /** Runs a command, or validates and submits a form. */
+  readonly invokeAction: (handle: NotificationHandle) => ActionResult;
+  readonly setFormValue: (handle: NotificationHandle, name: string, value: string) =>
+    BridgeResult | { readonly status: 'rejected'; readonly reason: 'no-form' | 'already-pending' };
+  readonly retryOperation: (handle: NotificationHandle, expected: OperationAttemptToken) => RetryOperationResult;
+  readonly cancelOperation: (handle: NotificationHandle, expected: OperationAttemptToken, reason?: unknown) => CancelOperationResult;
+  readonly reportDiagnostic: (diagnostic: Diagnostic) => BridgeResult;
+}
+
 /** How a person clears one record of the notification center: its close button or a swipe. */
 export type CenterCloseReason = Extract<CloseReason, 'close-button' | 'swipe'>;
 
@@ -195,9 +212,7 @@ export type CenterCloseReason = Extract<CloseReason, 'close-button' | 'swipe'>;
  * left the Toaster for the center and live toasts that go to it; any other handle is
  * `stale-handle`. It holds no host lease and touches nothing of the Toaster's host.
  */
-export interface CenterPort {
-  /** Immutable presentation fallback, the same text the Toaster shows. */
-  readonly renderError: string;
+export interface CenterPort extends CardActions {
   /** Calls the listener when the center's snapshot or a draft of one of its forms changes. */
   readonly subscribe: (listener: () => void) => Unsubscribe;
   /**
@@ -205,15 +220,8 @@ export interface CenterPort {
    * no draft changes. The server has none.
    */
   readonly forms: () => readonly FormDraft[];
-  /** Runs a command, or validates and submits a form. */
-  readonly invokeAction: (handle: NotificationHandle) => ActionResult;
-  readonly setFormValue: (handle: NotificationHandle, name: string, value: string) =>
-    BridgeResult | { readonly status: 'rejected'; readonly reason: 'no-form' | 'already-pending' };
-  readonly retryOperation: (handle: NotificationHandle, expected: OperationAttemptToken) => RetryOperationResult;
-  readonly cancelOperation: (handle: NotificationHandle, expected: OperationAttemptToken, reason?: unknown) => CancelOperationResult;
   /** Clears one listed record: one `closed` with the reason and `source: 'user'`. */
   readonly dismiss: (handle: NotificationHandle, reason: CenterCloseReason) => MutationResult;
   /** Opens or closes the center as the person. */
   readonly setOpen: (open: boolean) => MutationResult;
-  readonly reportDiagnostic: (diagnostic: Diagnostic) => BridgeResult;
 }
