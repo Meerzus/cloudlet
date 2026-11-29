@@ -42,6 +42,10 @@ export interface TrackOptions<T, Slot = never, Signal extends CancellationSignal
   readonly isCancellation?: (error: unknown, context: OperationContext<Signal>) => boolean;
   readonly onClose?: (notice: CloseNotice) => void;
   readonly dedupeKey?: never;
+  /** Key of the group the operation's notification joins in the notification center. */
+  readonly group?: string;
+  /** `true` sends the operation's notification to the center, `false` keeps it out; omitted, the center's rule decides. */
+  readonly center?: boolean;
 }
 
 export interface OperationAttempt<T> {

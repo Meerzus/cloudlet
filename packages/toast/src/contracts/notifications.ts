@@ -127,6 +127,10 @@ export interface NotificationSpec<Slot = never, Name extends string = string> ex
   readonly kind?: NotificationKind;
   readonly priority?: Priority;
   readonly dedupeKey?: string;
+  /** Key of the group the notification joins in the notification center; without it the notification stands alone. */
+  readonly group?: string;
+  /** `true` sends the notification to the center, `false` keeps it out; omitted, the center's rule decides. */
+  readonly center?: boolean;
   readonly onClose?: (notice: CloseNotice) => void;
 }
 

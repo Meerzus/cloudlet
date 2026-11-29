@@ -10,7 +10,7 @@ import type {
 
 const contentKeys = ['title', 'description', 'icon', 'progress', 'action', 'announcementPriority', 'duration', 'attention'];
 const patchKeys = [...contentKeys, 'kind', 'priority'];
-const specKeys = [...patchKeys, 'id', 'dedupeKey', 'onClose'];
+const specKeys = [...patchKeys, 'id', 'dedupeKey', 'group', 'center', 'onClose'];
 const messageKeys = [
   'operationSuccess', 'operationError', 'operationCancelled', 'cancellationRequested', 'actionError', 'renderError',
   'fieldRequired', 'fieldTooLong',
@@ -187,7 +187,7 @@ export function validateSpec(value: unknown): readonly InputIssue[] {
   const data = record(value, '', specKeys, issues);
   if (data) {
     common(data, issues, false);
-    fields(data, issues, '', [['id', 'nonempty string'], ['dedupeKey', 'nonempty string'], ['onClose', 'function']]);
+    fields(data, issues, '', [['id', 'nonempty string'], ['dedupeKey', 'nonempty string'], ['group', 'nonempty string'], ['center', 'boolean'], ['onClose', 'function']]);
   }
   return finish(issues);
 }
@@ -214,10 +214,10 @@ export function validateContent(value: unknown, pending = false): readonly Input
 export function validateTrackOptions(value: unknown, isFactory: boolean): readonly InputIssue[] {
   const issues: InputIssue[] = [];
   const data = record(value, '', [
-    'id', 'priority', 'pending', 'success', 'error', 'cancelled', 'cancel', 'isCancellation', 'onClose',
+    'id', 'priority', 'pending', 'success', 'error', 'cancelled', 'cancel', 'isCancellation', 'onClose', 'group', 'center',
   ], issues);
   if (!data) return finish(issues);
-  fields(data, issues, '', [['id', 'nonempty string'], ['priority', ['normal', 'high']]]);
+  fields(data, issues, '', [['id', 'nonempty string'], ['priority', ['normal', 'high']], ['group', 'nonempty string'], ['center', 'boolean']]);
   for (const key of ['pending', 'success', 'error', 'cancelled'] as const) {
     if (key === 'cancelled' && !owns(data, key)) continue;
     if (key !== 'pending' && typeof data[key] === 'function') continue;

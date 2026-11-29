@@ -35,10 +35,13 @@ describe('operation input validation', () => {
       .toContainEqual({ path: 'cancel', message: 'Factory cancellation uses its attempt signal' });
     expect(validateTrackOptions({ ...validOptions(), pending: () => ({ title: 'No mapper here' }) }, false)
       .some(({ path }) => path === 'pending')).toBe(true);
-    for (const key of ['id', 'priority', 'cancelled', 'cancel', 'isCancellation', 'onClose']) {
+    for (const key of ['id', 'priority', 'group', 'center', 'cancelled', 'cancel', 'isCancellation', 'onClose']) {
       expect(validateTrackOptions({ ...validOptions(), [key]: undefined }, false)
         .some(({ path }) => path === key)).toBe(true);
     }
+    expect(validateTrackOptions({ ...validOptions(), group: 'jobs', center: false }, false)).toEqual([]);
+    expect(validateTrackOptions({ ...validOptions(), group: '' }, false).map(({ path }) => path)).toEqual(['group']);
+    expect(validateTrackOptions({ ...validOptions(), center: 'yes' }, false).map(({ path }) => path)).toEqual(['center']);
     for (const key of ['cancel', 'isCancellation', 'onClose']) {
       expect(validateTrackOptions({ ...validOptions(), [key]: 'callback' }, false))
         .toContainEqual({ path: key, message: 'Expected a function' });

@@ -26,6 +26,9 @@ export interface RecordState<Slot> {
   readonly handle: NotificationHandle;
   readonly dedupeKey: string | undefined;
   readonly onClose: NotificationSpec<Slot>['onClose'];
+  /** Group key and center flag from the spec; the notification center reads them, nothing else does. */
+  readonly group: string | undefined;
+  readonly center: boolean | undefined;
   content: Readonly<NotificationContent<Slot>>;
   kind: NotificationKind;
   priority: Priority;
@@ -657,6 +660,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       handle: handle,
       dedupeKey: spec.dedupeKey,
       onClose: spec.onClose,
+      group: spec.group,
+      center: spec.center,
       content: copyContent(spec),
       kind: spec.kind ?? 'info',
       priority: spec.priority ?? 'normal',

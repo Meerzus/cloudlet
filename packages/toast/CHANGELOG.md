@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `show` and `track` take two optional fields, `group` (a key that gathers notifications into one
+  group) and `center` (`true` sends the notification to the notification center, `false` keeps it
+  out). They are validated and kept with the notification, and nothing acts on them yet: the
+  notification center reads them. An `update` patch cannot change either.
+
 ## 1.4.1 — 2026-11-29
 
 A fix for apps that scale their interface with CSS `zoom`: the Island now fits its content under any
