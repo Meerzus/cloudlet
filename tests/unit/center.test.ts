@@ -112,13 +112,11 @@ describe('notification center subpath', () => {
     expect(Object.isFrozen(server) && Object.isFrozen(server.entries)).toBe(true);
   });
 
-  it('answers open, close, add and clear without changing anything yet, and empties on dispose', () => {
+  it('answers add and clear without changing anything yet, and empties on dispose', () => {
     const { controller } = harness();
     const center = createNotificationCenter(controller);
     admit(controller, { title: 'Live', center: true });
     const snapshot = center.getSnapshot();
-    expect(center.open()).toEqual({ status: 'unchanged' });
-    expect(center.close()).toEqual({ status: 'unchanged' });
     expect(center.add({ title: 'From the server' })).toMatchObject({ status: 'rejected' });
     expect(center.clear()).toEqual({ status: 'cleared', count: 0 });
     expect(center.getSnapshot()).toBe(snapshot);

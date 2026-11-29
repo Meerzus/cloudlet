@@ -37,6 +37,8 @@ async function sequence(seed: number, withCenter: boolean) {
   const closes = new Map<NotificationHandle, number>();
   const handles: NotificationHandle[] = [];
   const parked = new Set<NotificationHandle>();
+  // Opens of the center that took effect, and notifications admitted while it was open.
+  const opened = { opens: 0, admitted: 0 };
   const pending: Deferred<unknown>[] = [];
   const operations: OperationHandle<unknown>[] = [];
   const errors: string[] = [];
@@ -46,6 +48,7 @@ async function sequence(seed: number, withCenter: boolean) {
       if (closes.has(event.handle)) errors.push(`Admitted twice: ${event.handle.id}`);
       closes.set(event.handle, 0);
       handles.push(event.handle);
+      if (center?.getSnapshot().open) opened.admitted++;
     }
     if (event.type === 'closed') {
       const count = closes.get(event.handle);
@@ -147,6 +150,12 @@ async function sequence(seed: number, withCenter: boolean) {
         else if (random(4) === 0) { bridge.detach(lease); lease = undefined; } else clock.advanceBy(random(10_000));
         break;
     }
+    // With a center, it is opened and closed now and then; the stream of choices without one stays
+    // as it was recorded.
+    if (center && random(12) === 0) {
+      if (center.getSnapshot().open) center.close();
+      else if (center.open().status === 'applied') opened.opens++;
+    }
     // The renderer usually shows what it is given: acknowledge most presentations.
     const shown = presented();
     if (lease && shown?.token && random(3) !== 0) bridge.acknowledgePresentation(lease, shown.handle, shown.token);
@@ -162,6 +171,9 @@ async function sequence(seed: number, withCenter: boolean) {
     for (const handle of left) parked.add(handle);
     if (toaster.some((handle) => left.includes(handle) || parked.has(handle))) errors.push(`Back in the Toaster at step ${step}`);
     if (entries.some((entry) => entry.toast && !toaster.includes(entry.handle))) errors.push(`A toast entry without a toast at step ${step}`);
+    // An open center leaves no toast of its own in the Toaster (no update here gives a toast a
+    // description).
+    if (center.getSnapshot().open && entries.some((entry) => entry.toast)) errors.push(`A toast for the open center at step ${step}`);
     if (new Set([...toaster, ...left]).size !== live.length || live.some((handle) => !toaster.includes(handle) && !left.includes(handle))) {
       errors.push(`Live handles and places differ at step ${step}`);
     }
@@ -175,7 +187,7 @@ async function sequence(seed: number, withCenter: boolean) {
   expect([...closes.values()].every((count) => count === 1)).toBe(true);
   expect(clock.pendingCount).toBe(0);
   if (center) expect(center.getSnapshot().entries).toEqual([]);
-  return { trace, parked: parked.size };
+  return { trace, parked: parked.size, opened };
 }
 
 const SEEDS = [0x3a72f10b, 0x1984babe, 0x71c053ed] as const;
@@ -196,8 +208,10 @@ describe('generated sequences', () => {
 
 describe('generated sequences with a center', () => {
   it.each(SEEDS)('admit, then close each handle exactly once, and keep it in one place until then (seed %i)', async (seed) => {
-    const { parked } = await sequence(seed, true);
+    const { parked, opened } = await sequence(seed, true);
     expect(parked).toBeGreaterThan(0);
+    expect(opened.opens).toBeGreaterThan(0);
+    expect(opened.admitted).toBeGreaterThan(0);
   });
 });
 

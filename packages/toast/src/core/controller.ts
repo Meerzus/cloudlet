@@ -88,11 +88,17 @@ export interface Announcement<Slot> {
 /**
  * What the core tells a connected notification center (core/center.ts) and asks of it. The center
  * keeps its own state; the core reports each record it admits, inside the admitting transaction,
- * and asks whether a record's toast leaves for the center when its time runs out.
+ * asks whether a record's toast leaves for the center when its time runs out, and whether a new
+ * notification skips the Toaster because the center is open.
  */
 export interface CenterHook<Slot> {
   /** Called once per record, before its budget is set and before it is published. */
   readonly admitted: (record: RecordState<Slot>) => void;
+  /**
+   * The center is open and the notification goes to it: it is admitted straight into the center,
+   * without a toast. `operation` is true for a tracked operation.
+   */
+  readonly receives: (spec: NotificationSpec<Slot>, operation: boolean) => boolean;
   /** The record goes to the center by the center's rule, as its content is now. */
   readonly takes: (record: RecordState<Slot>) => boolean;
   /** Time on screen of a toast that goes to the center when its spec gives none. */
@@ -703,7 +709,11 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       });
       return { status: 'deduplicated', handle: existing.handle, occurrences };
     }
-    if (records.size >= 100) {
+    // While the center is open, a notification that goes to it skips the Toaster altogether: no
+    // toast, no presentation, no attention, nothing for the Toaster to announce, and no place in
+    // its capacity. Only `track` passes `initialize`, which binds the operation.
+    const direct = center?.receives(spec, initialize !== undefined) === true;
+    if (!direct && records.size >= 100) {
       mutate((deliveries) => {
         overflow = Math.min(Number.MAX_SAFE_INTEGER, overflow + 1);
         const overflowValue = freeze({ count: overflow, pending: true });
@@ -743,10 +753,15 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     };
     // The center learns of the record first: its budget depends on whether the center takes it.
     center?.admitted(record);
-    record.remaining = budget(record);
-    records.set(id, record);
-    initialize?.(record);
-    nominate(record, now);
+    if (direct) {
+      centerRecords.set(id, record);
+      initialize?.(record);
+    } else {
+      record.remaining = budget(record);
+      records.set(id, record);
+      initialize?.(record);
+      nominate(record, now);
+    }
     const deliveries: Delivery[] = [{ type: 'admitted', source: 'app', handle }];
     if (record.operation) {
       const operation = record.operation.getSnapshot();

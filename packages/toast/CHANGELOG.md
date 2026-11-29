@@ -24,6 +24,17 @@
   it alone, `dispose()` closes it, and a `show` with its `dedupeKey` starts a new notification
   (its `id` is still taken). "Saved" and other toasts that do not go to the center close with
   `timeout` as before. A controller without a center behaves exactly as it did.
+- The notification center opens and closes: `open()` takes every live toast that goes to the
+  center out of the Toaster at once, permanent ones and those with an operation or an action in
+  progress or a form being filled in included (the values go with them), and the snapshot shows
+  `open: true` and `unseen: 0`. An open Island on such a toast moves to the next one that stays, or
+  collapses; an auto-open, an agent's request and focus on it are dropped. While the center is
+  open, a new notification that goes to it is admitted straight into the center: `admitted` (and
+  `operation-started`) as usual, but no toast, no `presented`, no auto-open and nothing the
+  Toaster announces, and a full Toaster does not refuse it. "Saved" and other toasts that do not go
+  to the center still show. `close()` only closes the center: nothing comes back to the Toaster,
+  and new arrivals count as unseen again. Both answer `unchanged` when the center already is in that
+  state and `disposed` after the controller is disposed.
 
 ## 1.4.1 — 2026-11-29
 
