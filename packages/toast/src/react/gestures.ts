@@ -1,4 +1,5 @@
 import { MOTION } from './motion.js';
+import { cssZoom } from './zoom.js';
 
 const { swipe } = MOTION;
 
@@ -63,6 +64,8 @@ interface SwipeOptions {
 interface PointerSwipe {
   readonly pointer: number;
   readonly candidate: SwipeCandidate;
+  /** Viewport px per CSS px of the host (`cssZoom`): pointer travel is divided by it. */
+  readonly zoom: number;
   readonly startX: number;
   readonly startY: number;
   session: SwipeSession | null;
@@ -80,6 +83,8 @@ interface PointerSwipe {
 interface WheelSwipe {
   /** Started over the open Island (`claimsWheel`). */
   readonly claimed: boolean;
+  /** Viewport px per CSS px of the host (`cssZoom`): wheel deltas are divided by it. */
+  readonly zoom: number;
   /** Decided after `MOTION.swipe.intent` px of summed travel, like a pointer. */
   axis: SwipeAxis | null;
   travelX: number;
@@ -104,6 +109,10 @@ const interactive = 'button,a,input,select,textarea,summary,label,[role="button"
  * browser (native scroll) for the rest of the gesture. Buttons and links never start
  * a swipe, except the collapsed pill, which is itself the swipe surface. Layout,
  * physics and store commands stay with the caller.
+ *
+ * Travel, velocity and thresholds are CSS px of the host: under a CSS `zoom` on an
+ * ancestor, pointer and wheel input (viewport px) is divided by it, so content follows
+ * the finger and every distance scales with the zoomed interface.
  */
 export function createSwipe(root: HTMLElement, options: SwipeOptions) {
   const view = root.ownerDocument.defaultView;
@@ -154,7 +163,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     const candidate = options.begin(target, 'pointer');
     if (!candidate) return;
     current = {
-      pointer: event.pointerId, candidate, startX: event.clientX, startY: event.clientY, session: null, axis: null,
+      pointer: event.pointerId, candidate, zoom: cssZoom(root), startX: event.clientX, startY: event.clientY, session: null, axis: null,
       captured: false, x: 0, y: 0, lastX: event.clientX, lastY: event.clientY, time: event.timeStamp, velocityX: 0, velocityY: 0,
     };
   };
@@ -164,12 +173,12 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
       const position = axis === 'X' ? event.clientX : event.clientY;
       const last = gesture[`last${axis}`];
       // A pause before lifting the finger is not a flick.
-      if (elapsed > 0 && position !== last) gesture[`velocity${axis}`] = (position - last) / elapsed;
+      if (elapsed > 0 && position !== last) gesture[`velocity${axis}`] = (position - last) / gesture.zoom / elapsed;
       else if (elapsed > 0 && (!release || elapsed > 80)) gesture[`velocity${axis}`] = 0;
       gesture[`last${axis}`] = position;
     }
-    gesture.x = event.clientX - gesture.startX;
-    gesture.y = event.clientY - gesture.startY;
+    gesture.x = (event.clientX - gesture.startX) / gesture.zoom;
+    gesture.y = (event.clientY - gesture.startY) / gesture.zoom;
     gesture.time = event.timeStamp;
   }
   const move = (event: PointerEvent) => {
@@ -227,7 +236,9 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
   const scroll = (event: WheelEvent) => {
     // Pinch zoom (ctrl+wheel) and a running pointer swipe stay untouched.
     if (disposed || current || event.ctrlKey) return;
-    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientWidth || 1 : 1;
+    // Pixel deltas are viewport px; lines and pages are counted in the host's own CSS px.
+    const zoom = wheel?.zoom ?? cssZoom(root);
+    const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientWidth || 1 : 1 / zoom;
     const dx = event.deltaX * unit;
     const dy = event.deltaY * unit;
     const time = event.timeStamp;
@@ -249,7 +260,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     if (!wheel) {
       const claimed = event.target instanceof view.Element && (options.claimsWheel?.(event.target) ?? false);
       wheel = {
-        claimed, axis: null, travelX: 0, travelY: 0, candidate: null, session: null,
+        claimed, zoom, axis: null, travelX: 0, travelY: 0, candidate: null, session: null,
         spent: false, spentAt: 0, lastDx: dx, offset: 0, velocity: 0, time, timer: 0,
       };
     }

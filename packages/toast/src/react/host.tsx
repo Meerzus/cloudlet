@@ -14,6 +14,7 @@ import { createRoundedRectPath } from './shape.js';
 import { emptyView, planShell, shellView } from './plan.js';
 import type { ShellPlan, ShellView } from './plan.js';
 import { visibleViewport } from './viewport.js';
+import { cssZoom } from './zoom.js';
 
 interface HostProps {
   readonly bridge: RendererBridge<ReactNode>;
@@ -248,8 +249,11 @@ function createHostRuntime(owner: Host) {
     const width = doc.documentElement.clientWidth || view.innerWidth;
     const height = doc.documentElement.clientHeight || view.innerHeight;
     const rect = visibleViewport(width, height, view.visualViewport);
+    // The viewport is measured in viewport pixels, a `zoom` on <html> included; the host's insets
+    // are CSS pixels inside the zoom of its ancestors.
+    const zoom = cssZoom(rootRef.current);
     for (const edge of ['top', 'right', 'bottom', 'left', 'width', 'height'] as const) {
-      rules.viewport?.setProperty(`--cloudlet-viewport-${edge}`, `${rect[edge]}px`);
+      rules.viewport?.setProperty(`--cloudlet-viewport-${edge}`, `${rect[edge] / zoom}px`);
     }
   }
   const bottomEdge = () => rootRef.current?.dataset.edge === 'bottom';
@@ -345,13 +349,19 @@ function createHostRuntime(owner: Host) {
     if (progressActive && progressFill?.isConnected) progressFill.setAttribute('stroke-dasharray', `${Math.round(frame.progress * 10000) / 100} 100`);
   }
 
-  /** Layout size of the stack equals the shell's target box and is unaffected by its transforms. */
+  /**
+   * Layout size of the stack equals the shell's target box and is unaffected by its transforms.
+   * The rectangle is in viewport pixels and the shape is written in the stack's CSS pixels: a CSS
+   * `zoom` on an ancestor is divided out, or the shell would grow by it.
+   */
   function measure() {
     const stack = stackRef.current;
     const clip = clipRef.current;
     const presented = shellView(owner.props.snapshot).presented;
     if (!stack || !clip || !view || !motion || !presented) { measurable = false; return; }
-    const bounds = stack.getBoundingClientRect();
+    const rect = stack.getBoundingClientRect();
+    const zoom = cssZoom(stack);
+    const bounds = { width: rect.width / zoom, height: rect.height / zoom };
     measurable = bounds.width > 0 && bounds.height > 0;
     syncReadable(presented);
     if (!measurable) return;
@@ -503,7 +513,9 @@ function createHostRuntime(owner: Host) {
     measure();
     const from = pending?.heading;
     const to = from && plan.morph !== 'none' ? heading()?.getBoundingClientRect() : null;
-    if (from && to) motion.shiftHeading(from.left - to.left, from.top - to.top, plan.morph === 'open' ? 'open' : 'close');
+    // Both rectangles are viewport pixels; the shift is written in the shell's CSS pixels.
+    const zoom = from && to ? cssZoom(shellRef.current) : 1;
+    if (from && to) motion.shiftHeading((from.left - to.left) / zoom, (from.top - to.top) / zoom, plan.morph === 'open' ? 'open' : 'close');
     const edge = edgeSign();
     const flung = fling && previous.presented?.handle === fling.handle && !next.stack.includes(fling.handle) ? fling : undefined;
     if (fling && !next.stack.includes(fling.handle)) fling = null;

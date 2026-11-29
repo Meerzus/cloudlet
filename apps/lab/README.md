@@ -54,6 +54,7 @@ Query routes work on Vite and on the production CSP server without an SPA fallba
 |---|---|
 | `?fixture=attention` | Deterministic auto-open (`delay`, `theme`, `dir`, `position`, `timeScale`) |
 | `?fixture=slider` | `count` notifications (1–12) with the Island open |
+| `&cssZoom=1.5`, `0.75`, `nested` | A CSS `zoom` on the page for `slider`, `attention`, `mobile`, `accessibility` and `?surface` (`nested`: 2 on `<html>` × 0.75 on `<body>`) |
 | `?fixture=no-reset` | Native UA defaults, no global reset |
 | `?fixture=hostile` | Global element selectors the shell must not inherit |
 | `?fixture=long-text` | Russian (a Cyrillic sample), Arabic and a long URL in one stack; RTL |

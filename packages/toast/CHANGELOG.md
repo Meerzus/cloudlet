@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- The Island fits its content under a CSS `zoom` on an ancestor, such as `html { zoom: 1.5 }`, a
+  `zoom` below 1 or two nested ones. The shell used to be measured in viewport pixels and drawn in
+  CSS pixels inside the same zoom, so it grew by the zoom (at 2.4 an open Island covered the page);
+  the room the host takes in the viewport had the same mistake. The heading's morph between the
+  pill and the Island now starts where the title was, and a swipe of the pill or the slides follows
+  the finger, with its thresholds scaled with the interface. Without a `zoom` nothing changes.
+
 ## 1.4.0 — 2026-11-29
 
 The stable release of 1.4.0-rc.1, published to npm as `latest` (`npm install @cloudlet/toast`); the
