@@ -137,6 +137,13 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   shows, the pill is `aria-busy`, and the live region says "Step 3 of 5. Title. Loading…" until the
   step shows, then the whole step as before. A step that shows within the announcement's delay is
   spoken whole, with no loading words first. New label `labels.waiting` (`"Loading…"`).
+- A step can go on by any event on its target, not only a press: `advanceOn: { event, when }` moves
+  the tour on when `event` happens on the target, or bubbles up to it from inside, and `when`, if
+  given, returns `true` for it — typing the right value in a field (`'input'`), picking an option
+  (`'change'`) or the app's own event dispatched on the target (`new CustomEvent('project-created')`).
+  Such a step waits for the person like one with `'click'`: no Next, → does nothing, and the agent
+  bridge does not step past it. A `when` that throws is a development warning and the step stays.
+  New type `OnboardingAdvance`.
 
 ## 2026-11-25
 

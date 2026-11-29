@@ -53,8 +53,12 @@ export interface OnboardingStep {
   readonly body?: string;
   /** Side of the target for the pill; `auto` (the default) picks the side where it fits. */
   readonly placement?: OnboardingPlacement;
-  /** Go on when the person presses the target: the pill has no Next and → does nothing (a target that is not found keeps Next). */
-  readonly advanceOn?: 'click';
+  /**
+   * Go on when the person acts on the target: `'click'` on a press, an `OnboardingAdvance` on its
+   * event. The step waits for the person: the pill has no Next and → does nothing (a target that is
+   * not found keeps Next).
+   */
+  readonly advanceOn?: 'click' | OnboardingAdvance;
   /**
    * How long, in ms, the step waits for a target that is not on the page (or not shown) when it
    * becomes current: the pill already shows the step with Next off, the cutout holds where it was,
@@ -75,6 +79,20 @@ export interface OnboardingStep {
    * no clean-up function.
    */
   readonly before?: (context: OnboardingBeforeContext) => void | Promise<void>;
+}
+
+/**
+ * A step goes on when `event` happens on its target and `when`, if given, returns `true` for it.
+ * Events from inside the target reach it by bubbling (`input`, `change`, `click`, `keydown`); those
+ * that do not bubble, like `focus`, count only on the target itself. An app's own condition is its own
+ * event on the target (`target.dispatchEvent(new CustomEvent('project-created', { bubbles: true }))`)
+ * or a controlled `step`. A `when` that throws is a development warning, and the step stays.
+ */
+export interface OnboardingAdvance {
+  /** The event's type, such as `'input'`, `'change'` or an app's own `'project-created'`. */
+  readonly event: string;
+  /** Whether this event moves the tour on; without it, any such event does. */
+  readonly when?: (event: Event) => boolean;
 }
 
 /** What a step's `before` is given. */
@@ -1094,8 +1112,8 @@ export function useOnboardingReminder({ enabled, storageKey, remind, onDue }: On
  * takes arrows. A live region speaks "Step 2 of 5. Title. Text". Closing (or unmounting while open)
  * returns focus to the element that had it when the tour opened, or to the control pressed to open it
  * where the browser does not focus a pressed button. The app closing it through `open` folds it back,
- * or opens it away like Done with `exit="complete"`. A step with `advanceOn: 'click'` goes on when
- * the target is pressed. With `storageKey` the tour remembers that it was completed or skipped and
+ * or opens it away like Done with `exit="complete"`. A step with `advanceOn` goes on when
+ * the target is pressed, or on its event there. With `storageKey` the tour remembers that it was completed or skipped and
  * does not open on its own again; with `remind` as well it opens on its own again every so often for
  * a while — at mount or when the person comes back to the tab, never while they type in a field or
  * have a modal dialog open.
@@ -1209,7 +1227,7 @@ export function Onboarding({
    */
   const [wait, setWait] = useState<{ readonly step: string; readonly generation: number; readonly for: OnboardingWait['for'] } | null>(null);
   const pending = showing && wait !== null;
-  const waits = step?.advanceOn === 'click' && !missing;
+  const waits = step?.advanceOn !== undefined && !missing;
 
   const ids = useId();
   const titleId = `${ids}-title`;
@@ -1628,16 +1646,37 @@ export function Onboarding({
     element.animate({ opacity: [opacity, 1] }, { duration: (PULSE.settle * (1 - opacity)) / (1 - PULSE.low), easing: 'ease-out' });
   }, [pending]);
 
-  // A step that waits for the target: a press on it (its own handlers run as usual) goes on.
-  // Listens once the target is there: a step still waiting for it has none yet.
+  // A step that waits for the person: a press on its target, or its `advanceOn` event there that
+  // `when` lets through, goes on (the target's own handlers run as usual). Listens once the target is
+  // there: a step still waiting for it has none yet. `when` is read when the event comes, so a new
+  // function on every render does not re-attach the listener.
+  const advance = step?.advanceOn;
+  const advanceEvent = advance === undefined ? undefined : advance === 'click' ? 'click' : advance.event;
   const waitsKey = waits ? stepKey : undefined;
+  const when = useRef(advance);
+  when.current = advance;
   useEffect(() => {
     const element = target.current;
-    if (!showing || pending || waitsKey === undefined || !element) return;
-    const onClick = () => act.current.next();
-    element.addEventListener('click', onClick);
-    return () => element.removeEventListener('click', onClick);
-  }, [showing, pending, waitsKey]);
+    if (!showing || pending || waitsKey === undefined || advanceEvent === undefined || !element) return;
+    const onEvent = (event: Event) => {
+      const rule = when.current;
+      if (typeof rule === 'object' && rule.when) {
+        let pass: boolean;
+        try {
+          pass = rule.when(event) === true;
+        } catch (error) {
+          if (process.env.NODE_ENV !== 'production') {
+            console.warn(`Onboarding: the advanceOn "when" of step "${waitsKey}" threw, so the step stays.`, error);
+          }
+          return;
+        }
+        if (!pass) return;
+      }
+      act.current.next();
+    };
+    element.addEventListener(advanceEvent, onEvent);
+    return () => element.removeEventListener(advanceEvent, onEvent);
+  }, [showing, pending, waitsKey, advanceEvent]);
 
   // Keys while the tour is open: → ← Esc, and Tab round the pill and the target.
   useEffect(() => {

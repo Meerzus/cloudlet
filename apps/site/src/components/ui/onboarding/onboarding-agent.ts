@@ -430,9 +430,9 @@ const texts = freeze({
 const DEFAULT_NAME = 'onboarding';
 const DEFAULT_LABEL = 'Tour';
 
-/** Whether a step waits for the person: it goes on by a press on its target, and the target is on the page (a missing one leaves the tour its Next). */
+/** Whether a step waits for the person: it goes on by a press or another event on its target (`advanceOn`), and the target is on the page (a missing one leaves the tour its Next). */
 function waitsForPerson(step: OnboardingStep): boolean {
-  return step.advanceOn === 'click' && typeof document !== 'undefined' && resolveTarget(step.target, document) !== null;
+  return step.advanceOn !== undefined && typeof document !== 'undefined' && resolveTarget(step.target, document) !== null;
 }
 
 const sameSteps = (a: readonly OnboardingEntryStep[], b: readonly OnboardingEntryStep[]) =>

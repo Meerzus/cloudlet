@@ -484,6 +484,118 @@ describe('Onboarding steps that wait for the target', () => {
     key('ArrowRight');
     expect(dialog()).toHaveAccessibleName('Two');
   });
+
+  it('goes on by an event on the target only when its when says so, and is not paged over with →', async () => {
+    const onFinish = vi.fn();
+    const when = vi.fn((event: Event) => (event.target as HTMLInputElement).value === 'Acme');
+    render(
+      <>
+        <input id="name" aria-label="Project name" />
+        <Onboarding steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input', when } }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion onFinish={onFinish} />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Name it' });
+    expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('Name it');
+    const field = screen.getByRole('textbox', { name: 'Project name' });
+    // A press is not the step's event.
+    fireEvent.click(field);
+    expect(dialog()).toHaveAccessibleName('Name it');
+    fireEvent.input(field, { target: { value: 'Ac' } });
+    expect(when).toHaveBeenCalledTimes(1);
+    expect(dialog()).toHaveAccessibleName('Name it');
+    fireEvent.input(field, { target: { value: 'Acme' } });
+    expect(dialog()).toHaveAccessibleName('After');
+    // The field no longer moves the tour once the step has gone.
+    fireEvent.input(field, { target: { value: 'Acme 2' } });
+    expect(when).toHaveBeenCalledTimes(2);
+    expect(onFinish).not.toHaveBeenCalled();
+  });
+
+  it('counts an event that bubbles up from inside the target, and goes on by any such event without when', async () => {
+    render(
+      <>
+        <fieldset id="plan">
+          <label><input type="radio" name="plan" value="free" />Free</label>
+          <label><input type="radio" name="plan" value="pro" />Pro</label>
+        </fieldset>
+        <Onboarding steps={[{ id: 'plan', target: '#plan', title: 'Pick a plan', advanceOn: { event: 'change' } }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Pick a plan' });
+    fireEvent.click(screen.getByRole('radio', { name: 'Pro' }));
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it("goes on by the app's own event dispatched on the target, and completes on the last step", async () => {
+    const onFinish = vi.fn();
+    render(
+      <>
+        <section id="projects">Projects</section>
+        <Onboarding steps={[{ id: 'create', target: '#projects', title: 'Create one', advanceOn: { event: 'project-created', when: (event) => (event as CustomEvent<{ id: string }>).detail.id !== '' } }]} defaultOpen reducedMotion onFinish={onFinish} />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Create one' });
+    const projects = document.getElementById('projects')!;
+    act(() => { projects.dispatchEvent(new CustomEvent('project-created', { detail: { id: '' } })); });
+    expect(onFinish).not.toHaveBeenCalled();
+    act(() => { projects.dispatchEvent(new CustomEvent('project-created', { detail: { id: 'p1' } })); });
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'completed', step: 'create' });
+  });
+
+  it('warns and stays when when throws, and goes on by a later event it lets through', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const when = (event: Event) => {
+      const value = (event.target as HTMLInputElement).value;
+      if (value === 'boom') throw new Error('broken check');
+      return value === 'ok';
+    };
+    render(
+      <>
+        <input id="name" aria-label="Project name" />
+        <Onboarding steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input', when } }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Name it' });
+    const field = screen.getByRole('textbox', { name: 'Project name' });
+    fireEvent.input(field, { target: { value: 'boom' } });
+    expect(dialog()).toHaveAccessibleName('Name it');
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('advanceOn "when" of step "name" threw'), expect.any(Error));
+    fireEvent.input(field, { target: { value: 'ok' } });
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('keeps one listener across renders that pass a new when, and drops it when the tour closes', async () => {
+    const add = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+    function Tour() {
+      const [open, setOpen] = useState(true);
+      const [count, setCount] = useState(0);
+      return (
+        <>
+          <input id="name" aria-label="Project name" />
+          <button type="button" onClick={() => setCount(count + 1)}>Render {count}</button>
+          <Onboarding open={open} onOpenChange={setOpen} steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input', when: () => count > 0 } }, { id: 'after', title: 'After' }]} reducedMotion />
+          <button type="button" onClick={() => setOpen(false)}>Close tour</button>
+        </>
+      );
+    }
+    render(<Tour />);
+    await screen.findByRole('dialog', { name: 'Name it' });
+    const field = screen.getByRole('textbox', { name: 'Project name' });
+    const inputs = () => add.mock.calls.filter(([type], at) => type === 'input' && add.mock.contexts[at] === field).length;
+    expect(inputs()).toBe(1);
+    // The latest when is read when the event comes.
+    fireEvent.input(field, { target: { value: 'a' } });
+    expect(dialog()).toHaveAccessibleName('Name it');
+    fireEvent.click(screen.getByRole('button', { name: 'Render 0' }));
+    expect(inputs()).toBe(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Close tour' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.input(field, { target: { value: 'b' } });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    add.mockRestore();
+  });
 });
 
 describe('Onboarding steps that wait for their target to appear', () => {

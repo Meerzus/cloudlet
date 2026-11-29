@@ -187,6 +187,16 @@ describe('useOnboardingAgent', () => {
     expect((await run(agent, 'next')).ok).toBe(true);
   });
 
+  it('counts a step that goes on by an event on its target as waiting for the person', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'typed', target: '#search', title: 'Type a query', advanceOn: { event: 'input', when: () => true } }, STEPS[3]!];
+    render(<Tour agent={agent} steps={steps} />);
+    expect((entry(agent)?.steps as unknown[] | undefined)?.[1]).toMatchObject({ id: 'typed', waitsForPerson: true });
+    expect((await run(agent, 'start', ['typed'])).ok).toBe(true);
+    expect(await errorOf(agent, 'next')).toMatch(/waits for the person/);
+    expect(entry(agent)?.step).toBe('typed');
+  });
+
   it('lets an agent past a waiting step whose target is not on the page, as the tour keeps Next', async () => {
     const agent = createAgent();
     const steps = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click' as const }, STEPS[3]!];
