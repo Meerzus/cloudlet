@@ -153,6 +153,15 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   longer steps past it there; the current step shown without its target after its `timeout` gets
   `next` back, as it gets Next. Waiting reaches subscribers as no change of its own; the app's own
   `onWaitChange` is still called. New type `OnboardingEntryWaiting`.
+- The Onboarding page describes waiting steps and tours across pages: a step waiting for its target,
+  `timeout` and what happens when it runs out, `before({ signal })` with a menu that opens and a
+  request that stops, `advanceOn: { event, when }` with a field, a choice and an app's own event,
+  `onWaitChange` and `data-pending`; a recipe for a tour across pages in the Next.js App Router (the
+  tour in the root layout, `router.push` in `before`) and in a plain React app; the record's
+  `waiting` and the new `waitsForPerson` rule in the Agent section; `before`, `timeout`, the object
+  `advanceOn`, `onWaitChange` and `labels.waiting` in the references, and what a screen reader hears
+  while a step waits. Two new examples: Menu, where pressing File opens a menu and the next step
+  lands on its item, and Waiting, with a target that appears a moment later and one that never does.
 
 ## 2026-11-25
 

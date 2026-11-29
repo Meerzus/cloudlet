@@ -29,7 +29,7 @@ It adds seven files under your `ui` and `lib` aliases and nothing to `package.js
 
 ## Usage
 
-Describe the steps as data and control `open`. Each step has an `id`, a `title`, an optional `body` and a `target`: a CSS selector, a ref or a function that returns the element. A step without a target, or whose target is not on the page, stands in the centre of the screen; in development the console names the step whose target was not found.
+Describe the steps as data and control `open`. Each step has an `id`, a `title`, an optional `body` and a `target`: a CSS selector, a ref or a function that returns the element. A step without a target stands in the centre of the screen. A step whose target is not on the page yet waits for it, and one whose target never shows stands in the centre too; in development the console names the step whose target was not found ([Waiting for a target](#waiting-for-a-target)).
 
 ```tsx title="product-tour.tsx"
 "use client";
@@ -61,7 +61,7 @@ export function ProductTour() {
 
 `onOpenChange(false)` and `onFinish` come when the person closes the tour: Done on the last step finishes it as `completed`, Skip and Esc as `skipped`, and `step` says where they were. When your app closes it through `open={false}`, neither is called: the app already knows. Such a close folds the tour back like Skip; give `exit="complete"` when your app closes it because the person finished, and it opens away like Done. Leave `open` out and give `defaultOpen` for a tour that opens by itself after mount; `step` with `onStepChange` controls the current step the same way, and `defaultStep` picks where an uncontrolled tour starts.
 
-The tour opens out of the element that had focus, usually the button that started it, and Skip folds it back there; Done opens the cutout past the edges of the screen. A step with `advanceOn: "click"` has no Next: it goes on when the person presses its target. The pill sits on the side of the target where it fits, or on the `placement` you give, and stays inside the viewport; the tour follows scrolling and resizing and scrolls a target out of view into the middle of the screen.
+The tour opens out of the element that had focus, usually the button that started it, and Skip folds it back there; Done opens the cutout past the edges of the screen. A step with `advanceOn: "click"` has no Next: it goes on when the person presses its target. `advanceOn: { event, when }` does the same for any other event on the target, such as the right value typed in a field ([Waiting for a target](#waiting-for-a-target)). The pill sits on the side of the target where it fits, or on the `placement` you give, and stays inside the viewport; the tour follows scrolling and resizing and scrolls a target out of view into the middle of the screen.
 
 ### Show once
 
@@ -116,6 +116,161 @@ The record gains three fields, all optional, and stays version 1, so a record wr
 
 `lastShownAt` is written each time the tour shows, `completedAt` the first time it is completed (a later Skip keeps it), and `dismissedAt` while Don't show again is checked. Changing the steps does not reset the record; when a new version of the tour should start over, put the version in the key: `storageKey="welcome-v2"`.
 
+### Waiting for a target
+
+A step whose target is not on the page when it becomes current waits for it: the pill already shows the step's title and text with Next turned off and its count pulsing softly, the cutout stays on the previous target — or closes into a point where it was, when that has gone too — and as soon as the target is on the page and visible, the cutout flies to it from there. A target already there shows at once, with no waiting. Back, Skip, Esc and ← work while the step waits.
+
+`timeout` bounds the wait, in milliseconds from the moment the step became current: 5000 by default, `0` not to wait at all and `Infinity` to wait as long as the step is current. When it runs out, the step shows in the centre as a step without a target: in development the console warns about it, a step with `advanceOn` gets Next back, and the tour goes on — `onFinish` is not called and its reason stays `completed` or `skipped`.
+
+`before({ signal })` gets the page ready for a step: open a menu, switch a tab, go to another page. It is called each time the step becomes current, however it got there — Next, Back, the keys, a press on an `advanceOn` target, a controlled `step`, the agent, the tour opening on it — and its `OnboardingBeforeContext` holds an `AbortSignal`. The tour waits for the promise it returns, then for the target, all within the step's `timeout`. The signal aborts when the step stops being current, the tour closes however it closes, it unmounts, or the timeout runs out first; a promise that settles after that changes nothing. A throw or a rejection is a development warning, and the step goes on to its target. There is no clean-up function: a step that should close the menu again closes it in the `before` of the step before it.
+
+```tsx title="menu-tour.tsx"
+"use client";
+
+import { useState } from "react";
+import { Onboarding, type OnboardingStep } from "@/components/ui/onboarding/onboarding";
+
+export function MenuTour({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+  const [menu, setMenu] = useState(false);
+  const steps: OnboardingStep[] = [
+    { id: "file", target: "#file-menu", title: "The File menu", before: () => setMenu(false) },
+    {
+      id: "export",
+      target: "#export-item",
+      title: "Export",
+      body: "Saves the project as a file.",
+      before: () => setMenu(true),
+    },
+    {
+      id: "report",
+      target: "#report",
+      title: "Your report",
+      timeout: 10_000,
+      // Load the report, and stop if the person moves on before it is ready.
+      before: async ({ signal }) => {
+        await fetch("/api/report", { signal });
+      },
+    },
+  ];
+  return (
+    <>
+      <button id="file-menu" type="button" aria-expanded={menu} onClick={() => setMenu(!menu)}>File</button>
+      {menu ? <div role="menu"><button id="export-item" type="button" role="menuitem">Export</button></div> : null}
+      <Onboarding steps={steps} open={open} onOpenChange={onOpenChange} />
+    </>
+  );
+}
+```
+
+A `before` that sets state and returns nothing is enough when the state change puts the target on the page: the tour waits for the target. One that sets state and then resolves its promise reports a short wait for `target` after the wait for `before`, while React renders the change.
+
+`advanceOn` takes an `OnboardingAdvance` besides `"click"`: `{ event, when }` moves the tour on when `event` happens on the target, or bubbles up to it from inside, and `when`, if given, returns `true` for it. Events that do not bubble, like `focus`, count only on the target itself, and a `stopPropagation()` inside the target hides the event from the tour. Your app's own condition is its own event dispatched on the target with `bubbles: true`, or a controlled `step`. Such a step waits for the person like one with `"click"`: no Next, → does nothing, and the agent does not step past it. A `when` that throws is a development warning, and the step stays; the latest `when` is read when the event comes, so a new function on every render is fine.
+
+```tsx title="advance-steps.ts"
+import type { OnboardingStep } from "@/components/ui/onboarding/onboarding";
+
+export const steps: OnboardingStep[] = [
+  {
+    id: "name",
+    target: "#project-name",
+    title: "Name your project",
+    body: "Type at least three letters.",
+    advanceOn: { event: "input", when: (event) => (event.target as HTMLInputElement).value.length >= 3 },
+  },
+  { id: "plan", target: "#plan", title: "Pick a plan", advanceOn: { event: "change" } },
+  // Your app calls target.dispatchEvent(new CustomEvent("project-created", { bubbles: true })).
+  { id: "create", target: "#create", title: "Create it", advanceOn: { event: "project-created" } },
+];
+```
+
+`onWaitChange` tells your app when the current step starts and stops waiting, for your own indicator or for analytics. It is called with an `OnboardingWait`, `{ step, for: "before" | "target" }`, when the wait begins and when it moves from `before` to `target`, and with `null` once the step shows — its target is there, or its `timeout` ran out — or when the tour closes or moves to a step that does not wait; not when the tour unmounts. While a step waits, the tour's layer carries `data-pending` and the pill `aria-busy="true"`; style your own waiting look on `.onboarding[data-pending]`.
+
+### Tours across pages
+
+The tour knows nothing about routes: your app changes the page in a step's `before`, with its own router, and the next step waits for its target on the new page. Mount `Onboarding` above the routes — the root layout, your app's shell — so its state lives through the change of page. In the Next.js App Router that is a client component in `app/layout.tsx`, with `useRouter().push`:
+
+```tsx title="app/tour.tsx"
+"use client";
+
+import { useRouter } from "next/navigation";
+import { useState, type ReactNode } from "react";
+import { Onboarding, type OnboardingStep } from "@/components/ui/onboarding/onboarding";
+
+export function Tour({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const steps: OnboardingStep[] = [
+    {
+      id: "projects",
+      target: "#new-project",
+      title: "Your projects",
+      // Back from the billing page comes here again.
+      before: () => {
+        if (window.location.pathname !== "/") router.push("/");
+      },
+    },
+    {
+      id: "billing",
+      target: "#billing",
+      title: "Billing",
+      body: "Plans and invoices live on their own page.",
+      before: () => {
+        if (window.location.pathname !== "/settings/billing") router.push("/settings/billing");
+      },
+    },
+  ];
+  return (
+    <>
+      {children}
+      <button type="button" onClick={() => setOpen(true)}>Take the tour</button>
+      <Onboarding steps={steps} open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+```
+
+```tsx title="app/layout.tsx"
+import type { ReactNode } from "react";
+import { Tour } from "./tour";
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <Tour>{children}</Tour>
+      </body>
+    </html>
+  );
+}
+```
+
+In a plain React app it is the same with React Router's `navigate` from `useNavigate()` in `before`, or with your own state when the page is a value your app holds:
+
+```tsx title="app.tsx"
+"use client";
+
+import { useState } from "react";
+import { Onboarding, type OnboardingStep } from "@/components/ui/onboarding/onboarding";
+
+export function App() {
+  const [page, setPage] = useState<"home" | "billing">("home");
+  const [open, setOpen] = useState(false);
+  const steps: OnboardingStep[] = [
+    { id: "projects", target: "#new-project", title: "Your projects", before: () => setPage("home") },
+    { id: "billing", target: "#billing", title: "Billing", before: () => setPage("billing") },
+  ];
+  return (
+    <>
+      {page === "home" ? <button id="new-project" type="button">New project</button> : <section id="billing">Billing</section>}
+      <button type="button" onClick={() => setOpen(true)}>Take the tour</button>
+      <Onboarding steps={steps} open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
+```
+
+A step that changes the page usually needs no promise: the next page's target is waited for like any other, within the step's `timeout` — give a slow page a longer one. A full reload in the middle of the tour starts it over: `storageKey` does not keep the current step, so the tour opens again by the rules of [Show once](#show-once) and [Remind](#remind).
+
 ### Styling
 
 The pill is dark in both themes and reads its colors from `--onboarding-*` variables on `.onboarding`, the tour's layer: `background`, `foreground`, `muted`, `outline`, `button`, `primary`, `primary-foreground`, `focus`, `radius`, `max-width`, `shadow`, `dim`, `edge`, `ring`, `z-index`, `font-family` and `mono`. A `.dark` ancestor switches them to the dark theme, and the ring of `overlay="none"` takes your shadcn `--ring`. Set them in your stylesheet, or on a class you pass as `className`:
@@ -159,6 +314,18 @@ Under `prefers-reduced-motion: reduce` the cutout and the pill move without flig
 
 <Example name="onboarding/remind" />
 
+### Menu
+
+The first step waits for a press on File; its `before` closes the menu, so Back brings it back closed. The second step's `before` opens the menu, and the cutout lands on Export once it is on the page.
+
+<Example name="onboarding/menu" />
+
+### Waiting
+
+The report appears 1.5 s after its step becomes current: meanwhile the pill shows the step with Next off and the cutout stays on Upload. Archive's target never appears, and after its 2 s `timeout` the step shows in the centre with Next. The line under the buttons is `onWaitChange`.
+
+<Example name="onboarding/waiting" />
+
 ### Steps without a target
 
 The first and the last step have no target and stand in the centre; `onFinish` says how the tour ended.
@@ -191,9 +358,10 @@ export function TourAgent() {
 }
 ```
 
-The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component: 'onboarding'`, `label`, `open`, `step` (the id it shows, `null` while closed) and `steps`, every step as an `OnboardingEntryStep` with `id`, `title`, `body` (`null` without text) and `waitsForPerson`. So an agent can read the steps as a map of your app even while the tour is closed. Its verbs, an `OnboardingAction`, are `start [id?]` while it is closed, and `next`, `back`, `go [id]` and `close` while it is open; all are allowed unless the bridge's `allow` says no, and each answers with `{ open, step }` after it. `next` on the last step finishes the tour as `completed` and `close` as `skipped`, the way Done and Skip do: the `storageKey` record and `onFinish` hear them, then `onOpenChange(false)`, and the tour leaves as after them — a completed tour opens away past the screen.
+The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component: 'onboarding'`, `label`, `open`, `step` (the id it shows, `null` while closed) and `steps`, every step as an `OnboardingEntryStep` with `id`, `title`, `body` (`null` without text) and `waitsForPerson`, and `waiting`. So an agent can read the steps as a map of your app even while the tour is closed. Its verbs, an `OnboardingAction`, are `start [id?]` while it is closed, and `next`, `back`, `go [id]` and `close` while it is open; all are allowed unless the bridge's `allow` says no, and each answers with `{ open, step }` after it. `next` on the last step finishes the tour as `completed` and `close` as `skipped`, the way Done and Skip do: the `storageKey` record and `onFinish` hear them, then `onOpenChange(false)`, and the tour leaves as after them — a completed tour opens away past the screen.
 
-- **A step that waits for the person stays theirs.** `waitsForPerson` is true for a step with `advanceOn: "click"` whose target is on the page. No verb moves forward past it: `next` on it, and `go` or `start` to a later step, answer with an error, and the tour goes on when the person presses the target. An agent may still show that step, go back or close the tour.
+- **A step that waits for the person stays theirs.** `waitsForPerson` is true for every step with `advanceOn` and a target, whether or not that target is on the page now — a step on another page gets there through `before`. The one exception is the current step shown without its target after its `timeout` ran out (or with `timeout: 0`): the tour gives it Next, and the agent gets `next` back. No verb moves forward past such a step: `next` on it, and `go` or `start` to a later step, answer with an error, and the tour goes on when the person acts on what it points at. An agent may still show that step, go back or close the tour.
+- **A step that waits for its page.** `waiting` is `null` while the current step shows, and an `OnboardingEntryWaiting` while it waits: `step`, `for` (`before` while its `before` has not finished, `target` while its target is not on the page yet) and `target`, how the target reads (`selector "#billing"`, `null` for a step without one). `next` meanwhile is not in the entry's actions and answers `Step "billing" of "Product tour" is waiting for its target, selector "#billing"; it shows when that appears. Wait, go back, or close the tour.`, or that the step `is getting ready: its before has not finished`. `back`, `go` and `close` work, and `go` or `start` to a step with `before` runs it, so an agent can take the person across pages. A change of `waiting` reaches `agent.subscribe` as no change of its own; the app's `onWaitChange` is still called.
 - **The answer is what the tour shows.** A step reads the tour after React commits the app's update; an app that does not follow `onOpenChange` or `onStepChange` reads as `The app did not open "Product tour": it is still closed.` Other refusals name the tour and its steps: `There is no step "nope" in "Product tour". Its steps: "new", "search".`, `"Product tour" is closed. Open it with "start" first.`
 - **Changes.** Each change reaches `agent.subscribe` under the keys `open` and `step` (`null` while closed), with who started it: `user` through the tour, `agent` through a verb, `app` when your app changed the props, `system` when a reminder opened the tour. Closing by Done, Skip, Esc, `next` or `close` carries the reason, `completed` or `skipped`.
 - **Uncontrolled.** A tour without `open` or `step` is held by the hook, which keeps the `storageKey` rule of a `defaultOpen` tour and starts over from the first step when it opens again. With `agent` null or undefined the props come back as they are.
@@ -219,6 +387,7 @@ The adapter decides when a reminder is due with `useOnboardingReminder({ enabled
 | `step` | `string` | — | Id of the current step (controlled). |
 | `defaultStep` | `string` | the first step | The step an uncontrolled tour starts on, and returns to when it opens again. |
 | `onStepChange` | `(id: string) => void` | — | Called with the new step's id on Next, Back, the keys or a press on an `advanceOn` target. |
+| `onWaitChange` | `(wait: OnboardingWait \| null) => void` | — | The current step starts or stops waiting: `{ step, for: "before" \| "target" }` when it begins and when `for` changes, `null` once it shows or the tour closes; not on unmount ([Waiting for a target](#waiting-for-a-target)). |
 | `onFinish` | `(finish: OnboardingFinish) => void` | — | How the person closed the tour: `{ reason: "completed" \| "skipped", step }`. |
 | `storageKey` | `string` | — | The localStorage key of the tour's record ([Show once](#show-once), [Remind](#remind)). |
 | `remind` | `OnboardingRemind` | — | `{ every?, for? }`: a `defaultOpen` tour with `storageKey` opens on its own again once `every` (`'6h'`) has passed since it last showed, until `for` (`'7d'`) has passed since it first showed; after a completion later shows offer Don't show again ([Remind](#remind)). |
@@ -243,13 +412,17 @@ The adapter decides when a reminder is due with `useOnboardingReminder({ enabled
 | `title` | `string` | The pill's heading and the dialog's name. |
 | `body` | `string` | The step's text and the dialog's description. |
 | `placement` | `OnboardingPlacement` | `"auto"` (default), `"top"`, `"bottom"`, `"left"` or `"right"`: the side of the target for the pill; it flips when that side has no room. |
-| `advanceOn` | `"click"` | The step goes on when the person presses its target; the pill has no Next. A target that is not found keeps Next. |
+| `advanceOn` | `"click" \| OnboardingAdvance` | The step goes on when the person presses its target, or on `{ event, when? }`: when `event` happens on the target or bubbles up to it and `when`, if given, returns `true`. The pill has no Next; a target that never shows keeps Next. |
+| `timeout` | `number` | How long, in ms from the moment the step became current, it waits for `before` and its target: `5000` by default, `0` not to wait, `Infinity` as long as it is current. Past it the step shows in the centre. |
+| `before` | `(context: OnboardingBeforeContext) => void \| Promise<void>` | Gets the page ready each time the step becomes current; a returned promise is waited for within `timeout`. `context.signal` aborts when the step stops being current, the tour closes or unmounts, or `timeout` runs out. |
 
 ### Keyboard and screen readers
 
 Opening moves focus into the pill. → and ← go to the next and the previous step, → on the last step finishes the tour as `completed`, and Esc skips it. The keys are left alone while focus is in a field, an editable region or a widget that takes arrows, or when your page has handled the key; to close the tour from a field, Tab into the pill first. Tab and Shift+Tab go round the pill's buttons and the target, in the browser's order inside it; when the pill has Don't show again, the checkbox comes first, Space toggles it, and → ← and Esc work on it as on the buttons. After a step change focus stays on the pressed button or returns to the pill, and however the tour closes — or if your app unmounts it while open — focus goes back to the element that had it when the tour opened, or to the button pressed to open it where the browser does not focus a pressed button (Safari).
 
 The pill is a non-modal `role="dialog"` named by the step's title and described by its text. Don't show again is a native checkbox named by its label, so screen readers announce its state themselves. A live region speaks each step a moment after it shows, "Step 2 of 5. Create a project. Every project starts here.", so quick presses announce only the step where they stop.
+
+While a step waits for its `before` or its target, the pill is `aria-busy="true"` and the live region says "Step 3 of 5. Billing. Loading…" (`labels.waiting`); once the step shows, it speaks the whole step. A step that shows within the announcement's delay is spoken whole, with no loading words first. Next is disabled while the step waits, and focus on it moves into the pill; Back, Skip, Esc, ← and Tab work as usual, and → does nothing until the step shows.
 
 ### Labels
 
@@ -263,4 +436,5 @@ The pill is a non-modal `role="dialog"` named by the step's title and described 
 | `skip` | `Skip` | the button that closes the tour as skipped |
 | `counter` | `{n}/{total}` | the count in the pill |
 | `position` | `Step {n} of {total}` | spoken before the step's title and text |
+| `waiting` | `Loading…` | spoken in place of the step's text while the step waits |
 | `dontShowAgain` | `Don't show again` | the checkbox of a `remind` tour after its first completion |
