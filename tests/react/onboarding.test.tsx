@@ -141,6 +141,31 @@ describe('Onboarding', () => {
     expect(dimPath().match(/Z/g)).toHaveLength(1);
   });
 
+  it('scrolls a target the page covers (a sticky header) into the middle, but not one in plain view', async () => {
+    const header = document.createElement('header');
+    document.body.append(header);
+    const saved = { scrollIntoView: Element.prototype.scrollIntoView, elementsFromPoint: document.elementsFromPoint };
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    // Whatever lies at a point, topmost first: the tour's own layer, then the header or the target's label.
+    const top = { element: header as Element };
+    document.elementsFromPoint = () => [...(layer() ? [layer()!] : []), top.element];
+    try {
+      render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion /></Page>);
+      await screen.findByRole('dialog');
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.contexts[0]).toBe(document.querySelector('#create'));
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      top.element = document.querySelector('#search')!.appendChild(document.createElement('span'));
+      fireEvent.click(button('Next'));
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.scrollIntoView = saved.scrollIntoView;
+      document.elementsFromPoint = saved.elementsFromPoint;
+      header.remove();
+    }
+  });
+
   it('stands a step without a target in the centre', async () => {
     render(<Page><Onboarding steps={STEPS} defaultOpen defaultStep="done" reducedMotion /></Page>);
     await screen.findByRole('dialog', { name: 'You are all set' });

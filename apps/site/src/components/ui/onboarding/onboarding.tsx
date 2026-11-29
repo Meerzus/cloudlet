@@ -166,6 +166,17 @@ function inView(rect: Rect, viewport: Size): boolean {
   return rect.y >= 0 && rect.x >= 0 && rect.y + rect.height <= viewport.height && rect.x + rect.width <= viewport.width;
 }
 
+/**
+ * Something of the page lies over the target's centre — a sticky header it has slid under — so the
+ * cutout would show that and a press in it would land there. The tour's own layer does not count.
+ */
+function covered(target: Element, rect: Rect, layer: Element): boolean {
+  const document = target.ownerDocument;
+  if (typeof document.elementsFromPoint !== 'function') return false;
+  const top = document.elementsFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2).find((element) => !layer.contains(element));
+  return top !== undefined && !target.contains(top);
+}
+
 const sameSize = (a: Rect, b: Rect) => Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
 const px = (value: number) => `${Math.round(value * 100) / 100}px`;
 
@@ -308,8 +319,9 @@ class Stage {
     this.viewport = viewportOf(parts.root);
     if (target) {
       const rect = rectOf(target);
-      // A target out of view scrolls into the middle; the cutout chases it as it comes (scroll events move it).
-      if (!inView(rect, this.viewport) && typeof target.scrollIntoView === 'function') {
+      // A target out of view, or under a sticky header, scrolls into the middle; the cutout chases it
+      // as it comes (scroll events move it).
+      if ((!inView(rect, this.viewport) || covered(target, rect, parts.root)) && typeof target.scrollIntoView === 'function') {
         target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: this.still ? 'instant' : 'smooth' });
       }
     }
