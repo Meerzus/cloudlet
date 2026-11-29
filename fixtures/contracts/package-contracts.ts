@@ -66,3 +66,16 @@ notifications.dispose();
 import { toasterAgent, type ToasterAgent } from '@cloudlet/toast/agent';
 const agentView: ToasterAgent = toasterAgent(createCloudlet(), { name: 'consumer' });
 void agentView.snapshot();
+
+// The notification center subpath resolves from the tarball too; its types infer the controller's slot.
+import { createNotificationCenter, type NotificationCenterController, type NotificationCenterSpec } from '@cloudlet/toast/center';
+const center: NotificationCenterController<ReactNode> = createNotificationCenter(createCloudlet());
+const backend: NotificationCenterSpec<ReactNode> = { id: 'invoice', title: 'Invoice paid', group: 'billing', time: 0 };
+void center.add(backend);
+void center.getSnapshot().entries.map((entry) => [entry.group, entry.time, entry.toast]);
+// @ts-expect-error A record added to the center takes no dedupe key.
+void center.add({ title: 'Twice', dedupeKey: 'same' });
+// @ts-expect-error The center flag belongs to show and track.
+void center.add({ title: 'Flagged', center: true });
+// @ts-expect-error The time is milliseconds since the epoch, not a date.
+void center.add({ title: 'Dated', time: new Date() });
