@@ -36,6 +36,7 @@ attributes in the host, at most one inert snapshot per layer, focus never left i
 | `accessibility.spec.ts` | `?fixture=accessibility` | Focus order, live regions, 320 px with 200 % text, forced colours, reduced motion, axe |
 | `mobile.spec.ts` | `?fixture=mobile` | Positions, safe areas, VisualViewport, the bottom edge, touch, cancellations, portals, emulated devices |
 | `surface.spec.ts` | `?surface` | Width and font changes, loading → success/error in place, dark theme, resource release |
+| `center.spec.ts` | `?fixture=center` | The notification center's memory: which toasts reach it, leaving the Toaster after 8 s on `page.clock`, close button and action, records from the backend and `id-conflict`, the open center, the unseen count, Clear and Clear all |
 | `lab.spec.ts` | `/`, fixtures | The laboratory: scenario, motion panel, generators, two controllers, stress and cleanup |
 
 ```sh

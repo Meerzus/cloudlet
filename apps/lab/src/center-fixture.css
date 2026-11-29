@@ -1,0 +1,12 @@
+/* ?fixture=center only, on top of fixture-styles.css. */
+main.center-fixture .lab-choice { margin: 0 0 0.75rem; padding: 0; border: 0; }
+main.center-fixture .lab-choice > div { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+main.center-fixture .lab-choice label { display: flex; align-items: center; gap: 0.35rem; }
+main.center-fixture .center-toggle { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+main.center-fixture output { margin-block: 0.5rem; }
+main.center-fixture .center-entries { display: grid; gap: 0.25rem; padding: 0; list-style: none; font-size: 0.9375rem; }
+main.center-fixture .center-entries > li { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.35rem 0; border-block-end: 1px solid #e0e0e0; }
+main.center-fixture .center-entries > li[data-place="toast"] { color: #404040; }
+main.center-fixture .center-entry-actions { display: flex; gap: 0.5rem; }
+main.center-fixture .center-entry-actions button { min-height: 36px; padding: 0.3rem 0.7rem; }
+main.center-fixture .center-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

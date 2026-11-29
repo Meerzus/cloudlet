@@ -65,6 +65,7 @@ Query routes work on Vite and on the production CSP server without an SPA fallba
 | `?surface` | The shell under container width, font and theme changes; `window.surfaceFixture` |
 | `?fixture=accessibility` | Keyboard, roles and names, localization, announcements; `window.accessibilityFixture` |
 | `?fixture=mobile` | Viewport, safe area, portals, swipes; `window.mobileFixture` |
+| `?fixture=center` | The notification center's memory: its own controller with `createNotificationCenter`, toasts of each kind with a group, "From backend" (an hour old; "Load again" shows `id-conflict`), "Center open", the unseen count, Clear per entry and Clear all, the entries as text and the close events |
 
 This is browser UI in an app window: hardware Dynamic Island, Web Push, real keyboards and safe
 areas, physical phones, screen readers and the minimum browser versions are outside what it proves.
