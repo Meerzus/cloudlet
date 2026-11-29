@@ -10,6 +10,7 @@ import {
   placePill,
   resolveTarget,
   roundedRectPath,
+  targetShown,
   type Rect,
 } from '@/components/ui/onboarding/geometry';
 import { SpringChannel } from '@/components/ui/onboarding/spring-channel';
@@ -154,6 +155,28 @@ describe('resolving a target', () => {
     const throwing = { querySelector: () => { throw new SyntaxError('bad selector'); } } as unknown as Pick<Document, 'querySelector'>;
     expect(resolveTarget('##', throwing)).toBeNull();
     expect(resolveTarget(() => { throw new Error('gone'); }, root(null))).toBeNull();
+  });
+});
+
+describe('a target that is shown', () => {
+  const element = ({ connected = true, width = 120, height = 40, visible }: { connected?: boolean; width?: number; height?: number; visible?: boolean } = {}) =>
+    ({
+      isConnected: connected,
+      getBoundingClientRect: () => ({ x: 0, y: 0, width, height }),
+      ...(visible === undefined ? {} : { checkVisibility: () => visible }),
+    }) as unknown as Element;
+
+  it('is in the document with a box of some size', () => {
+    expect(targetShown(element())).toBe(true);
+    // A line has one dimension; it is still something to point at.
+    expect(targetShown(element({ height: 0 }))).toBe(true);
+  });
+
+  it('is not detached, of no size (display: none) or hidden where checkVisibility can tell', () => {
+    expect(targetShown(element({ connected: false }))).toBe(false);
+    expect(targetShown(element({ width: 0, height: 0 }))).toBe(false);
+    expect(targetShown(element({ visible: false }))).toBe(false);
+    expect(targetShown(element({ visible: true }))).toBe(true);
   });
 });
 

@@ -2,14 +2,16 @@
 
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { resolveTarget } from './geometry';
-import type { OnboardingFinish, OnboardingProps, OnboardingStep } from './onboarding';
-import { isFinished, localStore, markFinished, readRecord, writeRecord } from './storage';
+import { describeTarget, resolveTarget, targetShown } from './geometry';
+import { useOnboardingReminder, type OnboardingFinish, type OnboardingProps, type OnboardingStep, type OnboardingWait } from './onboarding';
+import { isFinished, localStore, markFinished, nextShowAt, readRecord, remindEndsAt, resolveRemind, watchRecord, writeRecord } from './storage';
 
 // The Onboarding tour's side of the agent bridge (@cloudlet/agent). The tour never imports this
 // file, so a page that does not call the hook ships none of it. The protocol and the connection are
 // declared here structurally, as in the Color picker's adapter: this file compiles in a project
-// without the bridge package, and installing the tour does not install the picker.
+// without the bridge package, and installing the tour does not install the picker. The checklist's
+// adapter (checklist-agent.ts) takes the protocol and the connection from here, so a tour and a
+// checklist on one agent share who started a change.
 
 // --- Protocol -----------------------------------------------------------------------------------
 
@@ -163,8 +165,8 @@ export interface AgentConnectorShape {
   readonly connect: (component: AgentComponentShape) => () => void;
 }
 
-/** Who made a change, as a change record names it. */
-type ChangeSourceShape = AgentChangeShape['source'];
+/** Who made a change, as a change record names it; shared with the checklist's adapter. */
+export type ChangeSourceShape = AgentChangeShape['source'];
 
 // --- Connection ---------------------------------------------------------------------------------
 
@@ -174,7 +176,7 @@ type ChangeSourceShape = AgentChangeShape['source'];
  * renders or commits, where `flushSync` could not flush. An app that sets the value later (after a
  * server answers, or in a transition) is seen as not having taken it.
  */
-function commitNow(write: () => void): void {
+export function commitNow(write: () => void): void {
   flushSync(write);
 }
 
@@ -188,15 +190,18 @@ function commitNow(write: () => void): void {
  * changed, so neither a mark the app ignored nor a value the app passes on in a later commit is
  * named after it. Adapters on different agents, or without one, never share a mark.
  */
-interface ChangeAuthor {
-  readonly mark: (source: 'user' | 'agent') => void;
+export interface ChangeAuthor {
+  readonly mark: (source: MarkSource) => void;
   /** The marked author of this commit, or `app` when nobody marked it. */
   readonly settle: () => ChangeSourceShape;
 }
 
+/** Who may mark a change: a person, an agent, or the tour itself (a reminder that opens it). */
+type MarkSource = Exclude<ChangeSourceShape, 'app'>;
+
 /** A mark and whether a commit has read it yet: only a read mark is forgotten. */
 interface Mark {
-  readonly source: 'user' | 'agent';
+  readonly source: MarkSource;
   read: boolean;
 }
 
@@ -221,7 +226,7 @@ function slotOf(agent: AgentConnectorShape): MarkSlot {
 // adapter that marked always renders in that commit, and React runs a commit's passive effects
 // before it commits again, whichever microtasks come first. A mark set after the commit and before
 // its passive effects has not been read yet, so it stays for the commit it belongs to.
-function useChangeAuthor(agent: AgentConnectorShape | null | undefined): ChangeAuthor {
+export function useChangeAuthor(agent: AgentConnectorShape | null | undefined): ChangeAuthor {
   const [, rerender] = useReducer((count: number) => count + 1, 0);
   const [own] = useState((): MarkSlot => ({ current: null }));
   const slot = agent ? slotOf(agent) : own;
@@ -233,7 +238,7 @@ function useChangeAuthor(agent: AgentConnectorShape | null | undefined): ChangeA
     // change it hears after unmounting (an eyedropper that answers late) would name a neighbor's.
     let mounted = false;
     const author: ChangeAuthor = freeze({
-      mark(source: 'user' | 'agent') {
+      mark(source: MarkSource) {
         if (!mounted) return;
         last = { source, read: false };
         committed.current.current = last;
@@ -273,7 +278,7 @@ function useChangeAuthor(agent: AgentConnectorShape | null | undefined): ChangeA
 }
 
 /** What an adapter answers the bridge with: stable functions that read its committed state. */
-interface AgentPortMethods {
+export interface AgentPortMethods {
   readonly snapshot: () => readonly AgentEntryShape[];
   readonly check: (step: AgentStepCallShape) => AgentStepCheckShape;
   readonly run: (step: AgentStepCallShape, context: AgentRunContextShape) => AgentRunOutcomeShape | PromiseLike<AgentRunOutcomeShape>;
@@ -293,7 +298,7 @@ interface AgentPortMethods {
  *
  * @throws TypeError from `connect` for a name already connected: give a second component its own.
  */
-function useAgentPort(
+export function useAgentPort(
   agent: AgentConnectorShape | null | undefined,
   name: string,
   methods: AgentPortMethods,
@@ -333,8 +338,50 @@ export type OnboardingEntryStep = {
   readonly title: string;
   /** The step's text; `null` when it has none. */
   readonly body: string | null;
-  /** The step goes on only when the person presses its target, which is on the page: no step of an agent moves past it. */
+  /**
+   * The step goes on only when the person acts on its target (`advanceOn`: a press or another event
+   * there), whether or not the target is on the page yet: no step of an agent moves past it. The one
+   * exception is the current step shown without its target after its `timeout` ran out — the tour
+   * gives it Next, and so does the agent.
+   */
   readonly waitsForPerson: boolean;
+};
+
+/**
+ * What the current step waits for before it shows, as the tour reports it: its `before` to finish
+ * or its target to appear on the page. The tour already shows the step's text, with Next off; the
+ * step shows when the wait is over, or in the centre once its `timeout` runs out.
+ *
+ * @experimental The protocol may change before the bridge reaches 1.0.
+ */
+export type OnboardingEntryWaiting = {
+  /** Id of the waiting step: the current one. */
+  readonly step: string;
+  /** `before`: the step's `before` has not finished (a menu opening, another page loading). `target`: its target is not on the page yet. */
+  readonly for: 'before' | 'target';
+  /** How the target reads, such as `selector "#billing"`; `null` for a step without one. */
+  readonly target: string | null;
+};
+
+/**
+ * When a tour with `remind` shows next, as its record says when the agent reads it. Times are ISO
+ * strings. A tour the app opens itself (controlled `open`, or no `defaultOpen`) shows only when the
+ * app opens it; the times are still when the schedule would bring it back.
+ *
+ * @experimental The protocol may change before the bridge reaches 1.0.
+ */
+export type OnboardingEntryRemind = {
+  /**
+   * When the tour opens on its own next — at mount or when the person comes back to the tab after
+   * that time; a time already past means it is due. Before it has ever shown, the time it was first
+   * read. `null` when it will not open on its own again: the person checked "Don't show again", or
+   * the reminders have ended.
+   */
+  readonly nextAt: string | null;
+  /** When the reminders end: `for` after the first show; `null` before the tour has ever shown. */
+  readonly endsAt: string | null;
+  /** The person checked "Don't show again". Only the person can: no step of an agent sets it. */
+  readonly dismissed: boolean;
 };
 
 /**
@@ -346,7 +393,7 @@ export type OnboardingEntry = {
   /** The tour's name in the bridge: `onboarding` unless the app named it. */
   readonly ref: string;
   readonly component: 'onboarding';
-  /** Closed: `start`. Open: `next` unless the step waits for the person, `back` past the first step, `go`, `close`. */
+  /** Closed: `start`. Open: `next` unless the step waits for the person or is `waiting`, `back` past the first step, `go`, `close`. */
   readonly actions: readonly OnboardingAction[];
   /** How a person names the tour: the `label` option, else "Tour". */
   readonly label: string;
@@ -356,6 +403,10 @@ export type OnboardingEntry = {
   readonly step: string | null;
   /** Every step in order, whether or not the tour is open. */
   readonly steps: readonly OnboardingEntryStep[];
+  /** The reminders of a tour with `remind` and `storageKey`; `null` without them. */
+  readonly remind: OnboardingEntryRemind | null;
+  /** What the current step waits for before it shows; `null` when it shows, and while the tour is closed. */
+  readonly waiting: OnboardingEntryWaiting | null;
 };
 
 /** @experimental The protocol may change before the bridge reaches 1.0. */
@@ -371,15 +422,15 @@ const quote = JSON.stringify;
 const EMPTY: readonly never[] = freeze([]);
 const UNAVAILABLE: AgentRunOutcomeShape = freeze({ status: 'unavailable' });
 
-const WAITS = 'A step whose waitsForPerson is true goes on only when the person presses its target: no step moves forward past it.';
+const WAITS = 'A step whose waitsForPerson is true goes on only when the person acts on its target, even one on another page: no step moves forward past it.';
 /** The tour's verbs for an agent; exported for the tests. */
 export const ONBOARDING_VERBS: AgentVerbsShape = freeze({
   onboarding: freeze({
     start: `args [] or [id]: the id of one of steps. Opens the closed tour at that step, else where it starts (the first step unless the app chose another). ${WAITS} The result is { open, step } after it.`,
-    next: 'args []: shows the step after the current one; on the last step it finishes the tour as completed and closes it. Not available while the current step waits for the person. The result is { open, step } after it.',
+    next: 'args []: shows the step after the current one; on the last step it finishes the tour as completed and closes it. Not available while the current step waits for the person, or while it is waiting (the record\'s waiting: its before has not finished or its target is not on the page yet; it shows when that is done). The result is { open, step } after it.',
     back: 'args []: shows the step before the current one, past the first step. The result is { open, step } after it.',
-    go: `args [id]: the id of one of steps. Shows that step, earlier or later. ${WAITS} The result is { open, step } after it.`,
-    close: 'args []: closes the open tour as skipped, the way the person\'s Skip does. The result is { open, step } after it.',
+    go: `args [id]: the id of one of steps. Shows that step, earlier or later; a step with before gets the page ready itself (opens a menu, goes to another page), and the record's waiting says so until it shows. ${WAITS} The result is { open, step } after it.`,
+    close: 'args []: closes the open tour as skipped, the way the person\'s Skip does: a tour with remind comes back at remind.nextAt. Only the person can stop the reminders, with "Don\'t show again". The result is { open, step } after it.',
   }),
 });
 
@@ -393,9 +444,13 @@ const texts = freeze({
   noStep: (id: string, label: string, steps: readonly OnboardingEntryStep[]) => `There is no step ${quote(id)} in ${quote(label)}. Its steps: ${list(steps)}.`,
   first: (label: string, at: string) => `${quote(label)} is at its first step, ${quote(at)}: there is no step before it.`,
   waits: (label: string, at: string) =>
-    `Step ${quote(at)} of ${quote(label)} waits for the person to press what it points at; the tour goes on when they do. Wait for them, go back, or close the tour.`,
+    `Step ${quote(at)} of ${quote(label)} waits for the person to act on what it points at; the tour goes on when they do. Wait for them, go back, or close the tour.`,
   passes: (step: AgentStepCallShape, id: string, label: string, waiting: string) =>
-    `${quote(step.action)} to step ${quote(id)} would move past step ${quote(waiting)} of ${quote(label)}, which waits for the person to press what it points at. Show ${quote(waiting)} and let them press it.`,
+    `${quote(step.action)} to step ${quote(id)} would move past step ${quote(waiting)} of ${quote(label)}, which waits for the person to act on what it points at. Show ${quote(waiting)} and let them do it.`,
+  waitingTarget: (label: string, at: string, target: string) =>
+    `Step ${quote(at)} of ${quote(label)} is waiting for its target, ${target}; it shows when that appears. Wait, go back, or close the tour.`,
+  waitingBefore: (label: string, at: string) =>
+    `Step ${quote(at)} of ${quote(label)} is getting ready: its before has not finished; it shows when that is done. Wait, go back, or close the tour.`,
   notOpened: (label: string) => `The app did not open ${quote(label)}: it is still closed.`,
   notMoved: (id: string, label: string, at: string) => `The app did not show step ${quote(id)} of ${quote(label)}: it still shows step ${quote(at)}.`,
   notClosed: (label: string, at: string) => `The app did not close ${quote(label)}: it still shows step ${quote(at)}.`,
@@ -404,9 +459,26 @@ const texts = freeze({
 const DEFAULT_NAME = 'onboarding';
 const DEFAULT_LABEL = 'Tour';
 
-/** Whether a step waits for the person: it goes on by a press on its target, and the target is on the page (a missing one leaves the tour its Next). */
-function waitsForPerson(step: OnboardingStep): boolean {
-  return step.advanceOn === 'click' && typeof document !== 'undefined' && resolveTarget(step.target, document) !== null;
+/** The step's target, when it is on the page and shown, as the tour looks for it. */
+function targetOnPage(step: OnboardingStep): boolean {
+  if (typeof document === 'undefined') return false;
+  const element = resolveTarget(step.target, document);
+  return element !== null && targetShown(element);
+}
+
+/** The step does not wait for its target at all (`timeout` 0, negative or NaN), as the tour reads it. */
+const noTime = (step: OnboardingStep) => step.timeout !== undefined && (Number.isNaN(step.timeout) || step.timeout <= 0);
+
+/**
+ * Whether a step waits for the person: it goes on by a press or another event on its target
+ * (`advanceOn`). Whether its target is on the page now does not matter — a step on another page gets
+ * there through `before` — except for the current step that shows without its target: after its
+ * `timeout` ran out (`missed`), or with no time to wait. The tour gives that one Next.
+ */
+function waitsForPerson(step: OnboardingStep, current: boolean, missed: string | null): boolean {
+  if (step.advanceOn === undefined || step.target === undefined) return false;
+  if (!current) return true;
+  return missed !== step.id && !(noTime(step) && !targetOnPage(step));
 }
 
 const sameSteps = (a: readonly OnboardingEntryStep[], b: readonly OnboardingEntryStep[]) =>
@@ -414,7 +486,15 @@ const sameSteps = (a: readonly OnboardingEntryStep[], b: readonly OnboardingEntr
     const other = b[index];
     return other !== undefined && step.id === other.id && step.title === other.title && step.body === other.body && step.waitsForPerson === other.waitsForPerson;
   });
+const sameWaiting = (a: OnboardingEntryWaiting | null, b: OnboardingEntryWaiting | null) =>
+  a === b || (a !== null && b !== null && a.step === b.step && a.for === b.for && a.target === b.target);
 const sameActions = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
+/** Same reminders; before the tour has ever shown (no `endsAt`) the time it was first read stands. */
+const sameRemind = (a: OnboardingEntryRemind | null, b: OnboardingEntryRemind | null) =>
+  a === b || (a !== null && b !== null && a.dismissed === b.dismissed && a.endsAt === b.endsAt && (a.nextAt === b.nextAt || a.endsAt === null));
+/** The latest time a `Date` holds; a schedule past it (`for: 1e16`) reads as that day rather than throwing. */
+const LATEST = 8.64e15;
+const iso = (time: number | null) => (time === null ? null : new Date(Math.min(time, LATEST)).toISOString());
 
 /** What a step answers with: where the tour stands after it. */
 const standing = (entry: OnboardingEntry): AgentValueShape => freeze({ open: entry.open, step: entry.step });
@@ -443,18 +523,29 @@ interface Committed {
  * step it shows, and every step's id, title and text, so the agent can read it as a map of the app.
  * It takes the steps `start [id?]`, `next`, `back`, `go [id]` and `close`, all allowed by default;
  * each answers with `{ open, step }` after it. No step moves forward past a step that waits for the
- * person to press its target (`advanceOn: 'click'`, target on the page): `next` on it, and `go` or
- * `start` beyond it, answer with an error. `next` on the last step finishes the tour as
- * `completed` and `close` as `skipped`, the way Done and Skip do: the tour's `storageKey` record
- * and `onFinish` hear them, then `onOpenChange(false)`.
+ * person to act on its target (`advanceOn`), even one on another page: `next` on it, and `go` or
+ * `start` beyond it, answer with an error — unless the tour shows it without its target after its
+ * `timeout`, with Next. While the current step waits for its `before` or its target, the record's
+ * `waiting` says which and `next` answers with an error; `back`, `go` and `close` work, and `go` or
+ * `start` to a step with `before` runs it, so an agent can take the person across pages. Waiting
+ * changes the snapshot but reaches `agent.subscribe` as no change of its own. `next` on the last
+ * step finishes the tour as `completed` and `close` as `skipped`, the way Done and Skip do: the tour's `storageKey` record
+ * and `onFinish` hear them, then `onOpenChange(false)`, and the tour leaves as it would after them
+ * (the hook sets its `exit`): a completed tour opens the cutout past the screen.
  *
  * Each change reaches `agent.subscribe` under the keys `open` and `step` (`null` while closed) with
  * who started it: `user` through the tour, `agent` through a step, `app` when the app changed the
  * props itself; closing by Done, Skip, Esc, `next` or `close` carries the reason (`completed` or
  * `skipped`). A tour without `open` (or `step`) is uncontrolled: the hook holds it, keeps the
  * `storageKey` rule of a `defaultOpen` tour and the return to the first step after closing, and
- * hands the tour controlled props. With `agent` null or undefined the props come back as they are
- * and nothing connects; keep the same agent for the component's life.
+ * hands the tour controlled props. With `remind` as well, such a tour opens on its own as the tour
+ * itself would — at mount or when the person comes back to the tab, once a reminder is due and they
+ * are not typing in a field or inside a modal dialog — and the change reaches `agent.subscribe` from
+ * `system`; after mount it calls `onOpenChange(true)` and starts over at the first step. The record's
+ * `remind` says when it shows next, when the reminders end and whether the person checked "Don't
+ * show again"; the agent's `close` only puts the tour off until then, and no step checks the box.
+ * With `agent` null or undefined the props come back as they are and nothing connects; keep the
+ * same agent for the component's life.
  *
  * A step answers by what the tour shows once React has committed the app's update: where it stands,
  * or "The app did not…" when nothing changed.
@@ -466,19 +557,27 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
   props: Props,
   options: OnboardingAgentOptions = {},
 ): Props {
-  const { steps, open, defaultOpen = false, onOpenChange, step, defaultStep, onStepChange, onFinish, storageKey } = props;
+  const { steps, open, defaultOpen = false, onOpenChange, step, defaultStep, onStepChange, onFinish, storageKey, remind } = props;
   const initialStep = defaultStep ?? steps[0]?.id ?? '';
+  /** The hook holds a tour that reminds: it opens when a reminder is due, as the tour itself does. */
+  const reminds = open === undefined && defaultOpen && storageKey !== undefined && remind !== undefined;
   // The tour's own rule: a `defaultOpen` tour whose record says it finished stays closed. The tour
-  // renders nothing before it mounts, so a server that saw no storage cannot disagree with it.
-  const [ownOpen, setOwnOpen] = useState(() => defaultOpen && !(storageKey !== undefined && isFinished(readRecord(localStore(), storageKey))));
+  // renders nothing before it mounts, so a server that saw no storage cannot disagree with it. A tour
+  // that reminds starts closed and asks the reminder after mount, which also waits while the person
+  // is busy.
+  const [ownOpen, setOwnOpen] = useState(() => defaultOpen && !reminds && !(storageKey !== undefined && isFinished(readRecord(localStore(), storageKey))));
   const [ownStep, setOwnStep] = useState(initialStep);
   // An uncontrolled tour starts over when it opens again; until then it keeps the step it closed
   // on, so the closing pill does not change its text.
   const [restart, setRestart] = useState(false);
   const givenOpen = open ?? ownOpen;
+  // How the agent's last `next` or `close` finished the tour: the tour leaves the way Done or Skip
+  // would, not as an app's close. Cleared when the tour opens again.
+  const [ended, setEnded] = useState<OnboardingFinish['reason'] | null>(null);
   const [seenOpen, setSeenOpen] = useState(givenOpen);
   if (seenOpen !== givenOpen) {
     setSeenOpen(givenOpen);
+    if (givenOpen) setEnded(null);
     if (step === undefined) {
       if (!givenOpen) setRestart(true);
       else if (restart) {
@@ -489,6 +588,12 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
   }
   const givenStep = step ?? (restart && givenOpen ? initialStep : ownStep);
   const startStep = step ?? (restart ? initialStep : ownStep);
+
+  // What the current step waits for, as the tour reports it through `onWaitChange`; and the current
+  // step the tour showed without its target once the wait ran out, which gets Next back.
+  const [wait, setWait] = useState<OnboardingWait | null>(null);
+  const lastWait = useRef<OnboardingWait | null>(null);
+  const missed = useRef<string | null>(null);
 
   const author = useChangeAuthor(agent);
   const committed = useRef<Committed | null>(null);
@@ -508,12 +613,23 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
     if (open === undefined) setOwnOpen(next);
     onOpenChange?.(next);
   };
+  const readRemind = (): OnboardingEntryRemind | null => {
+    if (remind === undefined || storageKey === undefined) return null;
+    const record = readRecord(localStore(), storageKey);
+    const schedule = resolveRemind(remind);
+    return freeze({
+      nextAt: iso(nextShowAt(record, schedule, Date.now())),
+      endsAt: iso(remindEndsAt(record, schedule)),
+      dismissed: record?.dismissedAt !== undefined,
+    });
+  };
   const finish = (why: OnboardingFinish['reason'], at: string): void => {
     if (storageKey !== undefined) {
       const store = localStore();
       writeRecord(store, storageKey, markFinished(readRecord(store, storageKey), why, Date.now()));
     }
     reason.current = why;
+    setEnded(why);
     onFinish?.({ reason: why, step: at });
     writeOpen(false);
   };
@@ -577,6 +693,10 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
       }
       if (action === 'next') {
         if (args.length > 0) return { ok: false, message: texts.takes(call, 'nothing') };
+        const { waiting } = entry;
+        if (waiting) {
+          return { ok: false, message: waiting.for === 'before' || waiting.target === null ? texts.waitingBefore(label, at) : texts.waitingTarget(label, at, waiting.target) };
+        }
         if (all[index]?.waitsForPerson) return { ok: false, message: texts.waits(label, at) };
         const following = all[index + 1];
         return following ? moveTo(following.id) : close('completed');
@@ -636,24 +756,35 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
     const source = author.settle();
     const before = committed.current;
     const old = before?.entry;
-    const shownSteps: OnboardingEntryStep[] = steps.map((item) => ({ id: item.id, title: item.title, body: item.body ?? null, waitsForPerson: waitsForPerson(item) }));
-    const isOpen = givenOpen && shownSteps.length > 0;
+    const isOpen = givenOpen && steps.length > 0;
     // A step id the tour does not know shows its first step, as the tour itself does.
-    const current = isOpen ? (shownSteps.find((item) => item.id === givenStep) ?? shownSteps[0]!) : null;
+    const currentStep = isOpen ? (steps.find((item) => item.id === givenStep) ?? steps[0]!) : null;
+    // The step that missed its target is no longer current: it waits again when it comes back.
+    if (missed.current !== null && missed.current !== currentStep?.id) missed.current = null;
+    const shownSteps: OnboardingEntryStep[] = steps.map((item) => ({
+      id: item.id, title: item.title, body: item.body ?? null, waitsForPerson: waitsForPerson(item, item === currentStep, missed.current),
+    }));
+    const current = currentStep ? shownSteps[steps.indexOf(currentStep)]! : null;
+    const freshWaiting: OnboardingEntryWaiting | null = currentStep && wait && wait.step === currentStep.id
+      ? { step: wait.step, for: wait.for, target: currentStep.target === undefined ? null : describeTarget(currentStep.target) }
+      : null;
+    const keptWaiting = old && sameWaiting(old.waiting, freshWaiting) ? old.waiting : freshWaiting && freeze(freshWaiting);
     const actions: OnboardingAction[] = [];
     if (!current) actions.push('start');
     else {
       const index = shownSteps.indexOf(current);
-      if (!current.waitsForPerson) actions.push('next');
+      if (!current.waitsForPerson && !keptWaiting) actions.push('next');
       if (index > 0) actions.push('back');
       actions.push('go', 'close');
     }
     const atStep = current?.id ?? null;
     const keptSteps = old && sameSteps(old.steps, shownSteps) ? old.steps : freeze(shownSteps.map((item) => freeze(item)));
+    const fresh = readRemind();
+    const keptRemind = old && sameRemind(old.remind, fresh) ? old.remind : fresh;
     const entry: OnboardingEntry = old && old.ref === name && old.label === label && old.open === isOpen && old.step === atStep
-      && old.steps === keptSteps && sameActions(old.actions, actions)
+      && old.steps === keptSteps && sameActions(old.actions, actions) && old.remind === keptRemind && old.waiting === keptWaiting
       ? old
-      : freeze({ ref: name, component: 'onboarding', actions: freeze(actions), label, open: isOpen, step: atStep, steps: keptSteps });
+      : freeze({ ref: name, component: 'onboarding', actions: freeze(actions), label, open: isOpen, step: atStep, steps: keptSteps, remind: keptRemind, waiting: keptWaiting });
     committed.current = {
       entry, entries: before && entry === old ? before.entries : freeze([entry]), start: startStep, writeStep, writeOpen, finish,
     };
@@ -669,6 +800,35 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
   };
 
   useAgentPort(agent, name, methods, commit);
+  // The record changes without a render of this hook — the tour writes each show and the person's
+  // "Don't show again", another tab may write it — so each write renders it again: the commit reads
+  // `remind` anew and tells the agent the snapshot may have changed.
+  const [, recordWritten] = useReducer((count: number) => count + 1, 0);
+  const watched = agent && remind !== undefined ? storageKey : undefined;
+  useEffect(() => (watched === undefined ? undefined : watchRecord(watched, recordWritten)), [watched]);
+  // Time passes without a write: a return to the tab, when the tour checks its reminder, reads `remind` anew too.
+  useEffect(() => {
+    if (watched === undefined) return undefined;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') recordWritten();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [watched]);
+  // Reminders: due at mount, the tour simply starts open (no `onOpenChange`, as `defaultOpen`); later
+  // it opens as the app would open it, and starts over at the first step. Either way the tour opened
+  // itself, so the agent hears it from `system`.
+  // Without an agent the props go back as they are and the tour reminds on its own.
+  useOnboardingReminder({
+    enabled: Boolean(agent) && reminds && !givenOpen,
+    storageKey,
+    remind,
+    onDue: ({ initial }) => {
+      author.mark('system');
+      if (initial) setOwnOpen(true);
+      else writeOpen(true);
+    },
+  });
   // Unmounted (or, under StrictMode, about to mount again): a step in flight finds no tour.
   useLayoutEffect(() => () => { committed.current = null; }, []);
 
@@ -686,6 +846,20 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
     reason.current = finished.reason;
     onFinish?.(finished);
   };
+  // The tour calls it after the commit that changed the step, so the committed step is already the
+  // one it shows: a wait that ends on that same step with no target there ran out of time.
+  const handleWaitChange = (next: OnboardingWait | null): void => {
+    const previous = lastWait.current;
+    lastWait.current = next;
+    if (next) missed.current = null;
+    else if (previous && committed.current?.entry.step === previous.step) {
+      const shown = steps.find((item) => item.id === previous.step);
+      if (shown && shown.target !== undefined && !targetOnPage(shown)) missed.current = previous.step;
+    }
+    setWait(next);
+    props.onWaitChange?.(next);
+  };
 
-  return { ...props, open: givenOpen, step: givenStep, onOpenChange: handleOpenChange, onStepChange: handleStepChange, onFinish: handleFinish };
+  const exit = ended === null ? props.exit : ended === 'completed' ? 'complete' : 'collapse';
+  return { ...props, open: givenOpen, step: givenStep, exit, onOpenChange: handleOpenChange, onStepChange: handleStepChange, onFinish: handleFinish, onWaitChange: handleWaitChange };
 }

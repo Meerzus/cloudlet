@@ -21,6 +21,17 @@ const peek = (page: Page) => host(page).locator('.cloudlet-peek');
 const slide = (page: Page, name: string) => island(page).getByRole('group', { name, exact: true });
 const sliderState = (page: Page) => page.evaluate(() => window.sliderFixture!.snapshot());
 
+/**
+ * One trackpad gesture of several wheel events, dispatched in the page in one go. A gesture ends after
+ * a short idle gap between events, and `page.mouse.wheel` on a CI runner (WebKit above all) takes
+ * longer than that per event, so a stream sent that way falls apart into one-event gestures.
+ */
+async function trackpad(page: Page, deltas: readonly (readonly [number, number])[]) {
+  await body(page).evaluate((element, list) => {
+    for (const [deltaX, deltaY] of list) element.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY, bubbles: true, cancelable: true, composed: true }));
+  }, deltas);
+}
+
 async function openSlider(page: Page, query = '') {
   await page.setViewportSize({ width: 1024, height: 768 });
   await openRoute(page, `/?fixture=slider${query}`);
@@ -165,9 +176,10 @@ test('a swipe shows the inert neighbour only during the gesture, resists at the 
   expect((await sliderState(page)).current).toBe('slide-3');
   expect(Math.abs(await translateX(body(page)))).toBeLessThan(0.5);
 
-  // A horizontal trackpad stream over the Island navigates like a swipe; the shell still stays.
+  // A horizontal trackpad flick over the Island navigates like a swipe; the shell still stays. One
+  // event past the release distance, so the runner's delay between events does not matter.
   await body(page).hover();
-  for (let step = 0; step < 4; step += 1) await page.mouse.wheel(60, 0);
+  await page.mouse.wheel(240, 0);
   await expect.poll(async () => (await sliderState(page)).current).toBe('slide-2');
   await idle(page);
   during = await geometry(shell(page));
@@ -186,10 +198,8 @@ test('a trackpad swipe that lands diagonally still navigates, and no sideways wh
   });
   const seen = () => page.evaluate(() => (window as unknown as { wheelSeen: string[] }).wheelSeen.splice(0));
   const url = page.url();
-  await body(page).hover();
   // The first delta leans vertical (1, 2), the rest is sideways: the swipe used to be handed to the page.
-  await page.mouse.wheel(1, 2);
-  for (let step = 0; step < 6; step += 1) await page.mouse.wheel(40, 0);
+  await trackpad(page, [[1, 2], ...Array.from({ length: 6 }, () => [40, 0] as const)]);
   await expect.poll(async () => (await sliderState(page)).current).toBe('slide-2');
   expect((await seen()).every(entry => entry.endsWith(':true'))).toBe(true);
   await idle(page);

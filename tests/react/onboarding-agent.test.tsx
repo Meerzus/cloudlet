@@ -1,9 +1,9 @@
 import { createAgent, type Agent, type AgentChange } from '@cloudlet/agent';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Onboarding, type OnboardingFinish, type OnboardingProps, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
-import { ONBOARDING_VERBS, useOnboardingAgent, type OnboardingAgentOptions } from '@/components/ui/onboarding/onboarding-agent';
+import { ONBOARDING_VERBS, useOnboardingAgent, type OnboardingAgentOptions, type OnboardingEntryRemind, type OnboardingEntryWaiting } from '@/components/ui/onboarding/onboarding-agent';
 import { verbsOf } from '../../packages/agent/src/verbs.js';
 
 const STEPS: readonly OnboardingStep[] = [
@@ -62,6 +62,11 @@ const errorOf = async (agent: Agent, action: string, args: unknown[] = []) => {
   return result.ok ? undefined : result.error.message;
 };
 const entry = (agent: Agent) => agent.snapshot()[0];
+/** A step with `advanceOn` moves on in a task of its own, once the event has reached every listener. */
+const passed = () => act(async () => {
+  if (vi.isFakeTimers()) vi.advanceTimersByTime(0);
+  else await new Promise((resolve) => setTimeout(resolve, 0));
+});
 const recorder = (agent: Agent) => {
   const changes: AgentChange[] = [];
   agent.subscribe((delivered) => { changes.push(...delivered); });
@@ -85,6 +90,8 @@ describe('useOnboardingAgent', () => {
         { id: 'invite', title: 'Invite your team', body: null, waitsForPerson: true },
         { id: 'done', title: 'You are all set', body: null, waitsForPerson: false },
       ],
+      remind: null,
+      waiting: null,
     }]);
     expect(Object.isFrozen(entry(agent))).toBe(true);
     expect(Object.isFrozen(entry(agent)?.steps)).toBe(true);
@@ -135,16 +142,43 @@ describe('useOnboardingAgent', () => {
     expect(JSON.parse(localStorage.getItem('tour') ?? 'null')).toMatchObject({ version: 1, outcome: 'completed' });
   });
 
+  it('leaves the way Done and Skip do: a completed tour opens past the screen, a closed one folds', async () => {
+    const steps = STEPS.filter((item) => !item.advanceOn);
+    const dim = () => document.querySelector('.onboarding-dim')?.getAttribute('d') ?? '';
+    const closing = () => document.querySelector<HTMLElement>('.onboarding')?.dataset.state;
+    // The person's Done, for comparison.
+    const person = render(<Page><Onboarding steps={steps} defaultOpen defaultStep="done" reducedMotion /></Page>);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Done' }));
+    const done = dim();
+    person.unmount();
+
+    const agent = createAgent();
+    render(<Tour agent={agent} steps={steps} />);
+    expect((await run(agent, 'start', ['done'])).ok).toBe(true);
+    await screen.findByRole('dialog');
+    expect((await run(agent, 'next')).ok).toBe(true);
+    expect(closing()).toBe('closing');
+    expect(dim()).toBe(done);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Opened again, a close by the agent folds the tour like Skip.
+    expect((await run(agent, 'start', ['done'])).ok).toBe(true);
+    await screen.findByRole('dialog');
+    expect((await run(agent, 'close')).ok).toBe(true);
+    expect(closing()).toBe('closing');
+    expect(dim()).not.toBe(done);
+  });
+
   it('does not step past a step that waits for the person', async () => {
     const agent = createAgent();
     render(<Tour agent={agent} />);
     expect(await errorOf(agent, 'start', ['done'])).toBe(
-      '"start" to step "done" would move past step "invite" of "Tour", which waits for the person to press what it points at. Show "invite" and let them press it.',
+      '"start" to step "done" would move past step "invite" of "Tour", which waits for the person to act on what it points at. Show "invite" and let them do it.',
     );
     expect(entry(agent)?.open).toBe(false);
     expect((await run(agent, 'start', ['invite'])).ok).toBe(true);
     expect(await errorOf(agent, 'next')).toBe(
-      'Step "invite" of "Tour" waits for the person to press what it points at; the tour goes on when they do. Wait for them, go back, or close the tour.',
+      'Step "invite" of "Tour" waits for the person to act on what it points at; the tour goes on when they do. Wait for them, go back, or close the tour.',
     );
     expect(await errorOf(agent, 'go', ['done'])).toMatch(/^"go" to step "done" would move past step "invite"/);
     expect(entry(agent)?.step).toBe('invite');
@@ -155,20 +189,19 @@ describe('useOnboardingAgent', () => {
 
     // The person presses the target: the tour goes on, and the agent may continue.
     fireEvent.click(screen.getByRole('button', { name: 'Invite' }));
+    await passed();
     expect(entry(agent)?.step).toBe('done');
     expect((await run(agent, 'next')).ok).toBe(true);
   });
 
-  it('lets an agent past a waiting step whose target is not on the page, as the tour keeps Next', async () => {
+  it('counts a step that goes on by an event on its target as waiting for the person', async () => {
     const agent = createAgent();
-    const steps = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click' as const }, STEPS[3]!];
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'typed', target: '#search', title: 'Type a query', advanceOn: { event: 'input', when: () => true } }, STEPS[3]!];
     render(<Tour agent={agent} steps={steps} />);
-    expect((entry(agent)?.steps as unknown[] | undefined)?.[1]).toMatchObject({ id: 'gone', waitsForPerson: false });
-    expect((await run(agent, 'start', ['gone'])).ok).toBe(true);
-    expect((await run(agent, 'next')).ok).toBe(true);
-    expect(entry(agent)?.step).toBe('done');
-    warn.mockRestore();
+    expect((entry(agent)?.steps as unknown[] | undefined)?.[1]).toMatchObject({ id: 'typed', waitsForPerson: true });
+    expect((await run(agent, 'start', ['typed'])).ok).toBe(true);
+    expect(await errorOf(agent, 'next')).toMatch(/waits for the person/);
+    expect(entry(agent)?.step).toBe('typed');
   });
 
   it('names the steps there are when the id is unknown', async () => {
@@ -351,5 +384,364 @@ describe('useOnboardingAgent', () => {
     expectDescribed();
     await run(agent, 'start', ['search']);
     expectDescribed();
+  });
+});
+
+describe('useOnboardingAgent with remind', () => {
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  const T0 = Date.UTC(2026, 10, 29, 9);
+  const REMIND = { every: '6h', for: '7d' } as const;
+  const at = (time: number) => new Date(time).toISOString();
+  const remindOf = (agent: Agent) => entry(agent)?.remind as OnboardingEntryRemind | null | undefined;
+  let visibility: DocumentVisibilityState = 'visible';
+  const stored = () => JSON.parse(localStorage.getItem('tour') ?? 'null') as Record<string, unknown> | null;
+  const seed = (record: Record<string, unknown>) => localStorage.setItem('tour', JSON.stringify({ version: 1, ...record }));
+  /** The person leaves the tab and comes back at `time`. */
+  const comeBack = (time: number) => {
+    act(() => {
+      visibility = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    vi.setSystemTime(time);
+    act(() => {
+      visibility = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  };
+  const settled = () => act(async () => {});
+  const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const optOut = () => within(dialog()).queryByRole('checkbox', { name: "Don't show again" });
+  const RemindTour = ({ agent, ...props }: Partial<OnboardingProps> & { agent: Agent }) => <Tour agent={agent} defaultOpen storageKey="tour" remind={REMIND} {...props} />;
+
+  beforeEach(() => {
+    // Only the clock is faked: the tour's own timers and Testing Library's waits run as usual.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(T0);
+    visibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+
+  it('has no remind without remind or without storageKey', () => {
+    const agent = createAgent();
+    const { unmount } = render(<Tour agent={agent} defaultOpen storageKey="tour" />);
+    expect(entry(agent)?.remind).toBeNull();
+    unmount();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<Tour agent={agent} remind={REMIND} />);
+    expect(entry(agent)?.remind).toBeNull();
+    warn.mockRestore();
+  });
+
+  it('opens at mount when a reminder is due, from system, and says when it shows next', async () => {
+    const agent = createAgent();
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    const changes: AgentChange[] = [];
+    const unsubscribe = agent.subscribe((delivered) => { changes.push(...delivered); });
+    render(<RemindTour agent={agent} onOpenChange={onOpenChange} />);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    expect(changes).toEqual([change('open', true, false, 'system'), change('step', 'create', null, 'system')]);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(stored()).toEqual({ version: 1, firstShownAt: T0, lastShownAt: T0 }));
+    expect(entry(agent)?.remind).toEqual({ nextAt: at(T0 + 6 * HOUR), endsAt: at(T0 + 7 * DAY), dismissed: false });
+    expect(Object.isFrozen(entry(agent)?.remind)).toBe(true);
+    // Read again only when the record changes.
+    expect(agent.snapshot()[0]).toBe(entry(agent));
+    unsubscribe();
+  });
+
+  it('says the next show before the tour has ever shown, and keeps that time while nothing changes', async () => {
+    const agent = createAgent();
+    render(<RemindTour agent={agent} defaultOpen={false} />);
+    expect(entry(agent)?.remind).toEqual({ nextAt: at(T0), endsAt: null, dismissed: false });
+    vi.setSystemTime(T0 + HOUR);
+    expect(remindOf(agent)?.nextAt).toBe(at(T0));
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('puts an agent\'s close off until every has passed: a return before it stays closed, after it opens from system', async () => {
+    const agent = createAgent();
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    render(<RemindTour agent={agent} onOpenChange={onOpenChange} />);
+    await screen.findByRole('dialog');
+    await run(agent, 'next');
+    await run(agent, 'close');
+    await closed();
+    expect(stored()).toMatchObject({ outcome: 'skipped', lastShownAt: T0 });
+    expect(stored()?.dismissedAt).toBeUndefined();
+    expect(entry(agent)?.remind).toEqual({ nextAt: at(T0 + 6 * HOUR), endsAt: at(T0 + 7 * DAY), dismissed: false });
+    const changes = recorder(agent);
+    comeBack(T0 + 2 * HOUR);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    comeBack(T0 + 6 * HOUR);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    expect(changes).toEqual([change('open', true, false, 'system'), change('step', 'create', null, 'system')]);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    await waitFor(() => expect(stored()?.lastShownAt).toBe(T0 + 6 * HOUR));
+    expect(remindOf(agent)?.nextAt).toBe(at(T0 + 12 * HOUR));
+  });
+
+  it('marks a completion by the agent\'s next on the last step, so the next show offers Don\'t show again', async () => {
+    const agent = createAgent();
+    render(<RemindTour agent={agent} steps={STEPS.filter((item) => !item.advanceOn)} />);
+    await screen.findByRole('dialog');
+    expect(optOut()).toBeNull();
+    expect((await run(agent, 'go', ['done'])).ok).toBe(true);
+    expect(await run(agent, 'next')).toMatchObject({ ok: true, steps: [{ result: { open: false, step: null } }] });
+    await closed();
+    expect(stored()).toMatchObject({ outcome: 'completed', completedAt: T0 });
+    comeBack(T0 + 6 * HOUR);
+    await screen.findByRole('dialog', { name: 'Create a project' });
+    expect(optOut()).not.toBeNull();
+  });
+
+  it('shows the person\'s Don\'t show again in the next snapshot; no reminder after it', async () => {
+    seed({ firstShownAt: T0 - 7 * HOUR, lastShownAt: T0 - 7 * HOUR, outcome: 'completed', finishedAt: T0 - 7 * HOUR, completedAt: T0 - 7 * HOUR });
+    const agent = createAgent();
+    render(<RemindTour agent={agent} />);
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(entry(agent)?.remind).toEqual({ nextAt: at(T0 + 6 * HOUR), endsAt: at(T0 - 7 * HOUR + 7 * DAY), dismissed: false }));
+    fireEvent.click(optOut()!);
+    expect(entry(agent)?.remind).toEqual({ nextAt: null, endsAt: at(T0 - 7 * HOUR + 7 * DAY), dismissed: true });
+    await run(agent, 'close');
+    await closed();
+    comeBack(T0 + 7 * HOUR);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(remindOf(agent)?.dismissed).toBe(true);
+  });
+
+  it('has no next show once the reminders have ended', async () => {
+    seed({ firstShownAt: T0 - 7 * DAY, lastShownAt: T0 - DAY, outcome: 'skipped', finishedAt: T0 - DAY });
+    const agent = createAgent();
+    render(<RemindTour agent={agent} />);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(entry(agent)?.remind).toEqual({ nextAt: null, endsAt: at(T0), dismissed: false });
+    // start still opens it, as after Skip without remind.
+    expect((await run(agent, 'start')).ok).toBe(true);
+  });
+
+  it('drops the next show when the reminders end while the person is away, read on their return', async () => {
+    seed({ firstShownAt: T0 - 6 * DAY, lastShownAt: T0 - HOUR, outcome: 'skipped', finishedAt: T0 - HOUR });
+    const agent = createAgent();
+    render(<RemindTour agent={agent} />);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(remindOf(agent)?.nextAt).toBe(at(T0 + 5 * HOUR));
+    comeBack(T0 + 2 * DAY);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(entry(agent)?.remind).toEqual({ nextAt: null, endsAt: at(T0 + DAY), dismissed: false });
+  });
+
+  it('reads reminders that end past the latest date a Date holds as that date, without throwing', async () => {
+    seed({ firstShownAt: T0, lastShownAt: T0, outcome: 'skipped', finishedAt: T0 });
+    const agent = createAgent();
+    render(<RemindTour agent={agent} remind={{ every: '6h', for: 1e16 }} />);
+    await settled();
+    expect(remindOf(agent)).toEqual({ nextAt: at(T0 + 6 * HOUR), endsAt: '+275760-09-13T00:00:00.000Z', dismissed: false });
+  });
+
+  it('leaves the reminders to the tour without an agent: onOpenChange(true) comes once', async () => {
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    render(<Tour agent={null} defaultOpen storageKey="tour" remind={REMIND} onOpenChange={onOpenChange} />);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Skip' }));
+    await closed();
+    comeBack(T0 + 6 * HOUR);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    expect(onOpenChange.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('leaves a controlled tour to the app: no reminder opens it', async () => {
+    const agent = createAgent();
+    function App() {
+      const [open, setOpen] = useState(false);
+      return <Page><Onboarding {...useOnboardingAgent(agent, { steps: STEPS, reducedMotion: true, open, onOpenChange: setOpen, defaultOpen: true, storageKey: 'tour', remind: REMIND })} /></Page>;
+    }
+    render(<App />);
+    await settled();
+    comeBack(T0 + 6 * HOUR);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Never shown: the time it was first read stands.
+    expect(entry(agent)?.remind).toEqual({ nextAt: at(T0), endsAt: null, dismissed: false });
+  });
+});
+
+describe('useOnboardingAgent with steps that wait', () => {
+  /** A page whose `#later` button the test puts in place when it likes. */
+  function LaterPage({ agent, later = false, ...props }: Partial<OnboardingProps> & { agent: Agent; later?: boolean }) {
+    return (
+      <>
+        <button id="create" type="button">New project</button>
+        {later ? <button id="later" type="button">Later</button> : null}
+        <Onboarding {...useOnboardingAgent(agent, { steps: STEPS, reducedMotion: true, ...props })} />
+      </>
+    );
+  }
+  const settle = async (ms = 20) => {
+    await act(async () => {});
+    act(() => vi.advanceTimersByTime(ms));
+  };
+  const waitingOf = (agent: Agent) => entry(agent)?.waiting as OnboardingEntryWaiting | null | undefined;
+  const stepsOf = (agent: Agent) => entry(agent)?.steps as { id: string; waitsForPerson: boolean }[] | undefined;
+  let warn: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it('says the current step is waiting for its target until it appears, and refuses next meanwhile', async () => {
+    const agent = createAgent();
+    const changes = recorder(agent);
+    const onWaitChange = vi.fn();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'later', target: '#later', title: 'Later' }, STEPS[3]!];
+    const { rerender } = render(<LaterPage agent={agent} steps={steps} onWaitChange={onWaitChange} />);
+    expect(waitingOf(agent)).toBeNull();
+    expect((await run(agent, 'start', ['later'])).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toEqual({ step: 'later', for: 'target', target: 'selector "#later"' });
+    expect(Object.isFrozen(waitingOf(agent))).toBe(true);
+    expect(entry(agent)?.actions).toEqual(['back', 'go', 'close']);
+    expect(await errorOf(agent, 'next')).toBe(
+      'Step "later" of "Tour" is waiting for its target, selector "#later"; it shows when that appears. Wait, go back, or close the tour.',
+    );
+    // The app's own onWaitChange still hears the tour.
+    expect(onWaitChange).toHaveBeenLastCalledWith({ step: 'later', for: 'target' });
+
+    rerender(<LaterPage agent={agent} steps={steps} onWaitChange={onWaitChange} later />);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect(entry(agent)?.actions).toEqual(['next', 'back', 'go', 'close']);
+    expect(onWaitChange).toHaveBeenLastCalledWith(null);
+    expect((await run(agent, 'next')).ok).toBe(true);
+    // Waiting is no change of its own: the agent heard only open and step.
+    expect(changes.map(({ key }) => key)).toEqual(['open', 'step', 'step']);
+  });
+
+  it('says the step is getting ready while its before runs, and back still works', async () => {
+    const agent = createAgent();
+    let finish!: () => void;
+    const before = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'ready', target: '#create', title: 'Ready', before }, STEPS[3]!];
+    render(<LaterPage agent={agent} steps={steps} />);
+    expect((await run(agent, 'start')).ok).toBe(true);
+    await settle();
+    // go to a step with before runs it: the agent takes the person there.
+    expect((await run(agent, 'go', ['ready'])).ok).toBe(true);
+    await settle();
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(entry(agent)?.step).toBe('ready');
+    expect(waitingOf(agent)).toEqual({ step: 'ready', for: 'before', target: 'selector "#create"' });
+    expect(await errorOf(agent, 'next')).toBe(
+      'Step "ready" of "Tour" is getting ready: its before has not finished; it shows when that is done. Wait, go back, or close the tour.',
+    );
+    await act(async () => finish());
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect((await run(agent, 'back')).ok).toBe(true);
+    expect((await run(agent, 'go', ['ready'])).ok).toBe(true);
+    await settle();
+    expect(before).toHaveBeenCalledTimes(2);
+    expect(waitingOf(agent)?.for).toBe('before');
+    expect((await run(agent, 'back')).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect(entry(agent)?.step).toBe('create');
+  });
+
+  it('runs the before of the step start opens on', async () => {
+    const agent = createAgent();
+    const before = vi.fn(() => new Promise<void>(() => {}));
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'ready', title: 'Ready', before }];
+    render(<LaterPage agent={agent} steps={steps} />);
+    expect((await run(agent, 'start', ['ready'])).ok).toBe(true);
+    await settle();
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(waitingOf(agent)).toEqual({ step: 'ready', for: 'before', target: null });
+    expect(await errorOf(agent, 'next')).toMatch(/is getting ready/);
+    expect((await run(agent, 'close')).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+  });
+
+  it('does not step past a step that waits for the person on another page; after its timeout it has next', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click', timeout: 1000 }, STEPS[3]!];
+    render(<LaterPage agent={agent} steps={steps} />);
+    expect(stepsOf(agent)?.[1]).toMatchObject({ id: 'gone', waitsForPerson: true });
+    expect(await errorOf(agent, 'start', ['done'])).toMatch(/would move past step "gone"/);
+    expect((await run(agent, 'start')).ok).toBe(true);
+    expect(await errorOf(agent, 'go', ['done'])).toMatch(/^"go" to step "done" would move past step "gone"/);
+    expect((await run(agent, 'go', ['gone'])).ok).toBe(true);
+    await settle();
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect(waitingOf(agent)).toMatchObject({ step: 'gone', for: 'target' });
+    expect(await errorOf(agent, 'next')).toMatch(/is waiting for its target/);
+    expect(await errorOf(agent, 'go', ['done'])).toMatch(/would move past step "gone"/);
+
+    // The timeout runs out: the tour shows the step in the centre with Next, and the agent may go on.
+    await settle(1000);
+    expect(waitingOf(agent)).toBeNull();
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(false);
+    expect(entry(agent)?.actions).toContain('next');
+    expect((await run(agent, 'next')).ok).toBe(true);
+    expect(entry(agent)?.step).toBe('done');
+    // Away from it, and back on it, the step waits for the person again.
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect((await run(agent, 'back')).ok).toBe(true);
+    expect(entry(agent)?.step).toBe('gone');
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect(entry(agent)?.actions).not.toContain('next');
+  });
+
+  it('forgets a missed target once the step is left: back on it with the target there, it waits for the person', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'late', target: '#later', title: 'Late', advanceOn: 'click', timeout: 1000 }, STEPS[3]!];
+    const { rerender } = render(<LaterPage agent={agent} steps={steps} />);
+    expect((await run(agent, 'start', ['late'])).ok).toBe(true);
+    await settle(1000);
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(false);
+    expect((await run(agent, 'next')).ok).toBe(true);
+    rerender(<LaterPage agent={agent} steps={steps} later />);
+    expect((await run(agent, 'back')).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect(await errorOf(agent, 'next')).toMatch(/waits for the person to act on what it points at/);
+    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    await passed();
+    expect(entry(agent)?.step).toBe('done');
+  });
+
+  it('lets an agent past the current step with advanceOn whose target is missing and timeout 0, as the tour keeps Next', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click', timeout: 0 }, STEPS[3]!];
+    render(<LaterPage agent={agent} steps={steps} />);
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect((await run(agent, 'start', ['gone'])).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(false);
+    expect((await run(agent, 'next')).ok).toBe(true);
+    expect(entry(agent)?.step).toBe('done');
+  });
+
+  it('keeps remind beside waiting', async () => {
+    const agent = createAgent();
+    render(<LaterPage agent={agent} storageKey="tour" remind={{ every: '6h', for: '7d' }} />);
+    expect(entry(agent)).toMatchObject({ waiting: null, remind: { dismissed: false } });
   });
 });

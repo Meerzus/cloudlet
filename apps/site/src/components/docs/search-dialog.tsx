@@ -6,6 +6,7 @@ import { useRouter } from 'next/navigation';
 import { Fragment, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog';
 import { DOCS_UI } from '@/lib/docs-ui-strings';
+import { SEARCH_SECTIONS_PER_PAGE, titleFirst } from '@/lib/search-order';
 import { cn } from '@/lib/utils';
 
 interface Group {
@@ -74,15 +75,18 @@ function crumbs(record: SearchResultRecord): string {
 
 const ICONS = { page: FileText, heading: Hash, text: AlignLeft } as const;
 
+/** The engine's options: a few sections per page, so more pages fit in its results. */
+const SEARCH = { groupBy: { properties: ['page_id'], maxResult: SEARCH_SECTIONS_PER_PAGE } };
+
 export default function SearchDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
   const router = useRouter();
-  const { search, onSearchChange, isLoading, data, error } = useStaticSearch({ delayMs: 100 });
+  const { search, onSearchChange, isLoading, data, error } = useStaticSearch({ delayMs: 100, search: SEARCH });
   const [active, setActive] = useState(0);
   const listId = useId();
   const optionId = (index: number) => `${listId}-${index}`;
 
   const query = search.trim();
-  const groups = useMemo(() => (query && data ? toGroups(data.items) : []), [query, data]);
+  const groups = useMemo(() => (query && data ? titleFirst(toGroups(data.items), query, (group) => group.page.content) : []), [query, data]);
   const options = useMemo(() => groups.flatMap((group) => [group.page, ...group.entries]), [groups]);
   const highlight = useHighlightQuery(data?.query ?? '');
   const current = Math.min(active, Math.max(options.length - 1, 0));

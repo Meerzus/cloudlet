@@ -1,5 +1,5 @@
 /**
- * Compile-only: the Toaster adapter, the Color picker adapter (shared by the palette's), the Onboarding adapter and the agent bridge declare the same
+ * Compile-only: the Toaster adapter, the Color picker adapter (shared by the palette's), the Onboarding adapter (shared by the checklist's) and the agent bridge declare the same
  * protocol on their own, because @cloudlet/toast and the registry components may not import
  * @cloudlet/agent. These checks fail the typecheck as soon as a copy drifts apart.
  */
@@ -10,6 +10,7 @@ import {
 } from '@cloudlet/agent';
 import * as palette from '@/components/ui/color-palette/color-palette-agent';
 import * as picker from '@/components/ui/color-picker/color-picker-agent';
+import * as checklist from '@/components/ui/onboarding/checklist-agent';
 import * as onboarding from '@/components/ui/onboarding/onboarding-agent';
 import { createCloudlet } from '../../packages/toast/src/index.js';
 import {
@@ -107,7 +108,21 @@ export function verifyOnboardingAgent(bridgeEntry: AgentEntry, onboardingRecord:
   // @ts-expect-error A bridge record is not necessarily the tour's.
   const narrowed: onboarding.OnboardingEntry = bridgeEntry;
   const verbs: AgentVerbs = onboarding.ONBOARDING_VERBS;
-  void [connector, onboardingEntry, narrowed, verbs];
+  // The reminders reach the agent as a plain value, as every field of a record does.
+  const remind: AgentValue = onboardingRecord.remind;
+  const waiting: AgentValue = onboardingRecord.waiting;
+  void [connector, onboardingEntry, narrowed, verbs, remind, waiting];
+}
+
+export function verifyChecklistAgent(bridgeEntry: AgentEntry, checklistRecord: checklist.OnboardingChecklistEntry) {
+  // The checklist's hook takes what the tour's does, and its record is a bridge record.
+  const connector: Parameters<typeof checklist.useOnboardingChecklistAgent>[0] = createAgent();
+  const checklistEntry: AgentEntry = checklistRecord;
+  // @ts-expect-error A bridge record is not necessarily the checklist's.
+  const narrowed: checklist.OnboardingChecklistEntry = bridgeEntry;
+  const verbs: AgentVerbs = checklist.ONBOARDING_CHECKLIST_VERBS;
+  const tasks: AgentValue = checklistRecord.tasks;
+  void [connector, checklistEntry, narrowed, verbs, tasks];
 }
 
 export async function verifyAct(): Promise<string | undefined> {

@@ -244,7 +244,8 @@ html[data-reduced-motion] .kh-kind:hover { translate: none; }
   max-width: 100%;
   padding: 0.25rem;
   border-radius: 9999px;
-  background: color-mix(in oklab, var(--background) 70%, transparent);
+  /* Dense enough that the unpressed names keep 4.5:1 over the hero's paint (a light palette, dark theme). */
+  background: color-mix(in oklab, var(--background) 76%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
 }
 .kit-install-indicator { top: 0.25rem; bottom: 0.25rem; background: var(--foreground); }
@@ -283,7 +284,7 @@ html[data-reduced-motion] .kh-kind:hover { translate: none; }
 .kit-install-command:active { scale: 0.985; }
 .kit-install-command:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent), 0 0 0 3px color-mix(in oklab, var(--ring) 60%, transparent); }
 .kit-install-prompt { color: var(--muted-foreground); user-select: none; }
-.kit-install-text { min-width: 0; }
+.kit-install-text { min-width: 0; overflow-wrap: anywhere; }
 .kit-install-item { display: inline-block; font-weight: 600; }
 .kit-install-copy {
   display: grid;
@@ -305,6 +306,10 @@ html[data-reduced-motion] .kh-kind:hover { translate: none; }
 @media (max-width: 39.99rem) {
   .kit-install-items button { padding: 0 0.625rem; font-size: 0.75rem; }
   .kit-install-command { font-size: 0.75rem; }
+}
+/* Four components fit in one row down to the narrowest phone (320 px). */
+@media (max-width: 22.49rem) {
+  .kit-install-items button { padding: 0 0.3125rem; font-size: 0.6875rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .kit-install-icon, .kit-install-command, .kit-press { transition: opacity 150ms ease; }
@@ -723,8 +728,9 @@ html[data-reduced-motion] .kit-open-arrow { transition: none; }
 .ki-code-copy:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 60%, transparent); }
 .ki-code-copy-icon { width: 0.875rem; height: 0.875rem; }
 
-/* All three snippets share one cell: the sheet keeps the tallest one's height and a switch swaps them by blur. */
-.ki-snippets { display: grid; padding: 1rem 1.25rem 1.25rem; }
+/* All the snippets share one cell: the sheet keeps the tallest one's height and a switch swaps them by blur.
+   The column keeps to the sheet's width, so a long token (an import path without hyphens) wraps inside it. */
+.ki-snippets { display: grid; grid-template-columns: minmax(0, 1fr); padding: 1rem 1.25rem 1.25rem; }
 .ki-snippet {
   grid-area: 1 / 1;
   margin: 0;

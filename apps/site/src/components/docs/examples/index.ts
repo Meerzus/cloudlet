@@ -3,9 +3,13 @@ import { BrandForm } from './color-palette/form';
 import { OklchPalette } from './color-palette/oklch';
 import { TranslucentPalette } from './color-palette/opacity';
 import { CenteredSteps } from './onboarding/centered';
+import { Checklist } from './onboarding/checklist';
 import { ControlledStep } from './onboarding/controlled';
+import { MenuTour } from './onboarding/menu';
 import { RingTour } from './onboarding/no-overlay';
+import { Remind } from './onboarding/remind';
 import { ShowOnce } from './onboarding/show-once';
+import { WaitingTour } from './onboarding/waiting';
 import { SavedFormat } from './color-picker/format';
 import { SpanishPicker } from './color-picker/labels';
 import { HexOnly } from './color-picker/one-format';
@@ -29,7 +33,11 @@ export const EXAMPLES: Readonly<Record<string, ComponentType>> = {
   'color-picker/panel': InlinePanel,
   'color-picker/swatch': AccentVariable,
   'onboarding/centered': CenteredSteps,
+  'onboarding/checklist': Checklist,
   'onboarding/controlled': ControlledStep,
+  'onboarding/menu': MenuTour,
   'onboarding/no-overlay': RingTour,
+  'onboarding/remind': Remind,
   'onboarding/show-once': ShowOnce,
+  'onboarding/waiting': WaitingTour,
 };
