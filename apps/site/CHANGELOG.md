@@ -107,6 +107,11 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   the snapshot gains `remind` — `nextAt`, `endsAt` and `dismissed` (`null` without `remind` or
   `storageKey`) — read again whenever the tour's record is written, also from another tab. The
   agent's `close` puts the tour off until `nextAt`; only the person checks "Don't show again".
+- The Onboarding page describes reminders: `remind` with its durations and defaults, when the tour
+  checks and waits, Don't show again, the record's new fields and the version-in-the-key recipe,
+  `remind` in the agent's snapshot, and the Props, Labels and keyboard references. A new Remind
+  example has a +6 h button that moves the record's times back, so a reminder, the checkbox and the
+  end of the week can be tried without waiting.
 
 ## 2026-11-25
 

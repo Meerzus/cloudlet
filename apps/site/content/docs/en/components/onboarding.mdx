@@ -73,6 +73,49 @@ With `storageKey`, the tour keeps a record in localStorage under that key, and a
 
 `firstShownAt` is written when the tour first shows; `outcome` and `finishedAt` when it is finished, each time it is.
 
+### Remind
+
+`remind` brings the tour back instead of showing it once. It works on a tour with `defaultOpen` and `storageKey`: the tour opens on its own again once `every` has passed since it last showed, until `for` has passed since it first showed. Both are optional, `every` is `'6h'` and `for` is `'7d'` by default, so `remind={{}}` means every six hours for a week.
+
+```tsx title="welcome-tour.tsx"
+"use client";
+
+import { Onboarding, type OnboardingStep } from "@/components/ui/onboarding/onboarding";
+
+const steps: OnboardingStep[] = [
+  { id: "welcome", title: "Welcome", body: "A short look around." },
+  { id: "search", target: "#search", title: "Find anything" },
+];
+
+export function WelcomeTour() {
+  return <Onboarding steps={steps} defaultOpen storageKey="welcome" remind={{ every: "6h", for: "7d" }} />;
+}
+```
+
+A duration is a number of milliseconds or a string of a number and one unit, `s`, `m`, `h`, `d` or `w`: `'90s'`, `'30m'`, `'1.5d'`, `'2w'`. In development the console warns about a value it cannot read, and the default takes its place; it also warns about `remind` without `storageKey`, which then does nothing.
+
+- **When it checks.** At mount and each time the person comes back to the tab, while the tour is closed; there is no timer, so the tour never jumps out in the middle of work. If focus is in a field or a modal dialog is open at that moment, it waits and opens when focus leaves the field or the dialog closes.
+- **What puts it off.** Skip and Esc put the tour off until `every` has passed again. Completing the tour does not stop the reminders: only Don't show again and the end of `for` do.
+- **Don't show again.** Once the tour has been completed, each later show has a "Don't show again" checkbox above the buttons, on every step. Checking it stops the reminders at once, however that show ends — Done, Skip, Esc, your app closing the tour or the person leaving the page — and unchecking it brings them back. `onFinish` and the outcome stay as they were.
+- **Your app hears it.** Opening on its own at mount is the tour's starting state, as with `defaultOpen`, and calls nothing; opening on its own later, on a return to the tab or after a wait, calls `onOpenChange(true)` and starts an uncontrolled step over from the first.
+- **A controlled `open` wins.** The tour never changes an `open` your app controls: with `open`, `remind` only offers the checkbox and keeps the record. An explicit `open` and the agent's `start` show the tour even after Don't show again, as they do a tour shown once.
+
+The record gains three fields, all optional, and stays version 1, so a record written by a tour shown once reads as it is:
+
+```json title="localStorage"
+{
+  "version": 1,
+  "firstShownAt": 1764400000000,
+  "lastShownAt": 1764421600000,
+  "outcome": "skipped",
+  "finishedAt": 1764421610000,
+  "completedAt": 1764400042000,
+  "dismissedAt": 1764421605000
+}
+```
+
+`lastShownAt` is written each time the tour shows, `completedAt` the first time it is completed (a later Skip keeps it), and `dismissedAt` while Don't show again is checked. Changing the steps does not reset the record; when a new version of the tour should start over, put the version in the key: `storageKey="welcome-v2"`.
+
 ### Styling
 
 The pill is dark in both themes and reads its colors from `--onboarding-*` variables on `.onboarding`, the tour's layer: `background`, `foreground`, `muted`, `outline`, `button`, `primary`, `primary-foreground`, `focus`, `radius`, `max-width`, `shadow`, `dim`, `edge`, `ring`, `z-index`, `font-family` and `mono`. A `.dark` ancestor switches them to the dark theme, and the ring of `overlay="none"` takes your shadcn `--ring`. Set them in your stylesheet, or on a class you pass as `className`:
@@ -110,6 +153,12 @@ Under `prefers-reduced-motion: reduce` the cutout and the pill move without flig
 
 <Example name="onboarding/show-once" />
 
+### Remind
+
+`remind={{ every: "6h", for: "7d" }}`, and +6 h moves every time in the record six hours back, so the example's clock goes forward without waiting. Load the page, Skip, and Load the page again: the tour stays closed until +6 h. Complete it once, and after +6 h the next show has Don't show again; check it, and the tour stays closed. Reset deletes the record; enough +6 h presses end the week.
+
+<Example name="onboarding/remind" />
+
 ### Steps without a target
 
 The first and the last step have no target and stand in the centre; `onFinish` says how the tour ended.
@@ -146,9 +195,12 @@ The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component:
 
 - **A step that waits for the person stays theirs.** `waitsForPerson` is true for a step with `advanceOn: "click"` whose target is on the page. No verb moves forward past it: `next` on it, and `go` or `start` to a later step, answer with an error, and the tour goes on when the person presses the target. An agent may still show that step, go back or close the tour.
 - **The answer is what the tour shows.** A step reads the tour after React commits the app's update; an app that does not follow `onOpenChange` or `onStepChange` reads as `The app did not open "Product tour": it is still closed.` Other refusals name the tour and its steps: `There is no step "nope" in "Product tour". Its steps: "new", "search".`, `"Product tour" is closed. Open it with "start" first.`
-- **Changes.** Each change reaches `agent.subscribe` under the keys `open` and `step` (`null` while closed), with who started it: `user` through the tour, `agent` through a verb, `app` when your app changed the props. Closing by Done, Skip, Esc, `next` or `close` carries the reason, `completed` or `skipped`.
+- **Changes.** Each change reaches `agent.subscribe` under the keys `open` and `step` (`null` while closed), with who started it: `user` through the tour, `agent` through a verb, `app` when your app changed the props, `system` when a reminder opened the tour. Closing by Done, Skip, Esc, `next` or `close` carries the reason, `completed` or `skipped`.
 - **Uncontrolled.** A tour without `open` or `step` is held by the hook, which keeps the `storageKey` rule of a `defaultOpen` tour and starts over from the first step when it opens again. With `agent` null or undefined the props come back as they are.
+- **Reminders.** An uncontrolled tour with `remind` opens on its own by the tour's own rule, waiting while the person is busy, and the agent hears that opening with the author `system`. The entry's `remind` is `null` without `remind` or `storageKey`, otherwise an `OnboardingEntryRemind`: `nextAt`, when the tour opens on its own next (`null` once it will not), `endsAt`, when the reminders end (`null` before the first show), and `dismissed`. It is read again whenever the tour's record is written, in this tab or another. The agent's `close` only puts the tour off until `nextAt`; no verb checks Don't show again — only the person can.
 - **Done from an agent.** A tour an agent finishes with `next` folds back to where it opened instead of opening past the screen as Done does.
+
+The adapter decides when a reminder is due with `useOnboardingReminder({ enabled, storageKey, remind, onDue })` from `onboarding.tsx`, the hook the tour runs itself; its `OnboardingReminderOptions` take `enabled` (check and listen, `false` while the tour is open or your app controls it) and `onDue({ initial })`, where `initial` is true for the first check after mount.
 
 `OnboardingAgentOptions` are `name` (default `onboarding`; a second tour on one agent needs its own) and `label` (default `Tour`). `ONBOARDING_VERBS` is the verbs' text for a model. Like the color adapters, the file carries copies of the bridge's protocol types, so it needs no `@cloudlet/agent` import: `AgentEntryShape`, `AgentSignalShape`, `AgentValueShape`, `AgentPermissionShape`, `AgentStepCallShape`, `AgentStepNamesShape`, `AgentStepCheckShape`, `AgentRunContextShape`, `AgentRunOutcomeShape`, `AgentSummonOutcomeShape`, `AgentChangeShape`, `AgentVerbsShape`, `AgentComponentShape` and `AgentConnectorShape`.
 
@@ -162,18 +214,23 @@ The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component:
 | --- | --- | --- | --- |
 | `steps` | `readonly OnboardingStep[]` | — | The steps in order; every `id` unique. |
 | `open` | `boolean` | — | Whether the tour is shown (controlled); always shows it, whatever the record of `storageKey` says. |
-| `defaultOpen` | `boolean` | `false` | Opens the tour by itself after mount when it owns `open`, unless `storageKey` says it was finished. |
-| `onOpenChange` | `(open: boolean) => void` | — | Called when the person closes the tour (Done, Skip, Esc); not when your app closes it through `open`. |
+| `defaultOpen` | `boolean` | `false` | Opens the tour by itself after mount when it owns `open`, unless `storageKey` says it was finished; with `remind`, when a reminder is due. |
+| `onOpenChange` | `(open: boolean) => void` | — | Called when the person closes the tour (Done, Skip, Esc), and with `true` when a reminder opens it after mount; not when your app closes it through `open`. |
 | `step` | `string` | — | Id of the current step (controlled). |
 | `defaultStep` | `string` | the first step | The step an uncontrolled tour starts on, and returns to when it opens again. |
 | `onStepChange` | `(id: string) => void` | — | Called with the new step's id on Next, Back, the keys or a press on an `advanceOn` target. |
 | `onFinish` | `(finish: OnboardingFinish) => void` | — | How the person closed the tour: `{ reason: "completed" \| "skipped", step }`. |
-| `storageKey` | `string` | — | The localStorage key of the "show once" record ([Show once](#show-once)). |
+| `storageKey` | `string` | — | The localStorage key of the tour's record ([Show once](#show-once), [Remind](#remind)). |
+| `remind` | `OnboardingRemind` | — | `{ every?, for? }`: a `defaultOpen` tour with `storageKey` opens on its own again once `every` (`'6h'`) has passed since it last showed, until `for` (`'7d'`) has passed since it first showed; after a completion later shows offer Don't show again ([Remind](#remind)). |
 | `overlay` | `"dim" \| "none"` | `"dim"` | `dim` darkens the page around the cutout and catches presses beside the target; `none` rings the target and leaves the page pressable. |
 | `exit` | `"collapse" \| "complete"` | `"collapse"` | How the tour leaves when your app closes it through `open`: `collapse` folds it back into the element it opened from, like Skip; `complete` opens the cutout past the screen, like Done. |
 | `labels` | `Partial<OnboardingLabels>` | `DEFAULT_LABELS` | Button texts and announcements; anything left out keeps its English default. |
 | `reducedMotion` | `boolean` | `false` | Moves without flight, as under the system's reduced motion. |
 | `className` | `string` | — | Added to the tour's layer; set `--onboarding-*` variables through it. |
+
+### Remind schedule
+
+`OnboardingRemind` is `{ every?: OnboardingDuration; for?: OnboardingDuration }`, each optional with the defaults `'6h'` and `'7d'`; `for` counts from the first show, `every` from the last. `OnboardingDuration` is ``number | `${number}${"s" | "m" | "h" | "d" | "w"}` ``: milliseconds, or a positive number and a unit, fractions allowed (`'1.5d'`).
 
 ### Steps
 
@@ -190,9 +247,9 @@ The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component:
 
 ### Keyboard and screen readers
 
-Opening moves focus into the pill. → and ← go to the next and the previous step, → on the last step finishes the tour as `completed`, and Esc skips it. The keys are left alone while focus is in a field, an editable region or a widget that takes arrows, or when your page has handled the key; to close the tour from a field, Tab into the pill first. Tab and Shift+Tab go round the pill's buttons and the target, in the browser's order inside it. After a step change focus stays on the pressed button or returns to the pill, and however the tour closes — or if your app unmounts it while open — focus goes back to the element that had it when the tour opened, or to the button pressed to open it where the browser does not focus a pressed button (Safari).
+Opening moves focus into the pill. → and ← go to the next and the previous step, → on the last step finishes the tour as `completed`, and Esc skips it. The keys are left alone while focus is in a field, an editable region or a widget that takes arrows, or when your page has handled the key; to close the tour from a field, Tab into the pill first. Tab and Shift+Tab go round the pill's buttons and the target, in the browser's order inside it; when the pill has Don't show again, the checkbox comes first, Space toggles it, and → ← and Esc work on it as on the buttons. After a step change focus stays on the pressed button or returns to the pill, and however the tour closes — or if your app unmounts it while open — focus goes back to the element that had it when the tour opened, or to the button pressed to open it where the browser does not focus a pressed button (Safari).
 
-The pill is a non-modal `role="dialog"` named by the step's title and described by its text. A live region speaks each step a moment after it shows, "Step 2 of 5. Create a project. Every project starts here.", so quick presses announce only the step where they stop.
+The pill is a non-modal `role="dialog"` named by the step's title and described by its text. Don't show again is a native checkbox named by its label, so screen readers announce its state themselves. A live region speaks each step a moment after it shows, "Step 2 of 5. Create a project. Every project starts here.", so quick presses announce only the step where they stop.
 
 ### Labels
 
@@ -206,3 +263,4 @@ The pill is a non-modal `role="dialog"` named by the step's title and described 
 | `skip` | `Skip` | the button that closes the tour as skipped |
 | `counter` | `{n}/{total}` | the count in the pill |
 | `position` | `Step {n} of {total}` | spoken before the step's title and text |
+| `dontShowAgain` | `Don't show again` | the checkbox of a `remind` tour after its first completion |

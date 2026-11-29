@@ -5,6 +5,7 @@ import { TranslucentPalette } from './color-palette/opacity';
 import { CenteredSteps } from './onboarding/centered';
 import { ControlledStep } from './onboarding/controlled';
 import { RingTour } from './onboarding/no-overlay';
+import { Remind } from './onboarding/remind';
 import { ShowOnce } from './onboarding/show-once';
 import { SavedFormat } from './color-picker/format';
 import { SpanishPicker } from './color-picker/labels';
@@ -31,5 +32,6 @@ export const EXAMPLES: Readonly<Record<string, ComponentType>> = {
   'onboarding/centered': CenteredSteps,
   'onboarding/controlled': ControlledStep,
   'onboarding/no-overlay': RingTour,
+  'onboarding/remind': Remind,
   'onboarding/show-once': ShowOnce,
 };
