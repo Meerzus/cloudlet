@@ -1,0 +1,166 @@
+/* Onboarding: the tour's layer, cutout and pill (onboarding.tsx). Set --onboarding-* on .onboarding or its className. */
+.onboarding {
+  /* The pill is dark in both themes of the app, like the Island. */
+  --onboarding-background: rgb(14 14 16 / 0.94);
+  --onboarding-foreground: #f5f5f7;
+  --onboarding-muted: rgb(245 245 247 / 0.64);
+  --onboarding-outline: transparent;
+  --onboarding-button: rgb(255 255 255 / 0.13);
+  --onboarding-primary: #ffffff;
+  --onboarding-primary-foreground: #000000;
+  --onboarding-focus: #ffffff;
+  --onboarding-radius: 20px;
+  --onboarding-max-width: 20rem;
+  --onboarding-shadow: 0 12px 30px -12px rgb(0 0 0 / 0.5), 0 1px 2px rgb(0 0 0 / 0.12);
+  /* The dimming and the cutout's edge; with overlay="none" the ring takes the app's ring colour. */
+  --onboarding-dim: rgb(0 0 0 / 0.5);
+  --onboarding-edge: rgb(255 255 255 / 0.5);
+  --onboarding-ring: var(--ring, #245cdb);
+  --onboarding-z-index: 2147483000;
+  --onboarding-font-family: inherit;
+  --onboarding-mono: var(--font-geist-mono, ui-monospace), ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* The user-agent popover box is undone: the layer covers the viewport and lets presses through. */
+  position: fixed;
+  inset: 0;
+  z-index: var(--onboarding-z-index);
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--onboarding-foreground);
+  overflow: visible;
+  pointer-events: none;
+  font-family: var(--onboarding-font-family);
+}
+:where(.dark) .onboarding { --onboarding-outline: rgb(255 255 255 / 0.14); }
+
+.onboarding-scrim {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+.onboarding-dim { fill: var(--onboarding-dim); pointer-events: none; }
+/* The fill catches presses beside the target; the evenodd hole lets them through to it. */
+.onboarding[data-overlay='dim'][data-state='open'] .onboarding-dim { pointer-events: fill; }
+.onboarding-ring { fill: none; stroke: var(--onboarding-edge); stroke-width: 1px; pointer-events: none; }
+.onboarding-halo { display: none; fill: none; pointer-events: none; }
+.onboarding[data-overlay='none'] .onboarding-dim { display: none; }
+.onboarding[data-overlay='none'] .onboarding-ring { stroke: var(--onboarding-ring); stroke-width: 1.5px; }
+.onboarding[data-overlay='none'] .onboarding-halo { display: inline; stroke: color-mix(in oklab, var(--onboarding-ring) 18%, transparent); stroke-width: 8px; }
+
+.onboarding-pill {
+  position: absolute;
+  top: 0;
+  left: 0;
+  /* Width, height and transform come from the springs; the content is laid out at its final size inside. */
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  contain: layout style paint;
+  border-radius: var(--onboarding-radius);
+  background: var(--onboarding-background);
+  color: var(--onboarding-foreground);
+  box-shadow: 0 0 0 1px var(--onboarding-outline), var(--onboarding-shadow);
+  pointer-events: auto;
+  opacity: 0;
+  transition: opacity 160ms ease-out;
+  will-change: transform;
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+.onboarding[data-state='open'] .onboarding-scrim,
+.onboarding[data-state='open'] .onboarding-pill { opacity: 1; }
+.onboarding[data-state='closing'] .onboarding-scrim { transition-duration: 300ms; transition-timing-function: ease-in; }
+.onboarding[data-state='closing'] .onboarding-pill { transition-duration: 200ms; transition-timing-function: ease-in; }
+.onboarding[data-state='closing'],
+.onboarding[data-state='closing'] * { pointer-events: none !important; }
+.onboarding[data-motion='reduced'] .onboarding-scrim,
+.onboarding[data-motion='reduced'] .onboarding-pill { transition-duration: 80ms; transition-timing-function: linear; }
+
+/* Measures the pill: the text and a hidden copy of the buttons at their natural width, capped to fit a phone. */
+.onboarding-sizer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: max-content;
+  max-width: min(var(--onboarding-max-width), calc(100vw - 24px));
+}
+.onboarding-text { padding: 12px 14px 0; }
+.onboarding-head { display: flex; align-items: baseline; gap: 14px; }
+.onboarding-title { flex: 1; min-width: 0; font-weight: 600; letter-spacing: -0.01em; text-wrap: balance; }
+.onboarding-count {
+  flex: none;
+  margin-left: auto;
+  color: var(--onboarding-muted);
+  font: 400 0.6875rem/1 var(--onboarding-mono);
+  font-variant-numeric: tabular-nums;
+}
+.onboarding-body { margin: 4px 0 0; color: var(--onboarding-muted); text-wrap: pretty; }
+/* The outgoing copy of the text during a blur swap. */
+.onboarding-leaving { position: absolute; top: 0; left: 0; pointer-events: none; }
+.onboarding-leaving > .onboarding-text { position: absolute; top: 0; left: 0; }
+
+.onboarding-actions { display: flex; align-items: center; gap: 6px; padding: 12px 10px 10px; }
+.onboarding-measure { visibility: hidden; }
+/* The live buttons ride the pill's bottom edge, so they glide with its width. */
+.onboarding-live { position: absolute; left: 0; right: 0; bottom: 0; }
+.onboarding-spacer { flex: 1; }
+.onboarding-button {
+  position: relative;
+  height: 28px;
+  margin: 0;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--onboarding-button);
+  color: var(--onboarding-foreground);
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  transition: transform 120ms ease-out, opacity 200ms;
+}
+/* A taller hit area than the 28 px button. */
+.onboarding-button::after { content: ''; position: absolute; inset: -8px -3px; }
+.onboarding-button:active:not(:disabled) { transform: scale(0.97); }
+.onboarding-button:disabled { opacity: 0.32; cursor: default; }
+.onboarding-button:focus-visible { box-shadow: 0 0 0 2px var(--onboarding-background), 0 0 0 4px var(--onboarding-focus); }
+.onboarding-skip { padding: 0 6px; background: none; color: var(--onboarding-muted); }
+.onboarding-primary { background: var(--onboarding-primary); color: var(--onboarding-primary-foreground); }
+
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-scrim,
+  .onboarding-pill { transition-duration: 80ms; transition-timing-function: linear; }
+  .onboarding-button { transition: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .onboarding { --onboarding-background: rgb(14 14 16); }
+}
+@media (forced-colors: active) {
+  .onboarding-scrim { forced-color-adjust: none; }
+  .onboarding-dim { fill: Canvas; fill-opacity: 0.7; }
+  .onboarding-ring,
+  .onboarding[data-overlay='none'] .onboarding-ring { stroke: Highlight; stroke-width: 2px; }
+  .onboarding[data-overlay='none'] .onboarding-halo { display: none; }
+  .onboarding-pill { background: Canvas; color: CanvasText; box-shadow: none; outline: 1px solid CanvasText; outline-offset: -1px; }
+  .onboarding-count,
+  .onboarding-body { color: CanvasText; }
+  .onboarding-button { background: ButtonFace; color: ButtonText; outline: 1px solid ButtonText; outline-offset: -1px; }
+  .onboarding-button:disabled { color: GrayText; outline-color: GrayText; opacity: 1; }
+  .onboarding-button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; }
+}
