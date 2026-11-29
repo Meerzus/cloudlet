@@ -2,18 +2,22 @@
 
 ## Unreleased
 
-- `show` and `track` take two optional fields, `group` (a key that gathers notifications into one
-  group) and `center` (`true` sends the notification to the notification center, `false` keeps it
-  out). They are validated and kept with the notification, and nothing acts on them yet: the
-  notification center reads them. An `update` patch cannot change either.
+- `show` and `track` take two optional fields, `group` (a nonempty key that gathers notifications
+  into one group of the notification center) and `center` (`true` sends the notification to the
+  center, `false` keeps it out, omitted lets the center's rule decide). Both are validated with
+  their field path, kept with the notification, absent from the Toaster's snapshot, and an `update`
+  patch cannot change either. Without a connected center nothing acts on them.
 - A new subpath, `@cloudlet/toast/center`, exports `createNotificationCenter(controller)`: the
   notification center of a controller, connected right after the controller is created (a second
-  call returns the same center). For now it only watches: `getSnapshot()` lists the live
-  notifications that go to the center (`center: true`, or else a description, an action or an
-  operation), newest first, each with its wall-clock `time`, its `group` and `toast: true`, and
-  `unseen` counts them; `subscribe` reports each change. `open`, `close`, `add` and `clear` change
-  nothing yet. The Toaster behaves exactly as without a center, and the root entry does not load the
-  subpath.
+  call returns the same center, a foreign controller throws a `TypeError`, and notifications
+  admitted before it connected never reach it). A notification goes to the center by `center`, or
+  else when it has a description, an action or an operation, whatever its `attention`.
+  `getSnapshot()` lists its entries (live toasts that go to the center with `toast: true` and the
+  notifications that have left the Toaster for it with `toast: false`), each with its wall-clock
+  `time` and its `group`, along with `open` and the `unseen` count; the snapshot object stays the
+  same until the center changes, `subscribe` reports only such changes, and `getServerSnapshot()`
+  is a frozen empty one, so it fits `useSyncExternalStore`. The subpath carries no React; the root
+  entry does not load it, and a controller without a center behaves exactly as before.
 - With a notification center connected, a toast that goes to the center stays 8 seconds when its
   spec gives no `duration` (a number or `null` still decides), and an Island that opened by itself
   no longer holds its time; one the person opened still does. When its time runs out it leaves the
