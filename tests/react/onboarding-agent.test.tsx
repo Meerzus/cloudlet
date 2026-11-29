@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Onboarding, type OnboardingFinish, type OnboardingProps, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
-import { ONBOARDING_VERBS, useOnboardingAgent, type OnboardingAgentOptions, type OnboardingEntryRemind } from '@/components/ui/onboarding/onboarding-agent';
+import { ONBOARDING_VERBS, useOnboardingAgent, type OnboardingAgentOptions, type OnboardingEntryRemind, type OnboardingEntryWaiting } from '@/components/ui/onboarding/onboarding-agent';
 import { verbsOf } from '../../packages/agent/src/verbs.js';
 
 const STEPS: readonly OnboardingStep[] = [
@@ -86,6 +86,7 @@ describe('useOnboardingAgent', () => {
         { id: 'done', title: 'You are all set', body: null, waitsForPerson: false },
       ],
       remind: null,
+      waiting: null,
     }]);
     expect(Object.isFrozen(entry(agent))).toBe(true);
     expect(Object.isFrozen(entry(agent)?.steps)).toBe(true);
@@ -167,12 +168,12 @@ describe('useOnboardingAgent', () => {
     const agent = createAgent();
     render(<Tour agent={agent} />);
     expect(await errorOf(agent, 'start', ['done'])).toBe(
-      '"start" to step "done" would move past step "invite" of "Tour", which waits for the person to press what it points at. Show "invite" and let them press it.',
+      '"start" to step "done" would move past step "invite" of "Tour", which waits for the person to act on what it points at. Show "invite" and let them do it.',
     );
     expect(entry(agent)?.open).toBe(false);
     expect((await run(agent, 'start', ['invite'])).ok).toBe(true);
     expect(await errorOf(agent, 'next')).toBe(
-      'Step "invite" of "Tour" waits for the person to press what it points at; the tour goes on when they do. Wait for them, go back, or close the tour.',
+      'Step "invite" of "Tour" waits for the person to act on what it points at; the tour goes on when they do. Wait for them, go back, or close the tour.',
     );
     expect(await errorOf(agent, 'go', ['done'])).toMatch(/^"go" to step "done" would move past step "invite"/);
     expect(entry(agent)?.step).toBe('invite');
@@ -195,18 +196,6 @@ describe('useOnboardingAgent', () => {
     expect((await run(agent, 'start', ['typed'])).ok).toBe(true);
     expect(await errorOf(agent, 'next')).toMatch(/waits for the person/);
     expect(entry(agent)?.step).toBe('typed');
-  });
-
-  it('lets an agent past a waiting step whose target is not on the page, as the tour keeps Next', async () => {
-    const agent = createAgent();
-    const steps = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click' as const }, STEPS[3]!];
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    render(<Tour agent={agent} steps={steps} />);
-    expect((entry(agent)?.steps as unknown[] | undefined)?.[1]).toMatchObject({ id: 'gone', waitsForPerson: false });
-    expect((await run(agent, 'start', ['gone'])).ok).toBe(true);
-    expect((await run(agent, 'next')).ok).toBe(true);
-    expect(entry(agent)?.step).toBe('done');
-    warn.mockRestore();
   });
 
   it('names the steps there are when the id is unknown', async () => {
@@ -556,5 +545,175 @@ describe('useOnboardingAgent with remind', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
     // Never shown: the time it was first read stands.
     expect(entry(agent)?.remind).toEqual({ nextAt: at(T0), endsAt: null, dismissed: false });
+  });
+});
+
+describe('useOnboardingAgent with steps that wait', () => {
+  /** A page whose `#later` button the test puts in place when it likes. */
+  function LaterPage({ agent, later = false, ...props }: Partial<OnboardingProps> & { agent: Agent; later?: boolean }) {
+    return (
+      <>
+        <button id="create" type="button">New project</button>
+        {later ? <button id="later" type="button">Later</button> : null}
+        <Onboarding {...useOnboardingAgent(agent, { steps: STEPS, reducedMotion: true, ...props })} />
+      </>
+    );
+  }
+  const settle = async (ms = 20) => {
+    await act(async () => {});
+    act(() => vi.advanceTimersByTime(ms));
+  };
+  const waitingOf = (agent: Agent) => entry(agent)?.waiting as OnboardingEntryWaiting | null | undefined;
+  const stepsOf = (agent: Agent) => entry(agent)?.steps as { id: string; waitsForPerson: boolean }[] | undefined;
+  let warn: ReturnType<typeof vi.spyOn>;
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+    warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    warn.mockRestore();
+    vi.useRealTimers();
+  });
+
+  it('says the current step is waiting for its target until it appears, and refuses next meanwhile', async () => {
+    const agent = createAgent();
+    const changes = recorder(agent);
+    const onWaitChange = vi.fn();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'later', target: '#later', title: 'Later' }, STEPS[3]!];
+    const { rerender } = render(<LaterPage agent={agent} steps={steps} onWaitChange={onWaitChange} />);
+    expect(waitingOf(agent)).toBeNull();
+    expect((await run(agent, 'start', ['later'])).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toEqual({ step: 'later', for: 'target', target: 'selector "#later"' });
+    expect(Object.isFrozen(waitingOf(agent))).toBe(true);
+    expect(entry(agent)?.actions).toEqual(['back', 'go', 'close']);
+    expect(await errorOf(agent, 'next')).toBe(
+      'Step "later" of "Tour" is waiting for its target, selector "#later"; it shows when that appears. Wait, go back, or close the tour.',
+    );
+    // The app's own onWaitChange still hears the tour.
+    expect(onWaitChange).toHaveBeenLastCalledWith({ step: 'later', for: 'target' });
+
+    rerender(<LaterPage agent={agent} steps={steps} onWaitChange={onWaitChange} later />);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect(entry(agent)?.actions).toEqual(['next', 'back', 'go', 'close']);
+    expect(onWaitChange).toHaveBeenLastCalledWith(null);
+    expect((await run(agent, 'next')).ok).toBe(true);
+    // Waiting is no change of its own: the agent heard only open and step.
+    expect(changes.map(({ key }) => key)).toEqual(['open', 'step', 'step']);
+  });
+
+  it('says the step is getting ready while its before runs, and back still works', async () => {
+    const agent = createAgent();
+    let finish!: () => void;
+    const before = vi.fn(() => new Promise<void>((resolve) => { finish = resolve; }));
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'ready', target: '#create', title: 'Ready', before }, STEPS[3]!];
+    render(<LaterPage agent={agent} steps={steps} />);
+    expect((await run(agent, 'start')).ok).toBe(true);
+    await settle();
+    // go to a step with before runs it: the agent takes the person there.
+    expect((await run(agent, 'go', ['ready'])).ok).toBe(true);
+    await settle();
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(entry(agent)?.step).toBe('ready');
+    expect(waitingOf(agent)).toEqual({ step: 'ready', for: 'before', target: 'selector "#create"' });
+    expect(await errorOf(agent, 'next')).toBe(
+      'Step "ready" of "Tour" is getting ready: its before has not finished; it shows when that is done. Wait, go back, or close the tour.',
+    );
+    await act(async () => finish());
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect((await run(agent, 'back')).ok).toBe(true);
+    expect((await run(agent, 'go', ['ready'])).ok).toBe(true);
+    await settle();
+    expect(before).toHaveBeenCalledTimes(2);
+    expect(waitingOf(agent)?.for).toBe('before');
+    expect((await run(agent, 'back')).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect(entry(agent)?.step).toBe('create');
+  });
+
+  it('runs the before of the step start opens on', async () => {
+    const agent = createAgent();
+    const before = vi.fn(() => new Promise<void>(() => {}));
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'ready', title: 'Ready', before }];
+    render(<LaterPage agent={agent} steps={steps} />);
+    expect((await run(agent, 'start', ['ready'])).ok).toBe(true);
+    await settle();
+    expect(before).toHaveBeenCalledTimes(1);
+    expect(waitingOf(agent)).toEqual({ step: 'ready', for: 'before', target: null });
+    expect(await errorOf(agent, 'next')).toMatch(/is getting ready/);
+    expect((await run(agent, 'close')).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+  });
+
+  it('does not step past a step that waits for the person on another page; after its timeout it has next', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click', timeout: 1000 }, STEPS[3]!];
+    render(<LaterPage agent={agent} steps={steps} />);
+    expect(stepsOf(agent)?.[1]).toMatchObject({ id: 'gone', waitsForPerson: true });
+    expect(await errorOf(agent, 'start', ['done'])).toMatch(/would move past step "gone"/);
+    expect((await run(agent, 'start')).ok).toBe(true);
+    expect(await errorOf(agent, 'go', ['done'])).toMatch(/^"go" to step "done" would move past step "gone"/);
+    expect((await run(agent, 'go', ['gone'])).ok).toBe(true);
+    await settle();
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect(waitingOf(agent)).toMatchObject({ step: 'gone', for: 'target' });
+    expect(await errorOf(agent, 'next')).toMatch(/is waiting for its target/);
+    expect(await errorOf(agent, 'go', ['done'])).toMatch(/would move past step "gone"/);
+
+    // The timeout runs out: the tour shows the step in the centre with Next, and the agent may go on.
+    await settle(1000);
+    expect(waitingOf(agent)).toBeNull();
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(false);
+    expect(entry(agent)?.actions).toContain('next');
+    expect((await run(agent, 'next')).ok).toBe(true);
+    expect(entry(agent)?.step).toBe('done');
+    // Away from it, and back on it, the step waits for the person again.
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect((await run(agent, 'back')).ok).toBe(true);
+    expect(entry(agent)?.step).toBe('gone');
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect(entry(agent)?.actions).not.toContain('next');
+  });
+
+  it('forgets a missed target once the step is left: back on it with the target there, it waits for the person', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'late', target: '#later', title: 'Late', advanceOn: 'click', timeout: 1000 }, STEPS[3]!];
+    const { rerender } = render(<LaterPage agent={agent} steps={steps} />);
+    expect((await run(agent, 'start', ['late'])).ok).toBe(true);
+    await settle(1000);
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(false);
+    expect((await run(agent, 'next')).ok).toBe(true);
+    rerender(<LaterPage agent={agent} steps={steps} later />);
+    expect((await run(agent, 'back')).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect(await errorOf(agent, 'next')).toMatch(/waits for the person to act on what it points at/);
+    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    expect(entry(agent)?.step).toBe('done');
+  });
+
+  it('lets an agent past the current step with advanceOn whose target is missing and timeout 0, as the tour keeps Next', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click', timeout: 0 }, STEPS[3]!];
+    render(<LaterPage agent={agent} steps={steps} />);
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
+    expect((await run(agent, 'start', ['gone'])).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toBeNull();
+    expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(false);
+    expect((await run(agent, 'next')).ok).toBe(true);
+    expect(entry(agent)?.step).toBe('done');
+  });
+
+  it('keeps remind beside waiting', async () => {
+    const agent = createAgent();
+    render(<LaterPage agent={agent} storageKey="tour" remind={{ every: '6h', for: '7d' }} />);
+    expect(entry(agent)).toMatchObject({ waiting: null, remind: { dismissed: false } });
   });
 });

@@ -144,6 +144,15 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   Such a step waits for the person like one with `'click'`: no Next, → does nothing, and the agent
   bridge does not step past it. A `when` that throws is a development warning and the step stays.
   New type `OnboardingAdvance`.
+- The agent bridge sees a step that waits: the tour's record has `waiting` — the step, whether it
+  waits for its `before` or for its target, and the target as a selector — and `null` once the step
+  shows; `next` on a waiting step answers that it is waiting for its target, or getting ready, and
+  the snapshot lists no `next` meanwhile. `back`, `go` and `close` work as before, and `go` or `start`
+  to a step with `before` runs it, so an agent can take the person across pages. A step with
+  `advanceOn` now waits for the person even while its target is on another page, so an agent no
+  longer steps past it there; the current step shown without its target after its `timeout` gets
+  `next` back, as it gets Next. Waiting reaches subscribers as no change of its own; the app's own
+  `onWaitChange` is still called. New type `OnboardingEntryWaiting`.
 
 ## 2026-11-25
 

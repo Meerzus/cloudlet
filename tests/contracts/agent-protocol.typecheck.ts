@@ -109,7 +109,8 @@ export function verifyOnboardingAgent(bridgeEntry: AgentEntry, onboardingRecord:
   const verbs: AgentVerbs = onboarding.ONBOARDING_VERBS;
   // The reminders reach the agent as a plain value, as every field of a record does.
   const remind: AgentValue = onboardingRecord.remind;
-  void [connector, onboardingEntry, narrowed, verbs, remind];
+  const waiting: AgentValue = onboardingRecord.waiting;
+  void [connector, onboardingEntry, narrowed, verbs, remind, waiting];
 }
 
 export async function verifyAct(): Promise<string | undefined> {
