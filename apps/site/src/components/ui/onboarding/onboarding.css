@@ -156,10 +156,62 @@
 .onboarding-skip { padding: 0 6px; background: none; color: var(--onboarding-muted); }
 .onboarding-primary { background: var(--onboarding-primary); color: var(--onboarding-primary-foreground); }
 
+/* "Don't show again": a line of its own above the buttons, small and muted. */
+.onboarding-actions:has(> .onboarding-optout) { flex-wrap: wrap; row-gap: 4px; padding-top: 8px; }
+.onboarding-optout { display: flex; flex: 0 0 100%; min-width: 0; }
+.onboarding-optout label {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 0 6px;
+  color: var(--onboarding-muted);
+  font-size: 0.75rem;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+/* A taller hit area, up into the text's padding; the buttons' own areas reach up over its lower edge. */
+.onboarding-optout label::after { content: ''; position: absolute; inset: -8px -3px -2px; }
+.onboarding-optout input {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-content: center;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  border: 1px solid var(--onboarding-muted);
+  border-radius: 4px;
+  background: transparent;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
+}
+.onboarding-optout input::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  background: var(--onboarding-primary-foreground);
+  clip-path: polygon(14% 44%, 0 65%, 50% 100%, 100% 16%, 80% 0%, 43% 62%);
+  transform: scale(0);
+  transition: transform 120ms ease-out;
+}
+.onboarding-optout input:checked { border-color: var(--onboarding-primary); background: var(--onboarding-primary); }
+.onboarding-optout input:checked::before { transform: scale(1); }
+.onboarding-optout input:focus-visible { box-shadow: 0 0 0 2px var(--onboarding-background), 0 0 0 4px var(--onboarding-focus); }
+.onboarding-optout span { overflow-wrap: anywhere; }
+
 @media (prefers-reduced-motion: reduce) {
   .onboarding-scrim,
   .onboarding-pill { transition-duration: 80ms; transition-timing-function: linear; }
-  .onboarding-button { transition: none; }
+  .onboarding-button,
+  .onboarding-optout input,
+  .onboarding-optout input::before { transition: none; }
 }
 @media (prefers-reduced-transparency: reduce) {
   .onboarding { --onboarding-background: rgb(14 14 16); }
@@ -176,4 +228,9 @@
   .onboarding-button { background: ButtonFace; color: ButtonText; outline: 1px solid ButtonText; outline-offset: -1px; }
   .onboarding-button:disabled { color: GrayText; outline-color: GrayText; opacity: 1; }
   .onboarding-button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; }
+  /* The system draws the checkbox in its own colours. */
+  .onboarding-optout label { color: CanvasText; }
+  .onboarding-optout input { appearance: auto; -webkit-appearance: auto; width: auto; height: auto; border: 0; background: none; }
+  .onboarding-optout input::before { display: none; }
+  .onboarding-optout input:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none; }
 }

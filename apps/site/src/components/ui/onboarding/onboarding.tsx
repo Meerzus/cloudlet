@@ -22,7 +22,19 @@ import {
   type Size,
 } from './geometry';
 import { SPRING_STEP, SpringChannel } from './spring-channel';
-import { isFinished, isRemindDue, localStore, markFinished, markShown, readRecord, resolveRemind, writeRecord, type OnboardingRemind } from './storage';
+import {
+  completedAtOf,
+  isFinished,
+  isRemindDue,
+  localStore,
+  markDismissed,
+  markFinished,
+  markShown,
+  readRecord,
+  resolveRemind,
+  writeRecord,
+  type OnboardingRemind,
+} from './storage';
 import './onboarding.css';
 
 export type { OnboardingPlacement, OnboardingTarget } from './geometry';
@@ -58,6 +70,8 @@ export interface OnboardingLabels {
   readonly counter: string;
   /** Spoken before the step's title and text when a step shows: "Step 2 of 5". */
   readonly position: string;
+  /** The checkbox a `remind` tour shows once it has been completed: checked, the tour stops opening on its own. */
+  readonly dontShowAgain: string;
 }
 
 export const DEFAULT_LABELS: OnboardingLabels = {
@@ -67,6 +81,7 @@ export const DEFAULT_LABELS: OnboardingLabels = {
   skip: 'Skip',
   counter: '{n}/{total}',
   position: 'Step {n} of {total}',
+  dontShowAgain: "Don't show again",
 };
 
 export interface OnboardingProps {
@@ -98,7 +113,8 @@ export interface OnboardingProps {
    * own again once `every` (default `'6h'`) has passed since it last showed, until `for` (default
    * `'7d'`) has passed since it first showed. It checks at mount and when the person comes back to
    * the tab, and waits while focus is in a field or a modal dialog is open. Skip and Esc put it off
-   * until next time. Durations are ms or a number and a unit: `'90s'`, `'30m'`, `'6h'`, `'7d'`, `'2w'`.
+   * until next time. Once the tour has been completed, later shows carry a "Don't show again" checkbox
+   * that stops the reminders however that show ends. Durations are ms or a number and a unit: `'90s'`, `'30m'`, `'6h'`, `'7d'`, `'2w'`.
    * Needs `storageKey`; a controlled `open` is never changed.
    */
   readonly remind?: OnboardingRemind;
@@ -996,6 +1012,25 @@ export function Onboarding({
     if (!showing) setExiting(true);
   }
   const present = showing || exiting;
+
+  // "Don't show again": offered for the whole show when, as the show opens, the record says the tour
+  // was completed before (a completion in this show offers it next time); checked if the person
+  // already asked. Decided in the render that opens the show, so the pill's first measure has the row.
+  const [optOut, setOptOut] = useState<{ readonly offered: boolean; readonly checked: boolean }>({ offered: false, checked: false });
+  const [optOutFor, setOptOutFor] = useState(false);
+  if (showing !== optOutFor) {
+    setOptOutFor(showing);
+    if (showing) {
+      const record = remind !== undefined && storageKey !== undefined ? readRecord(localStore(), storageKey) : null;
+      setOptOut({ offered: completedAtOf(record) !== undefined, checked: record?.dismissedAt !== undefined });
+    }
+  }
+  const toggleOptOut = (checked: boolean) => {
+    setOptOut((current) => ({ ...current, checked }));
+    if (storageKey === undefined) return;
+    const store = localStore();
+    writeRecord(store, storageKey, markDismissed(readRecord(store, storageKey), checked, Date.now()));
+  };
   /** The step's target was not found: a step that waits for a press on it keeps Next instead. */
   const [missing, setMissing] = useState(false);
   const waits = step?.advanceOn === 'click' && !missing;
@@ -1258,6 +1293,21 @@ export function Onboarding({
   const counter = fill(labels.counter, index + 1, steps.length);
   const actions = (isLive: boolean): ReactNode => (
     <>
+      {optOut.offered ? (
+        // Its own line above the buttons (the row wraps), riding the pill's bottom edge with them; the hidden copy reserves its height.
+        <div className="onboarding-optout">
+          <label>
+            <input
+              type="checkbox"
+              tabIndex={isLive ? undefined : -1}
+              checked={optOut.checked}
+              onChange={isLive ? (event) => toggleOptOut(event.currentTarget.checked) : undefined}
+              readOnly={!isLive}
+            />
+            <span>{labels.dontShowAgain}</span>
+          </label>
+        </div>
+      ) : null}
       <button type="button" className="onboarding-button onboarding-skip" tabIndex={isLive ? undefined : -1} onClick={isLive ? () => finish('skipped') : undefined}>
         {labels.skip}
       </button>

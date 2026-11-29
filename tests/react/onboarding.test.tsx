@@ -1010,3 +1010,139 @@ describe('Onboarding with remind', () => {
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 });
+
+describe("Onboarding's Don't show again", () => {
+  const HOUR = 3_600_000;
+  const T0 = Date.UTC(2026, 10, 29, 9);
+  const REMIND = { every: '6h', for: '7d' } as const;
+  const stored = () => JSON.parse(localStorage.getItem('tour') ?? 'null') as Record<string, unknown> | null;
+  const seed = (record: Record<string, unknown>) => localStorage.setItem('tour', JSON.stringify({ version: 1, ...record }));
+  const optOut = () => within(dialog()).queryByRole('checkbox', { name: "Don't show again" });
+  const settled = () => act(async () => {});
+  const closed = () => waitFor(() => expect(layer()).toBeNull());
+  /** A record of a tour completed once, six hours ago and more: the next show is due. */
+  const completedBefore = () => seed({ firstShownAt: T0 - 7 * HOUR, lastShownAt: T0 - 7 * HOUR, outcome: 'completed', finishedAt: T0 - 7 * HOUR, completedAt: T0 - 7 * HOUR });
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(T0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    localStorage.clear();
+  });
+
+  it('is not there on the first show, and a completion in this show does not add it', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await screen.findByRole('dialog');
+    expect(optOut()).toBeNull();
+    fireEvent.click(button('Next'));
+    fireEvent.click(button('Next'));
+    expect(optOut()).toBeNull();
+    fireEvent.click(button('Done'));
+    expect(stored()?.completedAt).toBe(T0);
+    expect(document.querySelector('.onboarding-optout')).toBeNull();
+  });
+
+  it('is not there without remind, even after a completion', async () => {
+    completedBefore();
+    render(<Page><Onboarding steps={STEPS} open reducedMotion storageKey="tour" /></Page>);
+    await screen.findByRole('dialog');
+    expect(optOut()).toBeNull();
+    expect(document.querySelector('.onboarding-optout')).toBeNull();
+  });
+
+  it('shows on every step of a show after the tour was completed, also a feature-01 record and a controlled tour', async () => {
+    completedBefore();
+    const first = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await screen.findByRole('dialog');
+    for (const name of ['Create a project', 'Find anything', 'You are all set']) {
+      expect(dialog()).toHaveAccessibleName(name);
+      expect(optOut()).not.toBeChecked();
+      if (name !== 'You are all set') fireEvent.click(button('Next'));
+    }
+    first.unmount();
+    localStorage.clear();
+    // A record written before completedAt existed: the completion's finishedAt counts.
+    seed({ firstShownAt: T0 - HOUR, outcome: 'completed', finishedAt: T0 - HOUR });
+    render(<Page><Onboarding steps={STEPS} open reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await screen.findByRole('dialog');
+    expect(optOut()).toBeInTheDocument();
+  });
+
+  it('writes dismissedAt when checked and takes it away when unchecked, leaving onFinish alone', async () => {
+    completedBefore();
+    const onFinish = vi.fn<(finish: OnboardingFinish) => void>();
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} onFinish={onFinish} /></Page>);
+    await screen.findByRole('dialog');
+    vi.setSystemTime(T0 + 1000);
+    fireEvent.click(optOut()!);
+    expect(optOut()).toBeChecked();
+    expect(stored()?.dismissedAt).toBe(T0 + 1000);
+    // The press does not move the step.
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    fireEvent.click(optOut()!);
+    expect(optOut()).not.toBeChecked();
+    expect(stored()).not.toHaveProperty('dismissedAt');
+    fireEvent.click(optOut()!);
+    fireEvent.click(button('Skip'));
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'create' });
+    expect(stored()).toMatchObject({ outcome: 'skipped', dismissedAt: T0 + 1000, completedAt: T0 - 7 * HOUR });
+  });
+
+  it('stops the reminders: after checking it and Skip, a mount every later stays closed', async () => {
+    completedBefore();
+    const first = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await screen.findByRole('dialog');
+    fireEvent.click(optOut()!);
+    fireEvent.click(button('Skip'));
+    await closed();
+    first.unmount();
+    vi.setSystemTime(T0 + 7 * HOUR);
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await settled();
+    expect(layer()).toBeNull();
+  });
+
+  it('comes checked when the person already asked and the tour is opened on purpose', async () => {
+    completedBefore();
+    seed({ ...stored(), dismissedAt: T0 - HOUR });
+    render(<Page><Onboarding steps={STEPS} open reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await screen.findByRole('dialog');
+    expect(optOut()).toBeChecked();
+  });
+
+  it('comes first in the Tab round, toggles with Space, steps with the arrows and closes with Esc', async () => {
+    completedBefore();
+    const onFinish = vi.fn<(finish: OnboardingFinish) => void>();
+    render(<Page><Onboarding steps={STEPS} defaultOpen defaultStep="search" reducedMotion storageKey="tour" remind={REMIND} onFinish={onFinish} /></Page>);
+    await screen.findByRole('dialog', { name: 'Find anything' });
+    const box = optOut()!;
+    const search = screen.getByRole('button', { name: 'Search' });
+    for (const element of [box, button('Skip'), button('Back'), button('Next'), search, box]) {
+      expect(key('Tab')).toBe(false);
+      expect(element).toHaveFocus();
+    }
+    // Space is the checkbox's own: the tour leaves it (jsdom does not turn the key into a click, browsers do).
+    expect(key(' ')).toBe(true);
+    fireEvent.click(box);
+    expect(box).toBeChecked();
+    expect(box).toHaveFocus();
+    expect(key('ArrowLeft')).toBe(false);
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    expect(key('ArrowRight')).toBe(false);
+    expect(dialog()).toHaveAccessibleName('Find anything');
+    expect(optOut()).toBeChecked();
+    expect(optOut()).toHaveFocus();
+    key('Escape');
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'search' });
+  });
+
+  it('takes its name from labels', async () => {
+    completedBefore();
+    render(<Page><Onboarding steps={STEPS} open reducedMotion storageKey="tour" remind={REMIND} labels={{ dontShowAgain: 'Nicht mehr zeigen' }} /></Page>);
+    await screen.findByRole('dialog');
+    expect(within(dialog()).getByRole('checkbox', { name: 'Nicht mehr zeigen' })).toBeInTheDocument();
+    expect(within(dialog()).getAllByRole('checkbox')).toHaveLength(1);
+  });
+});

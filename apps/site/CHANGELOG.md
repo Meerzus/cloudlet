@@ -98,6 +98,10 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   and waits while focus is in a field or a modal dialog is open; Skip and Esc put it off until next
   time. Opening on its own after mount calls `onOpenChange(true)`. A controlled `open` is never
   changed, and without `remind` the tour still shows once.
+- A `remind` tour that has been completed shows a "Don't show again" checkbox on every step of its
+  later shows, on its own line above the buttons. Checking it stops the reminders at once, however
+  that show ends; unchecking it brings them back. It comes first in the pill's Tab order, Space
+  toggles it, ← → still step and Esc still skips. Its text is `labels.dontShowAgain`.
 
 ## 2026-11-25
 
