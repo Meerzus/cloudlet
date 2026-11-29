@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { OnboardingChecklist, type OnboardingChecklistFinish, type OnboardingChecklistProps } from '@/components/ui/onboarding/checklist';
@@ -316,5 +317,321 @@ describe('OnboardingChecklist', () => {
   it('renders nothing for an empty list', () => {
     render(<OnboardingChecklist steps={[]} defaultOpen />);
     expect(layer()).toBeNull();
+  });
+});
+
+describe('OnboardingChecklist task shows', () => {
+  /** The page the tasks point at, with the checklist over it. */
+  function Page(props: Partial<OnboardingChecklistProps>) {
+    return (
+      <>
+        <button id="create" type="button">New project</button>
+        <button id="search" type="button">Search</button>
+        <Checklist reducedMotion {...props} />
+      </>
+    );
+  }
+
+  const tourLayer = () => document.querySelector<HTMLElement>('.onboarding');
+  const dialog = () => screen.getByRole('dialog');
+  const showButton = (name: string) => within(dialog()).getByRole('button', { name });
+  const settle = async (ms = 20) => {
+    await act(async () => {});
+    act(() => vi.advanceTimersByTime(ms));
+  };
+  /** Presses a task the way a browser does: focus on the row, then the click. */
+  const pick = (name: string | RegExp) => {
+    const row = task(name);
+    row.focus();
+    fireEvent.click(row);
+  };
+
+  beforeEach(() => {
+    // The tour times its reduced fade on performance.now().
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame', 'performance'] });
+  });
+
+  it('folds the panel and shows the pressed task on its target, out of the pill, with Close alone', async () => {
+    const onActiveChange = vi.fn<(active: string | null) => void>();
+    const onExpandedChange = vi.fn<(expanded: boolean) => void>();
+    render(<Page open defaultExpanded onActiveChange={onActiveChange} onExpandedChange={onExpandedChange} />);
+    expect(tourLayer()).toBeNull();
+    pick('Create a project');
+    await settle();
+    expect(onActiveChange.mock.calls).toEqual([['create']]);
+    expect(onExpandedChange).toHaveBeenLastCalledWith(false);
+    expect(layer()).not.toHaveAttribute('data-expanded');
+    expect(task('Create a project')).toHaveAttribute('data-active');
+    // The tour of the task's one step: its title and text, a ring (overlay none), no count, no Back, no Done.
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    expect(dialog()).toHaveAccessibleDescription('Start here.');
+    expect(tourLayer()).toHaveAttribute('data-overlay', 'none');
+    expect(tourLayer()).toHaveClass('onboarding-checklist-show', 'onboarding-checklist-show-aimed');
+    expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Close']);
+    expect(dialog()).toHaveFocus();
+    // It opened from the pill: Close folds it back there and focus returns to the pill, the task not done.
+    fireEvent.click(showButton('Close'));
+    expect(onActiveChange).toHaveBeenLastCalledWith(null);
+    expect(pill()).toHaveFocus();
+    expect(pill()).toHaveAccessibleName('Get started, 0 of 3 done');
+    await settle(500);
+    expect(tourLayer()).toBeNull();
+    expect(task('Create a project')).not.toHaveAttribute('data-active');
+  });
+
+  it('marks the task done when its target is pressed: the show leaves, focus goes to the pill and the mark is spoken', async () => {
+    const onDoneChange = vi.fn<(done: readonly string[]) => void>();
+    const onActiveChange = vi.fn<(active: string | null) => void>();
+    render(<Page open defaultExpanded onDoneChange={onDoneChange} onActiveChange={onActiveChange} />);
+    pick('Create a project');
+    await settle();
+    fireEvent.click(document.querySelector('#create')!);
+    // A press on the target moves on once the event has reached every listener.
+    act(() => vi.advanceTimersByTime(0));
+    expect(onDoneChange.mock.calls).toEqual([[['create']]]);
+    expect(onActiveChange.mock.calls).toEqual([['create'], [null]]);
+    expect(tourLayer()).toHaveAttribute('data-state', 'closing');
+    expect(pill()).toHaveFocus();
+    expect(pill()).toHaveAccessibleName('Get started, 1 of 3 done');
+    expect(pill()).toHaveTextContent('1/3');
+    expect(document.querySelector('.onboarding-checklist-ring-fill')).toHaveStyle({ strokeDashoffset: String(1 - 1 / 3) });
+    act(() => vi.advanceTimersByTime(150));
+    expect(live()).toHaveTextContent('Create a project: done. 1 of 3.');
+    await settle(500);
+    expect(tourLayer()).toBeNull();
+    // A done task does not show again.
+    fireEvent.click(pill());
+    fireEvent.click(task('Create a project, done'));
+    expect(onActiveChange).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks a task on its step's own advanceOn event, not on a press", async () => {
+    const steps: OnboardingStep[] = [
+      { id: 'name', target: '#name', title: 'Name your project', advanceOn: { event: 'input', when: (event) => (event.target as HTMLInputElement).value.length > 2 } },
+      { id: 'invite', title: 'Invite your team' },
+    ];
+    const onDoneChange = vi.fn<(done: readonly string[]) => void>();
+    render(
+      <>
+        <input id="name" aria-label="Project name" />
+        <OnboardingChecklist steps={steps} open defaultExpanded reducedMotion onDoneChange={onDoneChange} />
+      </>,
+    );
+    pick('Name your project');
+    await settle();
+    const input = screen.getByRole('textbox', { name: 'Project name' });
+    fireEvent.click(input);
+    fireEvent.input(input, { target: { value: 'ab' } });
+    act(() => vi.advanceTimersByTime(0));
+    expect(onDoneChange).not.toHaveBeenCalled();
+    expect(dialog()).toHaveAccessibleName('Name your project');
+    fireEvent.input(input, { target: { value: 'abc' } });
+    act(() => vi.advanceTimersByTime(0));
+    expect(onDoneChange).toHaveBeenCalledWith(['name']);
+  });
+
+  it('shows a task without a target in the centre, where Done marks it', async () => {
+    const onDoneChange = vi.fn<(done: readonly string[]) => void>();
+    render(<Page open defaultExpanded onDoneChange={onDoneChange} />);
+    pick('Invite a teammate');
+    await settle();
+    expect(dialog()).toHaveAccessibleName('Invite your team');
+    expect(tourLayer()).not.toHaveClass('onboarding-checklist-show-aimed');
+    expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Close', 'Done']);
+    fireEvent.click(showButton('Done'));
+    expect(onDoneChange).toHaveBeenCalledWith(['invite']);
+    expect(pill()).toHaveFocus();
+  });
+
+  it('does not mark a task whose target was not found: Close alone, and → only closes it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = [
+      { id: 'gone', target: '#nowhere', title: 'Open the inspector', timeout: 200 },
+      { id: 'now', target: '#nowhere-either', title: 'Open the sidebar', timeout: 0 },
+      { id: 'invite', title: 'Invite your team' },
+    ];
+    const onDoneChange = vi.fn<(done: readonly string[]) => void>();
+    const onActiveChange = vi.fn<(active: string | null) => void>();
+    render(<OnboardingChecklist steps={steps} open defaultExpanded reducedMotion onDoneChange={onDoneChange} onActiveChange={onActiveChange} />);
+    pick('Open the inspector');
+    await settle();
+    // While it waits for the target the pill has Close alone too.
+    expect(tourLayer()).toHaveAttribute('data-pending');
+    await settle(300);
+    expect(tourLayer()).not.toHaveAttribute('data-pending');
+    expect(dialog()).toHaveAccessibleName('Open the inspector');
+    // The tour gives a step whose target was not found its Done back; the checklist's show hides it.
+    expect(tourLayer()).toHaveClass('onboarding-checklist-show-aimed');
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    expect(onActiveChange).toHaveBeenLastCalledWith(null);
+    expect(onDoneChange).not.toHaveBeenCalled();
+    await settle(500);
+
+    // No time to wait: the step stands in the centre at once, and its show does not mark it either.
+    fireEvent.click(pill());
+    pick('Open the sidebar');
+    await settle();
+    expect(dialog()).toHaveAccessibleName('Open the sidebar');
+    fireEvent.keyDown(document, { key: 'ArrowRight' });
+    expect(onDoneChange).not.toHaveBeenCalled();
+    expect(pill()).toHaveAccessibleName('Get started, 0 of 3 done');
+    expect(warn).toHaveBeenCalled();
+  });
+
+  it('ends the show without a mark on Esc', async () => {
+    const onDoneChange = vi.fn<(done: readonly string[]) => void>();
+    const onActiveChange = vi.fn<(active: string | null) => void>();
+    render(<Page open defaultExpanded onDoneChange={onDoneChange} onActiveChange={onActiveChange} />);
+    pick('Search for a file');
+    await settle();
+    expect(dialog()).toHaveAccessibleName('Find anything');
+    fireEvent.keyDown(dialog(), { key: 'Escape' });
+    expect(onActiveChange.mock.calls).toEqual([['search'], [null]]);
+    expect(onDoneChange).not.toHaveBeenCalled();
+    expect(pill()).toHaveFocus();
+    // The panel stays folded: Esc ended the show, not the checklist.
+    expect(layer()).not.toHaveAttribute('data-expanded');
+  });
+
+  it('shows the task a controlled active names, as a press would, and closes the show when it goes', async () => {
+    const onActiveChange = vi.fn<(active: string | null) => void>();
+    const onDoneChange = vi.fn<(done: readonly string[]) => void>();
+    const { rerender } = render(<Page open defaultExpanded active={null} onActiveChange={onActiveChange} onDoneChange={onDoneChange} />);
+    // A press only asks.
+    pick('Search for a file');
+    await settle();
+    expect(onActiveChange).toHaveBeenLastCalledWith('search');
+    expect(tourLayer()).toBeNull();
+    expect(layer()).toHaveAttribute('data-expanded');
+
+    rerender(<Page open defaultExpanded active="search" onActiveChange={onActiveChange} onDoneChange={onDoneChange} />);
+    await settle();
+    expect(layer()).not.toHaveAttribute('data-expanded');
+    expect(dialog()).toHaveAccessibleName('Find anything');
+    // Another task straight away: the show moves to it.
+    rerender(<Page open defaultExpanded active="create" onActiveChange={onActiveChange} onDoneChange={onDoneChange} />);
+    await settle();
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    // The app ends it: the show folds back, nothing is marked, nothing is reported back.
+    onActiveChange.mockClear();
+    rerender(<Page open defaultExpanded active={null} onActiveChange={onActiveChange} onDoneChange={onDoneChange} />);
+    expect(tourLayer()).toHaveAttribute('data-state', 'closing');
+    await settle(500);
+    expect(tourLayer()).toBeNull();
+    expect(onActiveChange).not.toHaveBeenCalled();
+    expect(onDoneChange).not.toHaveBeenCalled();
+
+    // A done task named by active does not show.
+    rerender(<Page open done={['create']} active="create" onActiveChange={onActiveChange} />);
+    await settle();
+    expect(tourLayer()).toBeNull();
+  });
+
+  it('marks through the app: a controlled done only asks, and the task done elsewhere ends its show as done', async () => {
+    const onDoneChange = vi.fn<(done: readonly string[]) => void>();
+    const onActiveChange = vi.fn<(active: string | null) => void>();
+    const { rerender } = render(<Page open defaultExpanded done={['search']} onDoneChange={onDoneChange} onActiveChange={onActiveChange} />);
+    pick('Create a project');
+    await settle();
+    fireEvent.click(document.querySelector('#create')!);
+    act(() => vi.advanceTimersByTime(0));
+    expect(onDoneChange).toHaveBeenCalledWith(['search', 'create']);
+    expect(pill()).toHaveAccessibleName('Get started, 1 of 3 done');
+    rerender(<Page open done={['search', 'create']} onDoneChange={onDoneChange} onActiveChange={onActiveChange} />);
+    expect(pill()).toHaveAccessibleName('Get started, 2 of 3 done');
+    await settle(500);
+
+    // The app marks the shown task itself (its own condition): the show leaves and active is let go.
+    onActiveChange.mockClear();
+    rerender(<Page open active="invite" done={['search', 'create']} onDoneChange={onDoneChange} onActiveChange={onActiveChange} />);
+    await settle();
+    expect(dialog()).toHaveAccessibleName('Invite your team');
+    rerender(<Page open active="invite" done={['search', 'create', 'invite']} onDoneChange={onDoneChange} onActiveChange={onActiveChange} />);
+    expect(tourLayer()).toHaveAttribute('data-state', 'closing');
+    expect(onActiveChange).toHaveBeenCalledWith(null);
+  });
+
+  it('remembers a task marked in its show under storageKey', async () => {
+    const { unmount } = render(<Page open defaultExpanded storageKey={KEY} />);
+    await settle();
+    pick('Create a project');
+    await settle();
+    fireEvent.click(document.querySelector('#create')!);
+    act(() => vi.advanceTimersByTime(0));
+    expect(stored()).toMatchObject({ version: 1, done: ['create'] });
+    unmount();
+    render(<Page open storageKey={KEY} />);
+    await settle();
+    expect(pill()).toHaveAccessibleName('Get started, 1 of 3 done');
+  });
+
+  it('goes into the All set beat when the show marks the last task', async () => {
+    const onFinish = vi.fn<(finish: OnboardingChecklistFinish) => void>();
+    render(<Page open defaultExpanded defaultDone={['create', 'search']} onFinish={onFinish} />);
+    pick('Invite a teammate');
+    await settle();
+    fireEvent.click(showButton('Done'));
+    expect(pill()).toHaveAccessibleName('All set, 3 of 3 done');
+    act(() => vi.advanceTimersByTime(150));
+    expect(live()).toHaveTextContent('Invite a teammate: done. 3 of 3. All set');
+    act(() => vi.advanceTimersByTime(2300));
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'completed' });
+  });
+
+  it('ends the show when the pill is pressed during it, and passes overlay="dim" on', async () => {
+    const onActiveChange = vi.fn<(active: string | null) => void>();
+    render(<Page open defaultExpanded overlay="dim" onActiveChange={onActiveChange} />);
+    pick('Search for a file');
+    await settle();
+    expect(tourLayer()).toHaveAttribute('data-overlay', 'dim');
+    fireEvent.click(pill());
+    expect(onActiveChange).toHaveBeenLastCalledWith(null);
+    expect(layer()).toHaveAttribute('data-expanded');
+    expect(tourLayer()).toHaveAttribute('data-state', 'closing');
+  });
+
+  it('unmounts during a show without errors', async () => {
+    const error = vi.spyOn(console, 'error');
+    const { unmount } = render(<Page open defaultExpanded />);
+    pick('Create a project');
+    await settle();
+    expect(dialog()).toBeInTheDocument();
+    unmount();
+    act(() => vi.advanceTimersByTime(1000));
+    expect(tourLayer()).toBeNull();
+    expect(layer()).toBeNull();
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it('goes to another page in before and marks the task there, with the checklist above the pages', async () => {
+    function App() {
+      const [page, setPage] = useState<'home' | 'reports'>('home');
+      const steps: OnboardingStep[] = [
+        { id: 'create', target: '#create', title: 'Create a project', before: () => setPage('home') },
+        { id: 'export', target: '#export', title: 'Export a report', task: 'Export a report', before: () => setPage('reports') },
+      ];
+      return (
+        <>
+          <output data-page>{page}</output>
+          {page === 'home'
+            ? <main><button id="create" type="button">New project</button></main>
+            : <main><p>Q3 report</p><button id="export" type="button">Export</button></main>}
+          <OnboardingChecklist steps={steps} open defaultExpanded reducedMotion storageKey={KEY} />
+        </>
+      );
+    }
+    render(<App />);
+    await settle();
+    expect(document.querySelector('#export')).toBeNull();
+    pick('Export a report');
+    await settle();
+    expect(document.querySelector('[data-page]')).toHaveTextContent('reports');
+    expect(dialog()).toHaveAccessibleName('Export a report');
+    expect(tourLayer()).not.toHaveAttribute('data-pending');
+    fireEvent.click(document.querySelector('#export')!);
+    act(() => vi.advanceTimersByTime(0));
+    expect(pill()).toHaveAccessibleName('Get started, 1 of 2 done');
+    expect(stored()).toMatchObject({ done: ['export'] });
+    expect(pill()).toHaveFocus();
   });
 });

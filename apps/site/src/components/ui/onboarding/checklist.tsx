@@ -1,9 +1,10 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { springEasing, type SpringConfig } from '@/lib/spring';
-import { MOTION, prefersStill, snapshot, useControllable, type OnboardingStep } from './onboarding';
+import { resolveTarget, targetShown } from './geometry';
+import { MOTION, Onboarding, prefersStill, snapshot, useControllable, type OnboardingFinish, type OnboardingStep, type OnboardingWait } from './onboarding';
 import { SPRING_STEP, SpringChannel } from './spring-channel';
 import {
   checklistProgress,
@@ -42,7 +43,7 @@ export interface OnboardingChecklistLabels {
   readonly allSet: string;
   /** Spoken after a done task's name: "Create a project, done"; and in the pill's name: "Get started, 2 of 5 done". */
   readonly done: string;
-  /** The button that closes a task's show. */
+  /** The button that ends a task's show without marking it (the tour's Skip). */
   readonly close: string;
   /** Spoken when a task gets done; `{task}` is its line, `{n}` and `{total}` the progress: "Create a project: done. 2 of 5." */
   readonly taskDone: string;
@@ -78,15 +79,21 @@ export interface OnboardingChecklistProps {
   readonly defaultExpanded?: boolean;
   /** Called when the person opens or folds the panel (the pill, Collapse, Esc), and during the "All set" beat. */
   readonly onExpandedChange?: (expanded: boolean) => void;
-  /** Id of the task shown now, `null` for none (controlled). */
+  /**
+   * Id of the task shown now, `null` for none (controlled). Setting it shows the task as a press on it
+   * would; a task that is done, or not in the list, does not show.
+   */
   readonly active?: string | null;
-  /** Called with a task's id when the person presses a task that is not done. */
+  /**
+   * Called with a task's id when the person presses a task that is not done, and with `null` when its
+   * show ends: the target acted on, Close, Esc, pressing the pill, or the task done elsewhere.
+   */
   readonly onActiveChange?: (active: string | null) => void;
   /** Ids of the tasks done (controlled); ids the list does not have are not counted. */
   readonly done?: readonly string[];
   /** Ids of the tasks done at first (uncontrolled); the memory under `storageKey` wins when it has a record. */
   readonly defaultDone?: readonly string[];
-  /** Called with the new list when the tasks done change. */
+  /** Called with the new list when a task gets done in its show (the target acted on, or Done for a task without a target). */
   readonly onDoneChange?: (done: readonly string[]) => void;
   /** How the checklist finished: after the "All set" beat, or Dismiss. Not called when the app closes it through `open`. */
   readonly onFinish?: (finish: OnboardingChecklistFinish) => void;
@@ -99,7 +106,7 @@ export interface OnboardingChecklistProps {
   readonly storageKey?: string;
   /** The corner it stands in; `bottom-right` by default. The distance from the edges is `--onboarding-checklist-offset` (12 px) plus the safe area. */
   readonly position?: OnboardingChecklistPosition;
-  /** How a task shows its target: `none` (default) rings it and leaves the page live, `dim` darkens the page around it. */
+  /** How a task's show points at its target: `none` (default) rings it and leaves the page live, `dim` darkens the page around it. */
   readonly overlay?: 'dim' | 'none';
   readonly labels?: Partial<OnboardingChecklistLabels>;
   /** Moves without growth, like the system's reduced motion or a `data-reduced-motion` ancestor of `<body>`. */
@@ -288,6 +295,30 @@ const focusLost = (document: Document) => {
 
 const NO_DONE: readonly string[] = [];
 
+/** The step's target is on the page and shown, as the tour looks for it. */
+function targetThere(step: OnboardingStep, document: Document): boolean {
+  const element = resolveTarget(step.target, document);
+  return element !== null && targetShown(element);
+}
+
+/** The step's `timeout` leaves no time to wait (the tour's rule): a missing target shows in the centre at once. */
+function waitsNot(step: OnboardingStep): boolean {
+  const limit = step.timeout ?? 1;
+  return Number.isNaN(limit) || limit <= 0;
+}
+
+/** A task with a target is done by acting on it: without its own `advanceOn`, by pressing it. */
+function asShown(step: OnboardingStep): OnboardingStep {
+  return step.target === undefined || step.advanceOn !== undefined ? step : { ...step, advanceOn: 'click' };
+}
+
+/** The task the checklist's tour shows: `open` until the show leaves, `exit` how it leaves when the checklist closes it. */
+interface Show {
+  readonly step: OnboardingStep;
+  readonly open: boolean;
+  readonly exit: 'collapse' | 'complete';
+}
+
 // --- Component ------------------------------------------------------------------------------------
 
 /**
@@ -305,7 +336,15 @@ const NO_DONE: readonly string[] = [];
  * done"); pressing it moves focus into the panel, a region named by its heading. Tasks are buttons;
  * a done task stays in the list with `aria-disabled` and "done" in its name. Esc in the panel and
  * Collapse fold it and return focus to the pill. A live region speaks a task getting done ("Create a
- * project: done. 2 of 5.") and "All set". Pressing a task reports it through `onActiveChange`.
+ * project: done. 2 of 5.") and "All set".
+ *
+ * Pressing a task that is not done (or setting `active`) folds the panel and shows the task with the
+ * tour's `Onboarding` of that one step, grown out of the pill: a ring on its target (`overlay="dim"`
+ * darkens the page around it) and a pill with the step's title and text. The step's `before`, its
+ * wait for the target and its `advanceOn` work as in the tour. Acting on the target — pressing it, or
+ * the step's own `advanceOn` event — marks the task done; a task without a target stands in the
+ * centre and its Done marks it; a target that was not found leaves the pill in the centre with Close
+ * alone, and nothing is marked. Close and Esc end the show. Focus goes back to the pill.
  *
  * Renders into `<body>` with `position: fixed`, below the tour's layer, nothing on the server. With
  * `storageKey` it remembers what was done and how it finished. Styles: checklist.css, imported here
@@ -327,6 +366,7 @@ export function OnboardingChecklist({
   onFinish,
   storageKey,
   position = 'bottom-right',
+  overlay = 'none',
   labels: partial,
   reducedMotion = false,
   className,
@@ -335,7 +375,7 @@ export function OnboardingChecklist({
   const [open, setOpen, setOwnOpen] = useControllable(openProp, defaultOpen, onOpenChange);
   const [expanded, setExpanded, setOwnExpanded] = useControllable(expandedProp, defaultExpanded, onExpandedChange);
   const [active, setActive, setOwnActive] = useControllable<string | null>(activeProp, null, onActiveChange);
-  const [done, , setOwnDone] = useControllable(doneProp, defaultDone, onDoneChange);
+  const [done, setDone, setOwnDone] = useControllable(doneProp, defaultDone, onDoneChange);
   const doneControlled = doneProp !== undefined;
   const progress = checklistProgress(steps, done);
   const doneSet = new Set(progress.done);
@@ -547,8 +587,8 @@ export function OnboardingChecklist({
     onFinish?.({ reason: outcome });
     setOpen(false);
   };
-  const act = useRef({ finish, setExpanded });
-  act.current = { finish, setExpanded };
+  const act = useRef({ finish, setExpanded, setActive });
+  act.current = { finish, setExpanded, setActive };
 
   // The last task done while it shows: the caption turns to "All set" (the blur swap), the panel
   // opens with every check, folds back, and the checklist leaves as completed. The record keeps the
@@ -578,10 +618,88 @@ export function OnboardingChecklist({
   }, [showing, progress.all]);
   useEffect(() => () => beat.current.forEach((timer) => clearTimeout(timer)), []);
 
-  if (!present || typeof document === 'undefined') return null;
+  // A task's show. The active task — pressed, or set by the app — folds the panel, then the next
+  // commit puts focus on the pill and opens the tour with that one step, so the show grows out of the
+  // pill and its close brings focus back there. Acting on the target (the tour's `completed`) marks
+  // the task done; Close, Esc and Skip only end the show. A task with a target that was not found
+  // (the tour stopped waiting without it) is not marked: its pill has no Done, and → closes it.
+  const [show, setShow] = useState<Show | null>(null);
+  const [arming, setArming] = useState<string | null>(null);
+  /** The shown task's target was not found: the tour's `completed` does not mark it. */
+  const lost = useRef(false);
+  /** The task whose show the person ended: the change of `active` it asked for is not asked again. */
+  const released = useRef<string | null>(null);
+  const activeKey = showing && active !== null && !doneSet.has(active) && steps.some((step) => step.id === active) ? active : null;
+  const current = useRef({ steps, show, active, showing, doneSet });
+  current.current = { steps, show, active, showing, doneSet };
+  useLayoutEffect(() => {
+    if (activeKey === null) {
+      setArming(null);
+      // The app or the agent ended the show, or its task got done elsewhere (it leaves as done).
+      setShow((now) => (now?.open ? { ...now, open: false, exit: current.current.doneSet.has(now.step.id) ? 'complete' : 'collapse' } : now));
+      const { active: asked, showing: on } = current.current;
+      if (on && asked !== null && asked !== released.current) act.current.setActive(null);
+      released.current = null;
+      return;
+    }
+    released.current = null;
+    if (expandedNow.current) act.current.setExpanded(false);
+    setArming(activeKey);
+  }, [activeKey]);
+  // After the fold (the focus effect above has moved focus from the panel to the pill): the show opens.
+  useLayoutEffect(() => {
+    if (arming === null) return;
+    setArming(null);
+    const step = current.current.steps.find((item) => item.id === arming);
+    if (!step) return;
+    const own = pill.current;
+    if (canFocus(own) && own.ownerDocument.activeElement !== own) own.focus({ preventScroll: true });
+    lost.current = false;
+    setShow({ step, open: true, exit: 'collapse' });
+  }, [arming]);
+  // A target the tour does not wait for (`timeout: 0`) and that is not there: the step stands in the centre at once.
+  const showId = show?.open ? show.step.id : null;
+  useLayoutEffect(() => {
+    const step = current.current.show?.step;
+    if (showId === null || !step || step.target === undefined || !waitsNot(step)) return;
+    if (!targetThere(step, document)) lost.current = true;
+  }, [showId]);
+  const onShowWait = (wait: OnboardingWait | null) => {
+    const now = current.current.show;
+    // The wait ended: the target came, or the timeout ran out without it.
+    if (wait !== null || !now?.open || now.step.target === undefined) return;
+    lost.current = !targetThere(now.step, document);
+  };
+  const onShowFinish = ({ reason, step: id }: OnboardingFinish) => {
+    setShow((now) => (now ? { ...now, open: false } : now));
+    released.current = id;
+    if (reason === 'completed' && !lost.current && !done.includes(id)) setDone([...done, id]);
+    setActive(null);
+  };
+
+  const shownStep = show ? (steps.find((step) => step.id === show.step.id) ?? show.step) : null;
+  const tourSteps = useMemo(() => (shownStep ? [asShown(shownStep)] : []), [shownStep]);
+  // Mounted with the checklist, so a show opens in the commit that asks for it.
+  const tour = (
+    <Onboarding
+      steps={tourSteps}
+      open={show?.open ?? false}
+      onFinish={onShowFinish}
+      onWaitChange={onShowWait}
+      overlay={overlay}
+      exit={show?.exit ?? 'collapse'}
+      labels={{ skip: labels.close }}
+      reducedMotion={reducedMotion}
+      className={`onboarding-checklist-show${shownStep?.target === undefined ? '' : ' onboarding-checklist-show-aimed'}${className ? ` ${className}` : ''}`}
+    />
+  );
+
+  if (!present || typeof document === 'undefined') return tour;
 
   const expand = () => {
     focusIntent.current = true;
+    // The list asked for during a show ends the show.
+    if (active !== null) setActive(null);
     if (!expanded) setExpanded(true);
   };
   const collapse = () => {
@@ -603,7 +721,7 @@ export function OnboardingChecklist({
     '--onboarding-checklist-fade': `${FADE}ms`,
   } as CSSProperties;
 
-  return createPortal(
+  const layer = createPortal(
     <div
       ref={root}
       className={`onboarding-checklist${className ? ` ${className}` : ''}`}
@@ -697,5 +815,11 @@ export function OnboardingChecklist({
       <div ref={live} className="onboarding-checklist-announcer" aria-live="polite" aria-atomic="true" />
     </div>,
     document.body,
+  );
+  return (
+    <>
+      {layer}
+      {tour}
+    </>
   );
 }

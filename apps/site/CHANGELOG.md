@@ -192,6 +192,17 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   region speaks each task getting done and "All set"; reduced motion swaps the pill and the panel with
   a short fade. Pressing a task only reports it so far. The tour's file exports its motion numbers
   and three helpers the checklist shares. The checklist is not in the registry item yet.
+- A checklist task now shows what it is about: pressing a task that is not done (or setting `active`)
+  folds the panel and shows the task with the tour's `Onboarding` of that one step, grown out of the
+  pill — a ring on its target with the page left live (`overlay="dim"` darkens the page around it)
+  and a pill with the step's title and text. Acting on the target marks the task done: a press on it,
+  or the step's own `advanceOn` event; the check, the count and the ring update, the live region says
+  "Create a project: done. 2 of 5.", and the last task goes on into "All set". A task without a target
+  stands in the centre and its Done marks it; a target that is not found leaves the pill in the centre
+  with Close alone, and nothing is marked. Close and Esc end the show without marking, and focus comes
+  back to the pill. The step's `before` and its wait for the target work as in the tour, so a task can
+  lead to another page. `onActiveChange` reports `null` when a show ends, and `onDoneChange` the list
+  with the task marked.
 
 ## 2026-11-25
 
