@@ -88,7 +88,7 @@ const registryServer = createServer(async (request, response) => {
     response.end(archive.bytes);
     return;
   }
-  if (['/r/toaster.json', '/r/color-picker.json', '/r/color-palette.json', '/r/registry.json'].includes(path)) {
+  if (['/r/toaster.json', '/r/color-picker.json', '/r/color-palette.json', '/r/onboarding.json', '/r/registry.json'].includes(path)) {
     response.setHeader('Content-Type', 'application/json');
     response.end(await readFile(resolve(root, `registry${path}`)));
     return;
@@ -170,10 +170,25 @@ try {
   assert(installedPicker.includes("import './color-picker.css';"));
   assert(installedPicker.includes("from '@/lib/spring'"));
   report.checks.colorPickerInstalledWithoutDependencies = 'passed';
-  // Both items bring their agent bridge adapters. The adapters mirror the bridge's protocol instead of
+  // The tour: source files under the ui alias, lib/spring under the lib alias (already there, identical),
+  // no change to package.json.
+  const dependenciesBeforeOnboarding = (await readJSON(join(consumer, 'package.json'))).dependencies;
+  await assert.rejects(readFile(join(consumer, 'components/ui/onboarding/onboarding.tsx'), 'utf8'));
+  await run(process.execPath, [resolve(root, 'registry/tooling/node_modules/shadcn/dist/index.js'), 'add', `${origin}/r/onboarding.json`, '--yes', '--overwrite', '--cwd', consumer], consumer, 'shadcn-add-onboarding');
+  assert.deepEqual((await readJSON(join(consumer, 'package.json'))).dependencies, dependenciesBeforeOnboarding);
+  const installedTour = await readFile(join(consumer, 'components/ui/onboarding/onboarding.tsx'), 'utf8');
+  for (const file of ['onboarding.css', 'geometry.ts', 'spring-channel.ts', 'storage.ts']) await readFile(join(consumer, 'components/ui/onboarding', file), 'utf8');
+  assert(installedTour.startsWith("'use client'"));
+  assert(installedTour.includes("import './onboarding.css';"));
+  assert(installedTour.includes("from '@/lib/spring'"));
+  assert(!installedTour.includes('onboarding-agent'));
+  assert((await readFile(join(consumer, 'components/ui/onboarding/spring-channel.ts'), 'utf8')).includes("from '@/lib/spring'"));
+  assert((await readFile(join(consumer, 'lib/spring.ts'), 'utf8')).includes('export function springRetarget'));
+  report.checks.onboardingInstalledWithoutDependencies = 'passed';
+  // The picker, the palette and the tour bring their agent bridge adapters. The adapters mirror the bridge's protocol instead of
   // importing @cloudlet/agent, so the consumer has no such package and still typechecks
   // (tsconfig includes every installed file, the adapters among them).
-  const installedAdapters = await Promise.all(['color-picker/color-picker-agent.ts', 'color-palette/color-palette-agent.ts'].map((file) => readFile(join(consumer, 'components/ui', file), 'utf8')));
+  const installedAdapters = await Promise.all(['color-picker/color-picker-agent.ts', 'color-palette/color-palette-agent.ts', 'onboarding/onboarding-agent.ts'].map((file) => readFile(join(consumer, 'components/ui', file), 'utf8')));
   for (const adapter of installedAdapters) {
     assert(adapter.startsWith("'use client'"));
     assert(!/^(?:import|export) [^'"]*?from ['"]@cloudlet\/agent/m.test(adapter));
@@ -312,12 +327,69 @@ try {
       const paletteAfter = await page.locator('[data-registry-palette]').textContent();
       assert.equal(paletteAfter, '#ff6a3d #2f8f9d');
       assert.equal(await page.locator('form[aria-label="Palette form"] input[type="hidden"][name="palette"]').count(), 2);
+      // The installed tour: it opens from its button into the top layer with focus in the pill and "1/3",
+      // Next shows "2/3", a press on the dimmed page beside the target changes nothing, Esc skips and
+      // the focus returns to the button that opened it.
+      const tourButton = page.getByRole('button', { name: 'Start tour', exact: true });
+      await tourButton.scrollIntoViewIfNeeded();
+      // Opened from the keyboard: WebKit does not focus a button pressed with the mouse, so a tour opened
+      // by a click there has no element to give the focus back to.
+      await tourButton.focus();
+      await page.keyboard.press('Enter');
+      const tourPill = page.getByRole('dialog', { name: 'Start here', exact: true });
+      await tourPill.waitFor();
+      const tourCount = page.locator('.onboarding-sizer > .onboarding-text .onboarding-count');
+      await page.waitForFunction(() => document.querySelector('.onboarding-sizer > .onboarding-text .onboarding-count')?.textContent === '1/3');
+      assert(await page.locator('.onboarding').evaluate((element) => !('popover' in HTMLElement.prototype) || element.matches(':popover-open')));
+      await page.waitForFunction(() => document.querySelector('.onboarding-pill')?.contains(document.activeElement));
+      await tourPill.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Your notes', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-sizer > .onboarding-text .onboarding-count')?.textContent === '2/3');
+      // The evidence shows the settled cutout and pill: the ring stands around the step's target, the
+      // blur swap has left, nothing in the layer animates and the ring's path and the pill hold for a few
+      // frames (the cutout starts moving a moment after the text, so stillness alone is not enough).
+      // page.evaluate awaits the promise (waitForFunction with an interval would take the promise itself as truthy).
+      const settledTour = (target) => page.evaluate((selector) => new Promise((resolveSettled) => {
+        const layer = document.querySelector('.onboarding');
+        const ring = document.querySelector('.onboarding-ring');
+        const pill = document.querySelector('.onboarding-pill');
+        const goal = document.querySelector(selector)?.getBoundingClientRect();
+        if (!layer || !ring || !pill || !goal) { resolveSettled(false); return; }
+        const box = ring.getBoundingClientRect();
+        const around = box.left <= goal.left && box.top <= goal.top && box.right >= goal.right && box.bottom >= goal.bottom && box.width - goal.width < 24 && box.height - goal.height < 24;
+        const quiet = document.querySelector('.onboarding-leaving')?.childElementCount === 0 && layer.getAnimations({ subtree: true }).every((animation) => animation.playState !== 'running');
+        if (!around || !quiet) { resolveSettled(false); return; }
+        const read = () => `${ring.getAttribute('d')}|${pill.style.transform}|${pill.style.width}|${pill.style.height}`;
+        const first = read();
+        let frames = 0;
+        const tick = () => { if (read() !== first) { resolveSettled(false); return; } if (++frames >= 10) { resolveSettled(true); return; } requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      }), target);
+      const settleTour = async (target) => {
+        const deadline = Date.now() + 10000;
+        while (!(await settledTour(target))) {
+          assert(Date.now() < deadline, `the tour did not settle on ${target}`);
+          await page.waitForTimeout(100);
+        }
+      };
+      await settleTour('[data-tour="notes"]');
+      const viewport = page.viewportSize();
+      await page.mouse.click(8, viewport.height - 8);
+      await settleTour('[data-tour="notes"]');
+      assert.equal(await tourCount.textContent(), '2/3');
+      assert.equal(await page.locator('[data-registry-onboarding]').textContent(), 'not finished');
+      const tourColors = await page.locator('.onboarding-pill').evaluate((element) => ({ background: getComputedStyle(element).backgroundColor, color: getComputedStyle(element).color }));
+      await page.screenshot({ path: resolve(evidencePath, `${name}-onboarding.png`) });
+      await page.keyboard.press('Escape');
+      await page.locator('.onboarding').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('[data-registry-onboarding]').textContent(), 'skipped notes');
+      assert(await tourButton.evaluate((element) => element === document.activeElement));
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-dark.png`), fullPage: true });
       // The bridge route: the installed adapters put the picker and the palette into the snapshot of
       // the bridge installed from its archive, and steps through the bridge change what they show.
       await page.goto(`${baseURL}/bridge`);
-      await page.waitForFunction(() => window.cloudletAgent?.snapshot().length === 2);
+      await page.waitForFunction(() => window.cloudletAgent?.snapshot().length === 3);
       const bridgeSnapshot = await page.evaluate(() => {
         const changes = [];
         window.cloudletAgent.subscribe((batch) => { changes.push(...batch); });
@@ -343,9 +415,30 @@ try {
       assert.equal(bridgeAfter.picker, '#ff0000');
       assert.deepEqual(bridgeAfter.palette, ['#ff6a3d', '#2f8f9d', '#00ff00']);
       assert.deepEqual(bridgeAfter.changes.map(({ ref, source }) => ({ ref, source })), [{ ref: 'accent', source: 'agent' }, { ref: 'palette', source: 'agent' }]);
+      // The tour through its adapter: its record in the snapshot, `start` through `act` opens it on the
+      // page, and the bridge hears the change with the source `agent`.
+      const tourEntry = bridgeSnapshot.find((entry) => entry.ref === 'onboarding');
+      assert.deepEqual({ ...tourEntry, actions: [...tourEntry.actions], steps: tourEntry.steps.map((entry) => ({ ...entry })) }, {
+        ref: 'onboarding', component: 'onboarding', actions: ['start'], label: 'Bridge tour', open: false, step: null,
+        steps: [{ id: 'colors', title: 'Your colors', body: 'The accent and the palette live here.', waitsForPerson: false }, { id: 'finish', title: 'That is all', body: null, waitsForPerson: false }],
+      });
+      const changesBeforeTour = await page.evaluate(() => window.registryBridgeChanges.length);
+      const tourStep = await page.evaluate(() => window.cloudletAgent.act({ steps: [{ ref: 'onboarding', action: 'start' }] }));
+      assert.deepEqual(tourStep, { ok: true, steps: [{ step: 0, ref: 'onboarding', result: { open: true, step: 'colors' } }] });
+      await page.getByRole('dialog', { name: 'Your colors', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('[data-bridge-tour-open]')?.textContent === 'true');
+      const tourAfter = await page.evaluate((from) => {
+        const entry = window.cloudletAgent.snapshot().find((item) => item.ref === 'onboarding');
+        return { open: entry.open, step: entry.step, actions: [...entry.actions], changes: window.registryBridgeChanges.slice(from).map(({ ref, key, value, previous, source }) => ({ ref, key, value, previous, source })) };
+      }, changesBeforeTour);
+      assert.deepEqual({ open: tourAfter.open, step: tourAfter.step }, { open: true, step: 'colors' });
+      // An open tour on its first step offers what moves it: no back.
+      assert.deepEqual(tourAfter.actions, ['next', 'go', 'close']);
+      assert(tourAfter.changes.length > 0 && tourAfter.changes.every((change) => change.ref === 'onboarding' && change.source === 'agent'), JSON.stringify(tourAfter.changes));
+      assert(tourAfter.changes.some((change) => change.key === 'open' && change.value === true));
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-bridge.png`), fullPage: true });
-      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter } });
+      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter }, onboarding: { colors: tourColors, finish: 'skipped notes' } });
       await page.close();
     } finally { await browser.close(); }
   }
@@ -353,6 +446,8 @@ try {
   report.checks.colorPickerInBrowsers = 'passed';
   report.checks.colorPaletteInBrowsers = 'passed';
   report.checks.colorAdaptersOnBridgeInBrowsers = 'passed';
+  report.checks.onboardingInBrowsers = 'passed';
+  report.checks.onboardingAdapterOnBridgeInBrowsers = 'passed';
   await cp(join(consumer, 'package-lock.json'), resolve(evidencePath, 'installed-package-lock.json'));
   await cp(join(consumer, 'package.json'), resolve(evidencePath, 'installed-package.json'));
   await cp(join(consumer, 'components'), resolve(evidencePath, 'installed-components'), { recursive: true });

@@ -1,0 +1,660 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useState } from 'react';
+import { renderToString } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Onboarding, type OnboardingFinish, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
+
+const STEPS: readonly OnboardingStep[] = [
+  { id: 'create', target: '#create', title: 'Create a project', body: 'Start here.' },
+  { id: 'search', target: '#search', title: 'Find anything', body: 'Search across projects.' },
+  { id: 'done', title: 'You are all set' },
+];
+
+function Page({ children }: { children: React.ReactNode }) {
+  return (
+    <>
+      <button id="create" type="button">New project</button>
+      <button id="search" type="button">Search</button>
+      {children}
+    </>
+  );
+}
+
+const dialog = () => screen.getByRole('dialog');
+const layer = () => document.querySelector<HTMLElement>('.onboarding');
+const button = (name: string) => within(dialog()).getByRole('button', { name });
+const dimPath = () => document.querySelector('.onboarding-dim')?.getAttribute('d') ?? '';
+
+describe('Onboarding', () => {
+  it('renders nothing while closed and opens on its own with defaultOpen', async () => {
+    const { rerender } = render(<Page><Onboarding steps={STEPS} /></Page>);
+    expect(layer()).toBeNull();
+    rerender(<Page><Onboarding key="open" steps={STEPS} defaultOpen /></Page>);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toHaveAccessibleDescription('Start here.');
+    expect(within(dialog()).getByText('1/3')).toBeInTheDocument();
+    expect(layer()?.parentElement).toBe(document.body);
+    expect(dialog()).toHaveAttribute('aria-modal', 'false');
+  });
+
+  it('goes through the steps with Next and Back; Back is off on the first step and Done ends it', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen /></Page>);
+    await screen.findByRole('dialog', { name: 'Create a project' });
+    expect(button('Back')).toBeDisabled();
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('Find anything');
+    expect(within(dialog()).getByText('2/3')).toBeInTheDocument();
+    expect(button('Back')).toBeEnabled();
+    fireEvent.click(button('Back'));
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    fireEvent.click(button('Next'));
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('You are all set');
+    expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
+    expect(button('Done')).toBeInTheDocument();
+  });
+
+  it('reports Done as completed and Skip as skipped, closes and leaves the page', async () => {
+    const onFinish = vi.fn<(finish: OnboardingFinish) => void>();
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    const { unmount } = render(<Page><Onboarding steps={STEPS} defaultOpen defaultStep="done" reducedMotion onFinish={onFinish} onOpenChange={onOpenChange} /></Page>);
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Done'));
+    // A second press while it fades out does not finish twice.
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(onFinish).toHaveBeenCalledTimes(1);
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'completed', step: 'done' });
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(layer()?.dataset.state).toBe('closing');
+    await waitFor(() => expect(layer()).toBeNull());
+    unmount();
+
+    onFinish.mockClear();
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion onFinish={onFinish} /></Page>);
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Next'));
+    fireEvent.click(button('Skip'));
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'search' });
+    await waitFor(() => expect(layer()).toBeNull());
+  });
+
+  it('follows a controlled open; closing it from the app reports nothing', async () => {
+    const onFinish = vi.fn();
+    const onOpenChange = vi.fn();
+    const { rerender } = render(<Page><Onboarding steps={STEPS} open={false} reducedMotion onFinish={onFinish} onOpenChange={onOpenChange} /></Page>);
+    expect(layer()).toBeNull();
+    rerender(<Page><Onboarding steps={STEPS} open reducedMotion onFinish={onFinish} onOpenChange={onOpenChange} /></Page>);
+    await screen.findByRole('dialog', { name: 'Create a project' });
+    rerender(<Page><Onboarding steps={STEPS} open={false} reducedMotion onFinish={onFinish} onOpenChange={onOpenChange} /></Page>);
+    await waitFor(() => expect(layer()).toBeNull());
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('asks a controlled owner to close on Skip and stays until it does', async () => {
+    const onOpenChange = vi.fn();
+    render(<Page><Onboarding steps={STEPS} open reducedMotion onOpenChange={onOpenChange} /></Page>);
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Skip'));
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+    expect(dialog()).toHaveAccessibleName('Create a project');
+  });
+
+  it('follows a controlled step and asks for the next one', async () => {
+    const onStepChange = vi.fn();
+    const { rerender } = render(<Page><Onboarding steps={STEPS} open step="search" onStepChange={onStepChange} reducedMotion /></Page>);
+    expect(await screen.findByRole('dialog', { name: 'Find anything' })).toBeInTheDocument();
+    fireEvent.click(button('Next'));
+    expect(onStepChange).toHaveBeenCalledWith('done');
+    expect(dialog()).toHaveAccessibleName('Find anything');
+    rerender(<Page><Onboarding steps={STEPS} open step="done" onStepChange={onStepChange} reducedMotion /></Page>);
+    expect(dialog()).toHaveAccessibleName('You are all set');
+  });
+
+  it('starts an uncontrolled tour over when it opens again', async () => {
+    function Owner() {
+      const [open, setOpen] = useState(true);
+      return (
+        <Page>
+          <button type="button" onClick={() => setOpen((value) => !value)}>Toggle</button>
+          <Onboarding steps={STEPS} open={open} onOpenChange={setOpen} reducedMotion />
+        </Page>
+      );
+    }
+    render(<Owner />);
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('Find anything');
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
+    await waitFor(() => expect(layer()).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle' }));
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+  });
+
+  it('cuts the dimming around the target and closes it for a step without a target', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog');
+    // Two closed subpaths: the viewport and the cutout around #create (setup measures every element 352 × 56 at 0, 0).
+    expect(dimPath().match(/Z/g)).toHaveLength(2);
+    expect(dimPath()).toContain('H352A');
+    fireEvent.click(button('Next'));
+    fireEvent.click(button('Next'));
+    expect(dimPath().match(/Z/g)).toHaveLength(1);
+  });
+
+  it('scrolls a target the page covers (a sticky header) into the middle, but not one in plain view', async () => {
+    const header = document.createElement('header');
+    document.body.append(header);
+    const saved = { scrollIntoView: Element.prototype.scrollIntoView, elementsFromPoint: document.elementsFromPoint };
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    // Whatever lies at a point, topmost first: the tour's own layer, then the header or the target's label.
+    const top = { element: header as Element };
+    document.elementsFromPoint = () => [...(layer() ? [layer()!] : []), top.element];
+    try {
+      render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion /></Page>);
+      await screen.findByRole('dialog');
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.contexts[0]).toBe(document.querySelector('#create'));
+      expect(scrollIntoView).toHaveBeenCalledWith({ block: 'center', inline: 'nearest', behavior: 'instant' });
+      top.element = document.querySelector('#search')!.appendChild(document.createElement('span'));
+      fireEvent.click(button('Next'));
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.scrollIntoView = saved.scrollIntoView;
+      document.elementsFromPoint = saved.elementsFromPoint;
+      header.remove();
+    }
+  });
+
+  it('stands a step without a target in the centre', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen defaultStep="done" reducedMotion /></Page>);
+    await screen.findByRole('dialog', { name: 'You are all set' });
+    const { innerWidth, innerHeight } = window;
+    // jsdom lays nothing out: the pill measures 0 × 0, so its corner is the viewport's centre.
+    expect(dialog().style.transform).toBe(`translate3d(${innerWidth / 2}px, ${innerHeight / 2}px, 0)`);
+    expect(dimPath()).toBe(`M0 0H${innerWidth}V${innerHeight}H0Z`);
+  });
+
+  it('shows a step whose target is missing in the centre, warns in development and keeps the count', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = [{ id: 'ghost', target: '#nowhere', title: 'Ghost' }, { id: 'two', target: '#create', title: 'Two' }];
+    render(<Page><Onboarding steps={steps} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog', { name: 'Ghost' });
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0]?.[0]).toContain('"ghost"');
+    expect(warn.mock.calls[0]?.[0]).toContain('#nowhere');
+    expect(within(dialog()).getByText('1/2')).toBeInTheDocument();
+    expect(dimPath().match(/Z/g)).toHaveLength(1);
+  });
+
+  it('takes a ref or a function as the target', async () => {
+    function WithRef() {
+      const [node, setNode] = useState<HTMLButtonElement | null>(null);
+      return (
+        <>
+          <button ref={setNode} type="button">Settings</button>
+          {node ? <Onboarding steps={[{ id: 'ref', target: { current: node }, title: 'By ref' }, { id: 'fn', target: () => node, title: 'By function' }]} defaultOpen reducedMotion /> : null}
+        </>
+      );
+    }
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<WithRef />);
+    await screen.findByRole('dialog', { name: 'By ref' });
+    expect(dimPath().match(/Z/g)).toHaveLength(2);
+    fireEvent.click(button('Next'));
+    expect(dimPath().match(/Z/g)).toHaveLength(2);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('marks the overlay mode, reduced motion and the class on the layer', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen overlay="none" reducedMotion className="tour" /></Page>);
+    await screen.findByRole('dialog');
+    expect(layer()).toHaveAttribute('data-overlay', 'none');
+    expect(layer()).toHaveAttribute('data-motion', 'reduced');
+    expect(layer()).toHaveClass('onboarding', 'tour');
+    expect(layer()?.dataset.state).toBe('open');
+  });
+
+  it('reads reduced motion from a data-reduced-motion attribute on <html>, live', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen /></Page>);
+    await screen.findByRole('dialog');
+    expect(layer()).toHaveAttribute('data-motion', 'full');
+    await act(async () => {
+      document.documentElement.setAttribute('data-reduced-motion', '');
+      await Promise.resolve();
+    });
+    expect(layer()).toHaveAttribute('data-motion', 'reduced');
+    document.documentElement.removeAttribute('data-reduced-motion');
+  });
+
+  it('uses custom button labels', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen labels={{ next: 'Weiter', back: 'Zurück', skip: 'Überspringen' }} /></Page>);
+    await screen.findByRole('dialog');
+    expect(button('Weiter')).toBeInTheDocument();
+    expect(button('Zurück')).toBeInTheDocument();
+    expect(button('Überspringen')).toBeInTheDocument();
+  });
+
+  it('keeps presses inside the tour from reaching the app around it', async () => {
+    const onClick = vi.fn();
+    render(
+      <div onClick={onClick}>
+        <Page><Onboarding steps={STEPS} defaultOpen /></Page>
+      </div>,
+    );
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Next'));
+    expect(onClick).not.toHaveBeenCalled();
+  });
+});
+
+const key = (k: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(document.activeElement ?? document.body, { key: k, ...init });
+const announcer = () => document.querySelector('.onboarding-announcer');
+
+/** A page with a launcher that opens the tour through a controlled `open`. */
+function Launcher({ steps = STEPS, storageKey, onFinish }: { steps?: readonly OnboardingStep[]; storageKey?: string; onFinish?: (finish: OnboardingFinish) => void }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Page>
+      <button type="button" onClick={() => setOpen(true)}>Start tour</button>
+      <Onboarding steps={steps} open={open} onOpenChange={setOpen} {...(onFinish ? { onFinish } : {})} {...(storageKey ? { storageKey } : {})} reducedMotion />
+    </Page>
+  );
+}
+
+async function launch() {
+  const start = screen.getByRole('button', { name: 'Start tour' });
+  start.focus();
+  fireEvent.click(start);
+  await screen.findByRole('dialog');
+  return start;
+}
+
+describe('Onboarding from the keyboard', () => {
+  it('goes on with →, back with ←, and → on the last step completes', async () => {
+    const onFinish = vi.fn();
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion onFinish={onFinish} /></Page>);
+    await screen.findByRole('dialog', { name: 'Create a project' });
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('Find anything');
+    key('ArrowLeft');
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    key('ArrowLeft');
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    key('ArrowRight');
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('You are all set');
+    key('ArrowRight');
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'completed', step: 'done' });
+  });
+
+  it('skips with Esc and returns focus to the element that opened it', async () => {
+    const onFinish = vi.fn();
+    render(<Launcher onFinish={onFinish} />);
+    const start = await launch();
+    key('ArrowRight');
+    key('Escape');
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'search' });
+    expect(start).toHaveFocus();
+    await waitFor(() => expect(layer()).toBeNull());
+  });
+
+  it('leaves keys with modifiers alone', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog');
+    for (const modifier of ['shiftKey', 'altKey', 'ctrlKey', 'metaKey'] as const) {
+      expect(key('ArrowRight', { [modifier]: true })).toBe(true);
+      expect(dialog()).toHaveAccessibleName('Create a project');
+    }
+    expect(key('ArrowRight')).toBe(false);
+    expect(dialog()).toHaveAccessibleName('Find anything');
+  });
+
+  it('leaves keys alone in a field, an editable region and a widget that takes arrows', async () => {
+    const onFinish = vi.fn();
+    render(
+      <>
+        <input id="name" aria-label="Name" />
+        <div id="notes" contentEditable suppressContentEditableWarning tabIndex={0}>Notes</div>
+        <div id="volume" role="slider" aria-label="Volume" aria-valuenow={5} tabIndex={0} />
+        <input id="agree" type="checkbox" aria-label="Agree" />
+        <Onboarding
+          steps={[
+            { id: 'name', target: '#name', title: 'Name it' },
+            { id: 'notes', target: '#notes', title: 'Notes' },
+          ]}
+          defaultOpen
+          reducedMotion
+          onFinish={onFinish}
+        />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Name it' });
+    for (const id of ['name', 'notes', 'volume']) {
+      document.getElementById(id)?.focus();
+      expect(key('ArrowRight')).toBe(true);
+      expect(key('Escape')).toBe(true);
+      expect(dialog()).toHaveAccessibleName('Name it');
+    }
+    expect(onFinish).not.toHaveBeenCalled();
+    // A checkbox neither types nor takes arrows: the tour's keys work there.
+    document.getElementById('agree')?.focus();
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('Notes');
+  });
+
+  it('leaves a key the page has already handled', async () => {
+    render(
+      <>
+        <button id="own" type="button" onKeyDown={(event) => event.preventDefault()}>Own keys</button>
+        <Onboarding steps={STEPS} defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog');
+    document.getElementById('own')?.focus();
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('Create a project');
+  });
+});
+
+describe('Onboarding steps that wait for the target', () => {
+  const WAITING: readonly OnboardingStep[] = [
+    { id: 'create', target: '#create', title: 'Press New project', advanceOn: 'click' },
+    { id: 'search', target: '#search', title: 'Now search', advanceOn: 'click' },
+  ];
+
+  it('has no Next, goes on when the target is pressed and still runs the target', async () => {
+    const onCreate = vi.fn();
+    const onFinish = vi.fn();
+    render(
+      <>
+        <button id="create" type="button" onClick={onCreate}>New project</button>
+        <button id="search" type="button">Search</button>
+        <Onboarding steps={WAITING} defaultOpen reducedMotion onFinish={onFinish} />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Press New project' });
+    expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
+    expect(button('Skip')).toBeInTheDocument();
+    expect(button('Back')).toBeInTheDocument();
+    // → does not step over a step that waits for the person.
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('Press New project');
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(dialog()).toHaveAccessibleName('Now search');
+    // The previous target no longer moves the tour.
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
+    expect(dialog()).toHaveAccessibleName('Now search');
+    // A press inside the target counts too; on the last step it completes.
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'completed', step: 'search' });
+  });
+
+  it('counts a press on an element inside the target', async () => {
+    render(
+      <>
+        <div id="card"><button type="button">Open card</button></div>
+        <Onboarding steps={[{ id: 'card', target: '#card', title: 'Open the card', advanceOn: 'click' }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Open the card' });
+    fireEvent.click(screen.getByRole('button', { name: 'Open card' }));
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('keeps Next when the target is not found', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<Page><Onboarding steps={[{ id: 'ghost', target: '#nowhere', title: 'Ghost', advanceOn: 'click' }, { id: 'two', title: 'Two' }]} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog', { name: 'Ghost' });
+    expect(button('Next')).toBeInTheDocument();
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('Two');
+  });
+});
+
+describe('Onboarding focus and announcements', () => {
+  it('moves focus into the pill when it opens', async () => {
+    render(<Launcher />);
+    await launch();
+    expect(dialog()).toHaveFocus();
+  });
+
+  it('keeps focus on the pressed button and moves it into the pill when that button turns off or goes', async () => {
+    const steps: readonly OnboardingStep[] = [
+      { id: 'create', target: '#create', title: 'Create a project' },
+      { id: 'search', target: '#search', title: 'Find anything' },
+      { id: 'wait', target: '#create', title: 'Press it', advanceOn: 'click' },
+    ];
+    render(<Page><Onboarding steps={steps} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog');
+    button('Next').focus();
+    fireEvent.click(button('Next'));
+    expect(button('Next')).toHaveFocus();
+    button('Back').focus();
+    fireEvent.click(button('Back'));
+    // Back is off on the first step.
+    expect(dialog()).toHaveFocus();
+    fireEvent.click(button('Next'));
+    button('Next').focus();
+    fireEvent.click(button('Next'));
+    // The step waits for the target: Next is gone.
+    expect(dialog()).toHaveAccessibleName('Press it');
+    expect(dialog()).toHaveFocus();
+  });
+
+  it('moves focus off a target the tour has left', async () => {
+    render(<Page><Onboarding steps={[{ id: 'create', target: '#create', title: 'Press it', advanceOn: 'click' }, { id: 'search', target: '#search', title: 'Search' }]} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog');
+    const create = screen.getByRole('button', { name: 'New project' });
+    create.focus();
+    fireEvent.click(create);
+    expect(dialog()).toHaveAccessibleName('Search');
+    expect(dialog()).toHaveFocus();
+  });
+
+  it('goes round the pill and the target with Tab and Shift+Tab', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen defaultStep="search" reducedMotion /></Page>);
+    await screen.findByRole('dialog', { name: 'Find anything' });
+    expect(dialog()).toHaveFocus();
+    const search = screen.getByRole('button', { name: 'Search' });
+    const order = [button('Skip'), button('Back'), button('Next'), search, button('Skip')];
+    for (const element of order) {
+      expect(key('Tab')).toBe(false);
+      expect(element).toHaveFocus();
+    }
+    key('Tab', { shiftKey: true });
+    expect(search).toHaveFocus();
+    key('Tab', { shiftKey: true });
+    expect(button('Next')).toHaveFocus();
+  });
+
+  it('skips the off Back and reaches the first and last control inside a target', async () => {
+    render(
+      <>
+        <div id="panel">
+          <span>Filters</span>
+          <button type="button">Colour</button>
+          <button type="button" disabled>Size</button>
+          <button type="button">Price</button>
+        </div>
+        <Onboarding steps={[{ id: 'panel', target: '#panel', title: 'Filters' }, { id: 'end', title: 'End' }]} defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog');
+    key('Tab', { shiftKey: true });
+    expect(screen.getByRole('button', { name: 'Price' })).toHaveFocus();
+    key('Tab');
+    expect(button('Skip')).toHaveFocus();
+    key('Tab');
+    // Back is off on the first step.
+    expect(button('Next')).toHaveFocus();
+    key('Tab');
+    expect(screen.getByRole('button', { name: 'Colour' })).toHaveFocus();
+    key('Tab');
+    expect(screen.getByRole('button', { name: 'Price' })).toHaveFocus();
+  });
+
+  it('goes round the pill alone on a step without a target', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen defaultStep="done" reducedMotion /></Page>);
+    await screen.findByRole('dialog', { name: 'You are all set' });
+    for (const name of ['Skip', 'Back', 'Done', 'Skip']) {
+      key('Tab');
+      expect(button(name)).toHaveFocus();
+    }
+  });
+
+  it('leaves Tab alone while focus is elsewhere on the page', async () => {
+    render(
+      <>
+        <button type="button">Elsewhere</button>
+        <Page><Onboarding steps={STEPS} defaultOpen overlay="none" reducedMotion /></Page>
+      </>,
+    );
+    await screen.findByRole('dialog');
+    screen.getByRole('button', { name: 'Elsewhere' }).focus();
+    expect(key('Tab')).toBe(true);
+  });
+
+  it('speaks the step through a live region a moment after it shows', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog');
+    expect(announcer()).toHaveAttribute('aria-live', 'polite');
+    expect(announcer()).toHaveTextContent('');
+    await waitFor(() => expect(announcer()).toHaveTextContent('Step 1 of 3. Create a project. Start here.'));
+    fireEvent.click(button('Next'));
+    fireEvent.click(button('Next'));
+    expect(announcer()).toHaveTextContent('');
+    await waitFor(() => expect(announcer()).toHaveTextContent(/^Step 3 of 3\. You are all set$/));
+  });
+
+  it('takes the count and the spoken position from labels', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion labels={{ counter: '{n} von {total}', position: 'Schritt {n} von {total}' }} /></Page>);
+    await screen.findByRole('dialog');
+    expect(within(dialog()).getByText('1 von 3')).toBeInTheDocument();
+    await waitFor(() => expect(announcer()).toHaveTextContent('Schritt 1 von 3. Create a project. Start here.'));
+  });
+
+  it('returns focus when the app closes the tour, unless the opener is gone', async () => {
+    function Owner({ keep }: { keep: boolean }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <Page>
+          {keep ? <button type="button" onClick={() => setOpen(true)}>Start tour</button> : null}
+          <button type="button" onClick={() => setOpen(false)}>Close from the app</button>
+          <Onboarding steps={STEPS} open={open} reducedMotion />
+        </Page>
+      );
+    }
+    const { rerender } = render(<Owner keep />);
+    const start = await launch();
+    fireEvent.click(screen.getByRole('button', { name: 'Close from the app' }));
+    expect(start).toHaveFocus();
+    await waitFor(() => expect(layer()).toBeNull());
+
+    await launch();
+    rerender(<Owner keep={false} />);
+    // The opener has left the document; focus is not forced anywhere.
+    fireEvent.click(screen.getByRole('button', { name: 'Close from the app' }));
+    expect(screen.queryByRole('button', { name: 'Start tour' })).toBeNull();
+    await waitFor(() => expect(layer()).toBeNull());
+  });
+
+  it('does nothing on a press beside the target under the dimming', async () => {
+    const onFinish = vi.fn();
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion onFinish={onFinish} /></Page>);
+    await screen.findByRole('dialog');
+    const scrim = document.querySelector('.onboarding-dim');
+    if (!scrim) throw new Error('no dimming');
+    // The press is cancelled so focus stays where it is, and nothing changes.
+    expect(fireEvent.pointerDown(scrim)).toBe(false);
+    expect(fireEvent.mouseDown(scrim)).toBe(false);
+    fireEvent.click(scrim);
+    expect(dialog()).toHaveAccessibleName('Create a project');
+    expect(dialog()).toHaveFocus();
+    expect(onFinish).not.toHaveBeenCalled();
+  });
+
+  it('makes the closing layer inert', async () => {
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog');
+    expect(layer()).not.toHaveAttribute('inert');
+    fireEvent.click(button('Skip'));
+    expect(layer()).toHaveAttribute('inert');
+  });
+});
+
+describe('Onboarding with storageKey', () => {
+  afterEach(() => localStorage.clear());
+  const stored = () => JSON.parse(localStorage.getItem('tour') ?? 'null') as Record<string, unknown> | null;
+
+  it('records the first show, then the outcome', async () => {
+    const { unmount } = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" /></Page>);
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(stored()).toEqual({ version: 1, firstShownAt: expect.any(Number) }));
+    const firstShownAt = stored()?.firstShownAt;
+    fireEvent.click(button('Skip'));
+    expect(stored()).toEqual({ version: 1, firstShownAt, outcome: 'skipped', finishedAt: expect.any(Number) });
+    unmount();
+  });
+
+  it('does not open on its own once completed or skipped; an explicit open still shows it', async () => {
+    for (const outcome of ['completed', 'skipped']) {
+      localStorage.setItem('tour', JSON.stringify({ version: 1, firstShownAt: 1, outcome, finishedAt: 2 }));
+      const { unmount } = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" /></Page>);
+      await act(async () => {});
+      expect(layer()).toBeNull();
+      unmount();
+    }
+    render(<Page><Onboarding steps={STEPS} open reducedMotion storageKey="tour" /></Page>);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    // The record keeps its first show.
+    expect(stored()?.firstShownAt).toBe(1);
+  });
+
+  it('opens again after a reload when the tour was only shown', async () => {
+    localStorage.setItem('tour', JSON.stringify({ version: 1, firstShownAt: 1 }));
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" /></Page>);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('remembers a tour completed through an explicit open, so the next defaultOpen stays closed', async () => {
+    const { unmount } = render(<Launcher steps={[{ id: 'only', title: 'Only step' }]} storageKey="tour" />);
+    await launch();
+    fireEvent.click(button('Done'));
+    expect(stored()).toMatchObject({ outcome: 'completed' });
+    unmount();
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" /></Page>);
+    await act(async () => {});
+    expect(layer()).toBeNull();
+  });
+
+  it('reads a broken record as none and overwrites it', async () => {
+    localStorage.setItem('tour', '{"version":1,"outcome":');
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" /></Page>);
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(stored()).toEqual({ version: 1, firstShownAt: expect.any(Number) }));
+    key('Escape');
+    expect(stored()).toMatchObject({ version: 1, outcome: 'skipped' });
+  });
+
+  it('works without memory when localStorage throws', async () => {
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new Error('SecurityError');
+    });
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new Error('QuotaExceededError');
+    });
+    const onFinish = vi.fn();
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" onFinish={onFinish} /></Page>);
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Skip'));
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'create' });
+  });
+
+  it('renders nothing on the server, even with a finished record', () => {
+    localStorage.setItem('tour', JSON.stringify({ version: 1, firstShownAt: 1, outcome: 'completed', finishedAt: 2 }));
+    expect(renderToString(<Onboarding steps={STEPS} defaultOpen storageKey="tour" />)).toBe('');
+    expect(renderToString(<Onboarding steps={STEPS} defaultOpen />)).toBe('');
+  });
+});

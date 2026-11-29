@@ -82,13 +82,13 @@ describe('Components panel', () => {
     expect(panel()).toBeNull();
   });
 
-  it('lists the three components with their addresses and marks the current one', async () => {
+  it('lists the four components with their addresses and marks the current one', async () => {
     const user = userEvent.setup();
     route.pathname = '/docs/components/color-picker';
     render(<Header />);
     await user.click(trigger());
     const links = within(panel()!).getAllByRole('link');
-    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/toaster', '/color-picker', '/color-picker#palette']);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/toaster', '/color-picker', '/color-picker#palette', '/docs/components/onboarding']);
     expect(within(panel()!).getByRole('link', { name: /^Color picker/ })).toHaveAttribute('aria-current', 'page');
     expect(within(panel()!).getByRole('link', { name: /^Toaster/ })).not.toHaveAttribute('aria-current');
     expect(within(panel()!).getByRole('link', { name: /^Color palette/ })).not.toHaveAttribute('aria-current');
@@ -119,7 +119,7 @@ describe('Components panel', () => {
     const user = userEvent.setup();
     render(<Header />);
     await user.click(trigger());
-    const [toaster, picker, palette] = within(panel()!).getAllByRole('link');
+    const [toaster, picker, palette, onboarding] = within(panel()!).getAllByRole('link');
     await user.tab();
     expect(toaster).toHaveFocus();
     await user.keyboard('{ArrowDown}');
@@ -127,9 +127,11 @@ describe('Components panel', () => {
     await user.keyboard('{ArrowDown}');
     expect(palette).toHaveFocus();
     await user.keyboard('{ArrowDown}');
+    expect(onboarding).toHaveFocus();
+    await user.keyboard('{ArrowDown}');
     expect(toaster).toHaveFocus();
     await user.keyboard('{ArrowUp}');
-    expect(palette).toHaveFocus();
+    expect(onboarding).toHaveFocus();
     await user.keyboard('{Home}');
     expect(toaster).toHaveFocus();
   });
@@ -155,6 +157,7 @@ describe('Components panel', () => {
     await user.tab(); // Toaster
     await user.tab(); // Color picker
     await user.tab(); // Color palette
+    await user.tab(); // Onboarding
     await user.tab(); // Docs, outside the panel
     expect(primary().getByRole('link', { name: 'Docs' })).toHaveFocus();
     expect(panel()).toBeNull();

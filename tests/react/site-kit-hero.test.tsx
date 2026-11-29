@@ -79,8 +79,8 @@ describe('the kit hero', () => {
     expect(html).not.toContain('kit-island');
     const parts = [...html.matchAll(/data-part="([^"]+)"/g)].map((match) => match[1]);
     expect(parts).toEqual(['toaster', 'color-picker', 'color-palette']);
-    // Every component of the kit is in the hero.
-    expect(parts).toEqual(COMPONENTS.map((component) => component.id));
+    // Every component of the kit with a landing is in the hero; the tour, whose path is still its docs, joins with its landing.
+    expect(parts).toEqual(COMPONENTS.filter((component) => !component.path.startsWith('/docs/')).map((component) => component.id));
   });
 
   it('says nothing on load', () => {

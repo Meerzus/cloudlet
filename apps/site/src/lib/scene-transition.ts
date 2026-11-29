@@ -1,5 +1,5 @@
 import { paletteParam } from './picker-start';
-import { COMPONENTS, KIT_PATH, type RegistryItem } from './site';
+import { COMPONENTS, DOCS_PATH, isUnder, KIT_PATH, type RegistryItem } from './site';
 
 /**
  * Which navigations play the scene transition (the kit's page into a component's landing and back):
@@ -35,12 +35,13 @@ const hashOf = (href: string): string => /#.*$/su.exec(href)?.[0] ?? '';
 
 /**
  * The scene whose landing `href` is: a section of a landing (its hash) before the landing itself, so
- * `/color-picker#palette` is the palette's and `/color-picker` the picker's. Null for any other page.
+ * `/color-picker#palette` is the palette's and `/color-picker` the picker's. Null for any other page,
+ * the docs included: a component whose `path` is still its docs page (no landing yet) has no scene.
  */
 export function sceneOf(href: string): SceneId | null {
   const path = pathOf(href);
   const hash = hashOf(href);
-  const scenes = (Object.entries(SCENE_LANDINGS) as [SceneId, string][]).sort(([, a], [, b]) => hashOf(b).length - hashOf(a).length);
+  const scenes = (Object.entries(SCENE_LANDINGS) as [SceneId, string][]).filter(([, landing]) => !isUnder(pathOf(landing), DOCS_PATH)).sort(([, a], [, b]) => hashOf(b).length - hashOf(a).length);
   return scenes.find(([, landing]) => pathOf(landing) === path && (hashOf(landing) === '' || hashOf(landing) === hash))?.[0] ?? null;
 }
 

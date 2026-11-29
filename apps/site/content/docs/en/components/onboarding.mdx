@@ -1,0 +1,207 @@
+---
+title: Onboarding
+description: A product tour that dims the page around a cutout springing from target to target. Installed as source with the shadcn CLI.
+---
+
+`Onboarding` walks a person through your app one step at a time. The page dims around a cutout that springs from one element to the next as one shape, and a dark pill beside it carries the step's title, text, count and Back, Next, Done and Skip. A press beside the target does nothing; the target itself stays live.
+
+## Preview
+
+<OnboardingPreview />
+
+## Installation
+
+The tour is a shadcn registry item, not an npm package: the CLI copies its source into your project, where it is yours to change.
+
+<InstallCommand command="npx shadcn@latest add https://cloudlet.dev/r/onboarding.json" />
+
+It adds seven files under your `ui` and `lib` aliases and nothing to `package.json`:
+
+| File | What it holds |
+| --- | --- |
+| `components/ui/onboarding/onboarding.tsx` | `Onboarding`, its props, steps and labels |
+| `components/ui/onboarding/onboarding.css` | The styles, imported by the component itself |
+| `components/ui/onboarding/geometry.ts` | The cutout's outline, the pill's placement and finding a step's target |
+| `components/ui/onboarding/spring-channel.ts` | The interruptible spring every moving value runs on |
+| `components/ui/onboarding/storage.ts` | The `storageKey` record in localStorage |
+| `components/ui/onboarding/onboarding-agent.ts` | `useOnboardingAgent`, which connects the tour to the Cloudlet agent bridge; nothing runs until you import it |
+| `lib/spring.ts` | The spring math, shared with the color picker |
+
+## Usage
+
+Describe the steps as data and control `open`. Each step has an `id`, a `title`, an optional `body` and a `target`: a CSS selector, a ref or a function that returns the element. A step without a target, or whose target is not on the page, stands in the centre of the screen; in development the console names the step whose target was not found.
+
+```tsx title="product-tour.tsx"
+"use client";
+
+import { useState } from "react";
+import { Onboarding, type OnboardingStep } from "@/components/ui/onboarding/onboarding";
+
+const steps: OnboardingStep[] = [
+  { id: "new", target: "#new-project", title: "Create a project", body: "Every project starts here." },
+  { id: "search", target: "#search", title: "Find anything", placement: "bottom" },
+  { id: "done", title: "All set", body: "Start the tour again from Help." },
+];
+
+export function ProductTour() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>Start tour</button>
+      <Onboarding
+        steps={steps}
+        open={open}
+        onOpenChange={setOpen}
+        onFinish={({ reason, step }) => console.log(reason, step)}
+      />
+    </>
+  );
+}
+```
+
+`onOpenChange(false)` and `onFinish` come when the person closes the tour: Done on the last step finishes it as `completed`, Skip and Esc as `skipped`, and `step` says where they were. When your app closes it through `open={false}`, neither is called: the app already knows. Leave `open` out and give `defaultOpen` for a tour that opens by itself after mount; `step` with `onStepChange` controls the current step the same way, and `defaultStep` picks where an uncontrolled tour starts.
+
+The tour opens out of the element that had focus, usually the button that started it, and Skip folds it back there; Done opens the cutout past the edges of the screen. A step with `advanceOn: "click"` has no Next: it goes on when the person presses its target. The pill sits on the side of the target where it fits, or on the `placement` you give, and stays inside the viewport; the tour follows scrolling and resizing and scrolls a target out of view into the middle of the screen.
+
+### Show once
+
+With `storageKey`, the tour keeps a record in localStorage under that key, and a tour with `defaultOpen` that was completed or skipped stays closed on the next visit. An explicit `open` from your app always shows it, so a "Show the tour again" button needs nothing else. Without storage, in a private window or on the server, the tour works without the record. It renders nothing on the server and decides after mount, so hydration never disagrees.
+
+```json title="localStorage"
+{ "version": 1, "firstShownAt": 1764400000000, "outcome": "completed", "finishedAt": 1764400042000 }
+```
+
+`firstShownAt` is written when the tour first shows; `outcome` and `finishedAt` when it is finished, each time it is.
+
+### Styling
+
+The pill is dark in both themes and reads its colors from `--onboarding-*` variables on `.onboarding`, the tour's layer: `background`, `foreground`, `muted`, `outline`, `button`, `primary`, `primary-foreground`, `focus`, `radius`, `max-width`, `shadow`, `dim`, `edge`, `ring`, `z-index`, `font-family` and `mono`. A `.dark` ancestor switches them to the dark theme, and the ring of `overlay="none"` takes your shadcn `--ring`. Set them in your stylesheet, or on a class you pass as `className`:
+
+```css title="globals.css"
+.onboarding {
+  --onboarding-radius: 1.25rem;
+  --onboarding-dim: rgb(0 0 0 / 0.6);
+}
+```
+
+The layer is portalled into `<body>` and shown in the browser's top layer with `popover="manual"`, so it stands above any `z-index` of your app; without popover support it is fixed with `--onboarding-z-index`. A tour over your app's own modal `<dialog>` is not supported yet.
+
+### Reduced motion
+
+Under `prefers-reduced-motion: reduce` the cutout and the pill move without flight: each step appears in place with a short fade, and the tour goes the same way. Pass `reducedMotion` to ask for the same, or put `data-reduced-motion` on `<body>` or `<html>`. The tour lives in `<body>`, so the attribute on a wrapper inside your app does not reach it. In forced-colors mode the pill, the ring and the cutout draw in system colors; under `prefers-reduced-transparency` the pill is solid.
+
+## Examples
+
+### Without dimming
+
+`overlay="none"` leaves the page bright and pressable and rings the target. Press the buttons while the tour is open.
+
+<Example name="onboarding/no-overlay" />
+
+### Controlled step
+
+`step` and `onStepChange` in your state: the buttons open the tour at any step, and the state follows Next and Back.
+
+<Example name="onboarding/controlled" />
+
+### Show once
+
+`defaultOpen` with `storageKey`: Load the page mounts the tour as a page load would. After you finish or skip it, it no longer opens by itself; Reset deletes the record.
+
+<Example name="onboarding/show-once" />
+
+### Steps without a target
+
+The first and the last step have no target and stand in the centre; `onFinish` says how the tour ended.
+
+<Example name="onboarding/centered" />
+
+## Agent
+
+`onboarding-agent.ts` connects the tour to the [agent bridge](/docs/agents), experimental for now. `useOnboardingAgent(agent, props, options)` takes the tour's props and returns them wrapped; spread them on `Onboarding`:
+
+```tsx title="tour-agent.tsx"
+"use client";
+
+import { createAgent } from "@cloudlet/agent";
+import { useState } from "react";
+import { Onboarding, type OnboardingStep } from "@/components/ui/onboarding/onboarding";
+import { useOnboardingAgent } from "@/components/ui/onboarding/onboarding-agent";
+
+const agent = createAgent();
+
+const steps: OnboardingStep[] = [
+  { id: "new", target: "#new-project", title: "Create a project", body: "Press New project to go on.", advanceOn: "click" },
+  { id: "search", target: "#search", title: "Find anything" },
+];
+
+export function TourAgent() {
+  const [open, setOpen] = useState(false);
+  const tour = useOnboardingAgent(agent, { steps, open, onOpenChange: setOpen, storageKey: "tour" }, { label: "Product tour" });
+  return <Onboarding {...tour} />;
+}
+```
+
+The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component: 'onboarding'`, `label`, `open`, `step` (the id it shows, `null` while closed) and `steps`, every step as an `OnboardingEntryStep` with `id`, `title`, `body` (`null` without text) and `waitsForPerson`. So an agent can read the steps as a map of your app even while the tour is closed. Its verbs, an `OnboardingAction`, are `start [id?]` while it is closed, and `next`, `back`, `go [id]` and `close` while it is open; all are allowed unless the bridge's `allow` says no, and each answers with `{ open, step }` after it. `next` on the last step finishes the tour as `completed` and `close` as `skipped`, the way Done and Skip do: the `storageKey` record and `onFinish` hear them, then `onOpenChange(false)`.
+
+- **A step that waits for the person stays theirs.** `waitsForPerson` is true for a step with `advanceOn: "click"` whose target is on the page. No verb moves forward past it: `next` on it, and `go` or `start` to a later step, answer with an error, and the tour goes on when the person presses the target. An agent may still show that step, go back or close the tour.
+- **The answer is what the tour shows.** A step reads the tour after React commits the app's update; an app that does not follow `onOpenChange` or `onStepChange` reads as `The app did not open "Product tour": it is still closed.` Other refusals name the tour and its steps: `There is no step "nope" in "Product tour". Its steps: "new", "search".`, `"Product tour" is closed. Open it with "start" first.`
+- **Changes.** Each change reaches `agent.subscribe` under the keys `open` and `step` (`null` while closed), with who started it: `user` through the tour, `agent` through a verb, `app` when your app changed the props. Closing by Done, Skip, Esc, `next` or `close` carries the reason, `completed` or `skipped`.
+- **Uncontrolled.** A tour without `open` or `step` is held by the hook, which keeps the `storageKey` rule of a `defaultOpen` tour and starts over from the first step when it opens again. With `agent` null or undefined the props come back as they are.
+- **Done from an agent.** A tour an agent finishes with `next` folds back to where it opened instead of opening past the screen as Done does.
+
+`OnboardingAgentOptions` are `name` (default `onboarding`; a second tour on one agent needs its own) and `label` (default `Tour`). `ONBOARDING_VERBS` is the verbs' text for a model. Like the color adapters, the file carries copies of the bridge's protocol types, so it needs no `@cloudlet/agent` import: `AgentEntryShape`, `AgentSignalShape`, `AgentValueShape`, `AgentPermissionShape`, `AgentStepCallShape`, `AgentStepNamesShape`, `AgentStepCheckShape`, `AgentRunContextShape`, `AgentRunOutcomeShape`, `AgentSummonOutcomeShape`, `AgentChangeShape`, `AgentVerbsShape`, `AgentComponentShape` and `AgentConnectorShape`.
+
+## API Reference
+
+### Props
+
+`OnboardingProps`; only `steps` is required.
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `steps` | `readonly OnboardingStep[]` | — | The steps in order; every `id` unique. |
+| `open` | `boolean` | — | Whether the tour is shown (controlled); always shows it, whatever the record of `storageKey` says. |
+| `defaultOpen` | `boolean` | `false` | Opens the tour by itself after mount when it owns `open`, unless `storageKey` says it was finished. |
+| `onOpenChange` | `(open: boolean) => void` | — | Called when the person closes the tour (Done, Skip, Esc); not when your app closes it through `open`. |
+| `step` | `string` | — | Id of the current step (controlled). |
+| `defaultStep` | `string` | the first step | The step an uncontrolled tour starts on, and returns to when it opens again. |
+| `onStepChange` | `(id: string) => void` | — | Called with the new step's id on Next, Back, the keys or a press on an `advanceOn` target. |
+| `onFinish` | `(finish: OnboardingFinish) => void` | — | How the person closed the tour: `{ reason: "completed" \| "skipped", step }`. |
+| `storageKey` | `string` | — | The localStorage key of the "show once" record ([Show once](#show-once)). |
+| `overlay` | `"dim" \| "none"` | `"dim"` | `dim` darkens the page around the cutout and catches presses beside the target; `none` rings the target and leaves the page pressable. |
+| `labels` | `Partial<OnboardingLabels>` | `DEFAULT_LABELS` | Button texts and announcements; anything left out keeps its English default. |
+| `reducedMotion` | `boolean` | `false` | Moves without flight, as under the system's reduced motion. |
+| `className` | `string` | — | Added to the tour's layer; set `--onboarding-*` variables through it. |
+
+### Steps
+
+`OnboardingStep`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Unique in the list; `step`, `defaultStep` and `onStepChange` speak in ids. |
+| `target` | `OnboardingTarget` | `string` (a selector), `RefObject<Element \| null>` or `() => Element \| null`. Without one the pill stands in the centre. |
+| `title` | `string` | The pill's heading and the dialog's name. |
+| `body` | `string` | The step's text and the dialog's description. |
+| `placement` | `OnboardingPlacement` | `"auto"` (default), `"top"`, `"bottom"`, `"left"` or `"right"`: the side of the target for the pill; it flips when that side has no room. |
+| `advanceOn` | `"click"` | The step goes on when the person presses its target; the pill has no Next. A target that is not found keeps Next. |
+
+### Keyboard and screen readers
+
+Opening moves focus into the pill. → and ← go to the next and the previous step, → on the last step finishes the tour as `completed`, and Esc skips it. The keys are left alone while focus is in a field, an editable region or a widget that takes arrows, or when your page has handled the key; to close the tour from a field, Tab into the pill first. Tab and Shift+Tab go round the pill's buttons and the target. After a step change focus stays on the pressed button or returns to the pill, and however the tour closes, focus goes back to the element that had it when the tour opened.
+
+The pill is a non-modal `role="dialog"` named by the step's title and described by its text. A live region speaks each step a moment after it shows, "Step 2 of 5. Create a project. Every project starts here.", so quick presses announce only the step where they stop.
+
+### Labels
+
+`OnboardingLabels`; `{n}` is the step's place and `{total}` the number of steps.
+
+| Key | Default | Where |
+| --- | --- | --- |
+| `next` | `Next` | the button to the next step |
+| `done` | `Done` | the button on the last step, instead of Next |
+| `back` | `Back` | the button to the previous step, disabled on the first |
+| `skip` | `Skip` | the button that closes the tour as skipped |
+| `counter` | `{n}/{total}` | the count in the pill |
+| `position` | `Step {n} of {total}` | spoken before the step's title and text |

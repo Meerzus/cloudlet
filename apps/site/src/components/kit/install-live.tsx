@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from '
 import { useCopy, usePageNotifications } from '@/components/site/notifications';
 import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { ColorPicker } from '@/components/ui/color-picker/color-picker';
+import { Onboarding, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
 import { highlight } from '@/lib/highlight';
 import { pageStill } from '@/lib/reduced-motion';
 import {
@@ -13,7 +14,9 @@ import {
   quoted,
   SNIPPET_KINDS,
   SNIPPET_START,
+  SNIPPET_STEPS,
   snippetCode,
+  usageLines,
   type SnippetValues,
 } from '@/lib/install-code';
 import { COMPONENTS, registryUrlCommand, type RegistryItem } from '@/lib/site';
@@ -54,7 +57,8 @@ function Line({ children, live, lineRef }: { children: ReactNode; live?: ReactNo
  * item by its address, and the lines that use the item — which run here. In the Toaster's code the
  * title is editable and Run (or Enter in the title) sends the notification out of the `<Toaster />`
  * line into the page's Island; after `<ColorPicker />` is the real picker, after `<ColorPalette />` the
- * real palette, and the code's values follow them. Nothing runs by itself.
+ * real palette, and the code's values follow them; after `<Onboarding />`, Start tour runs the tour the
+ * code describes over this very block. Nothing runs by itself.
  */
 export function InstallLive() {
   const [item, setItem] = useState<RegistryItem>('toaster');
@@ -64,6 +68,13 @@ export function InstallLive() {
   const controller = usePageNotifications();
   const copy = useCopy();
   const toasterLine = useRef<HTMLSpanElement>(null);
+  const codeBlock = useRef<HTMLElement>(null);
+  const [touring, setTouring] = useState(false);
+  // The snippet's steps, with the selector of its first step standing for this block.
+  const tourSteps = useMemo<OnboardingStep[]>(
+    () => SNIPPET_STEPS.map((step) => ('target' in step ? { ...step, target: () => codeBlock.current } : { ...step })),
+    [],
+  );
   const set = (change: Partial<SnippetValues>) => setValues((current) => ({ ...current, ...change }));
   const name = COMPONENTS.find((component) => component.id === item)?.name ?? item;
 
@@ -170,6 +181,31 @@ export function InstallLive() {
         </Line>
       </>
     ),
+    onboarding: (() => {
+      const [state, steps, tour] = usageLines('onboarding', values);
+      return (
+        <>
+          {imports('onboarding')}
+          <span className="ki-gap" />
+          <Line>
+            <Src>{state!}</Src>
+          </Line>
+          <Line>
+            <Src>{steps!}</Src>
+          </Line>
+          <Line
+            live={
+              <button type="button" className="ki-run" onClick={() => setTouring(true)}>
+                <Play className="ki-run-icon" aria-hidden="true" />
+                Start tour
+              </button>
+            }
+          >
+            <Src>{tour!}</Src>
+          </Line>
+        </>
+      );
+    })(),
   };
 
   return (
@@ -187,7 +223,7 @@ export function InstallLive() {
         </div>
       </div>
 
-      <figure className="ki-code" aria-labelledby="ki-code-label">
+      <figure ref={codeBlock} className="ki-code" aria-labelledby="ki-code-label">
         <figcaption className="ki-code-bar">
           <span id="ki-code-label" className="ki-code-label">
             Then, in your code — <span key={item} className="kit-swap">{name}</span>
@@ -205,6 +241,7 @@ export function InstallLive() {
           ))}
         </div>
       </figure>
+      <Onboarding steps={tourSteps} open={touring} onOpenChange={setTouring} />
     </div>
   );
 }

@@ -6,10 +6,11 @@ import { agentDemoMarkdown } from './agent-demo';
 import { findDemo } from './demos';
 import { DOCS_UI } from './docs-ui-strings';
 import { exampleMarkdown } from './example-source';
+import { onboardingPreviewMarkdown } from './onboarding-settings';
 import { palettePreviewMarkdown, pickerPreviewMarkdown } from './picker-settings';
 import { demoSections, runnableMarkdown } from './runnable-markdown';
 import { GET_STARTED, type GetStartedTab } from './get-started';
-import { AGENTS_DOCS_PATH, COLOR_PALETTE_DOCS_PATH, COLOR_PICKER_DOCS_PATH, DOCS_PATH, isUnder, SITE_URL, TOASTER_DOCS_PATH } from './site';
+import { AGENTS_DOCS_PATH, COLOR_PALETTE_DOCS_PATH, COLOR_PICKER_DOCS_PATH, DOCS_PATH, isUnder, ONBOARDING_DOCS_PATH, SITE_URL, TOASTER_DOCS_PATH } from './site';
 import { AUTO_BREAKPOINT, codeText, DIRECTIONS, POSITIONS, toasterCode } from './toaster-settings';
 
 /*
@@ -24,7 +25,7 @@ import { AUTO_BREAKPOINT, codeText, DIRECTIONS, POSITIONS, toasterCode } from '.
 
 /** One line about the kit at the top of `/llms.txt`; the site's own description lives in the root layout. */
 export const LLMS_SUMMARY =
-  'Cloudlet is a kit of React components on interruptible springs: engines such as the Toaster ship as npm packages (`@cloudlet/toast`), simple components such as the color picker and the color palette as source through the shadcn registry (`npx shadcn@latest add @cloudlet/<item>`). An experimental bridge, `@cloudlet/agent`, lets an AI agent inside an app read every component and act on it under the app\'s permission.';
+  'Cloudlet is a kit of React components on interruptible springs: engines such as the Toaster ship as npm packages (`@cloudlet/toast`), simple components such as the color picker, the color palette and the onboarding tour as source through the shadcn registry (`npx shadcn@latest add @cloudlet/<item>`). An experimental bridge, `@cloudlet/agent`, lets an AI agent inside an app read every component and act on it under the app\'s permission.';
 
 const fence = (lang: string, code: string, title?: string) => `\`\`\`${lang}${title ? ` title="${title}"` : ''}\n${code}\n\`\`\``;
 
@@ -62,6 +63,8 @@ const RENDERERS: Record<string, (data: PlaceholderData) => string> = {
   /** The live Previews of the color picker and the color palette: their controls, as code and values. */
   PickerPreview: () => pickerPreviewMarkdown(`${SITE_URL}${COLOR_PICKER_DOCS_PATH}#preview`),
   PalettePreview: () => palettePreviewMarkdown(`${SITE_URL}${COLOR_PALETTE_DOCS_PATH}#preview`),
+  /** The live Preview of the onboarding tour: the app it walks, its controls, as code and values. */
+  OnboardingPreview: () => onboardingPreviewMarkdown(`${SITE_URL}${ONBOARDING_DOCS_PATH}#preview`),
   /** The live Preview of the Toaster: what its controls set, as one line of code and its values. */
   ToasterPreview: () => {
     const values = (list: readonly string[]) => list.map((value) => `\`${value}\``).join(', ');

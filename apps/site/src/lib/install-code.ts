@@ -59,7 +59,20 @@ export const INSTALL_SNIPPETS: Readonly<Record<RegistryItem, InstallSnippet>> = 
       { names: ['ColorPalette'], from: '@/components/ui/color-palette/color-palette' },
     ],
   },
+  onboarding: {
+    adds: 'The tour’s source, its styles and the spring it moves on. Nothing goes into package.json.',
+    imports: [
+      { names: ['useState'], from: 'react' },
+      { names: ['Onboarding'], from: '@/components/ui/onboarding/onboarding' },
+    ],
+  },
 };
+
+/** The tour the install section's snippet describes: one step on the code itself, one in the centre. */
+export const SNIPPET_STEPS = [
+  { id: 'code', target: '#install-code', title: 'Your code', body: 'Each step points at an element by selector or ref.' },
+  { id: 'done', title: 'That is the tour', body: 'A step without a target stands in the centre.' },
+] as const;
 
 export function importLine({ names, from }: SnippetImport): string {
   return `import { ${names.join(', ')} } from "${from}";`;
@@ -85,6 +98,12 @@ export function usageLines(item: RegistryItem, values: SnippetValues): string[] 
       return [
         `const [colors, setColors] = useState([${values.colors.map(quoted).join(', ')}]);`,
         '<ColorPalette colors={colors} onChange={setColors} />',
+      ];
+    case 'onboarding':
+      return [
+        'const [open, setOpen] = useState(false);',
+        `const steps = [${SNIPPET_STEPS.map((step) => `{ id: ${quoted(step.id)}${'target' in step ? `, target: ${quoted(step.target)}` : ''}, title: ${quoted(step.title)} }`).join(', ')}];`,
+        '<Onboarding steps={steps} open={open} onOpenChange={setOpen} />',
       ];
   }
 }

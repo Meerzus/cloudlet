@@ -30,7 +30,7 @@ describe('site docs live examples', () => {
       expect(code, name).toMatch(/^export function [A-Z]\w*\(\) \{$/mu);
       const imports = [...code.matchAll(/from "([^"]+)"/gu)].map((match) => match[1]!);
       expect(imports.length, name).toBeGreaterThan(0);
-      for (const path of imports) expect(path, name).toMatch(/^(react|@\/components\/ui\/color-(picker\/color-picker|palette\/color-palette))$/u);
+      for (const path of imports) expect(path, name).toMatch(/^(react|@\/components\/ui\/(color-picker\/color-picker|color-palette\/color-palette|onboarding\/onboarding))$/u);
       expect(code, name).not.toContain("'");
     }
   });
