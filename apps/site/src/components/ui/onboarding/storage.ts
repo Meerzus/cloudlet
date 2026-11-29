@@ -324,6 +324,11 @@ export function markChecklistFinished(
   return { ...(record ?? EMPTY_CHECKLIST), outcome, finishedAt: at };
 }
 
+/** The record without its outcome: a finish that did not happen after all (the "All set" beat stopped); what was done stays. */
+export function withoutChecklistOutcome(record: OnboardingChecklistRecord | null): OnboardingChecklistRecord {
+  return { version: 1, done: [...(record ?? EMPTY_CHECKLIST).done] };
+}
+
 /** Whether a checklist that opens on its own (`defaultOpen`) should stay closed: every task was done or it was dismissed. */
 export function isChecklistFinished(record: OnboardingChecklistRecord | null): boolean {
   return record?.outcome !== undefined;

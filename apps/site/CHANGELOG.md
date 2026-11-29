@@ -228,6 +228,11 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 - A done task in the checklist is named "Create a project, done" in every browser: its "done" was a
   hidden element of its own, which browsers set apart with a space ("Create a project , done"); it is
   now part of the task's name itself. The registry item carries the change.
+- A task undone during the checklist's "All set" beat (a controlled `done` loses an id, or the list
+  gains a task) stops the beat: the checklist no longer leaves as completed a moment later, and the
+  outcome the beat wrote to its record goes, so a `defaultOpen` checklist shows again on the next
+  visit. A step with `advanceOn` in a tour whose controlled `step` the app keeps where it is asks
+  again on the next event instead of never again. The registry item carries both changes.
 
 ## 2026-11-25
 

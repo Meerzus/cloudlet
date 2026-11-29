@@ -215,6 +215,25 @@ describe('OnboardingChecklist', () => {
     expect(layer()).toBeNull();
   });
 
+  it('stops the All set beat when a task is undone during it and takes the outcome back', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+    vi.setSystemTime(1_000_000);
+    const onFinish = vi.fn<(finish: OnboardingChecklistFinish) => void>();
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    const props = { storageKey: KEY, onFinish, onOpenChange, defaultOpen: true };
+    const { rerender } = render(<Checklist {...props} done={['create', 'search']} />);
+    rerender(<Checklist {...props} done={['create', 'search', 'invite']} />);
+    expect(stored()).toMatchObject({ outcome: 'completed' });
+    act(() => vi.advanceTimersByTime(500));
+    rerender(<Checklist {...props} done={['create', 'search']} />);
+    expect(stored()).toEqual({ version: 1, done: [] });
+    act(() => vi.advanceTimersByTime(5000));
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(layer()).not.toHaveAttribute('data-state', 'leaving');
+    expect(pill()).toHaveAccessibleName(/2 of 3 done/);
+  });
+
   it('puts itself away with Dismiss, keeps the outcome and returns focus where it came from', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     const onFinish = vi.fn<(finish: OnboardingChecklistFinish) => void>();

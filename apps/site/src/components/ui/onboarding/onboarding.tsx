@@ -1682,7 +1682,13 @@ export function Onboarding({
         }
         if (!pass) return;
       }
-      if (moving === undefined) moving = setTimeout(() => act.current.next(), 0);
+      if (moving === undefined) {
+        moving = setTimeout(() => {
+          // A controlled step the app keeps where it is: a later event may ask again.
+          moving = undefined;
+          act.current.next();
+        }, 0);
+      }
     };
     let moving: ReturnType<typeof setTimeout> | undefined;
     element.addEventListener(advanceEvent, onEvent);

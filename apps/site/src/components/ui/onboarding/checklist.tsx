@@ -13,6 +13,7 @@ import {
   markChecklistFinished,
   readChecklistRecord,
   withDone,
+  withoutChecklistOutcome,
   writeChecklistRecord,
   type OnboardingChecklistOutcome,
 } from './storage';
@@ -603,7 +604,21 @@ export function OnboardingChecklist({
       finishing.current = false;
       return;
     }
-    if (before !== false || !progress.all) return;
+    if (!progress.all) {
+      // A task undone during the beat (a controlled `done` lost an id, or the list gained a task):
+      // the beat stops, and the outcome it wrote at its start goes, so the checklist is not finished.
+      if (finishing.current) {
+        for (const timer of beat.current) clearTimeout(timer);
+        beat.current = [];
+        finishing.current = false;
+        if (storageKey !== undefined) {
+          const store = localStore();
+          writeChecklistRecord(store, storageKey, withoutChecklistOutcome(readChecklistRecord(store, storageKey)));
+        }
+      }
+      return;
+    }
+    if (before !== false) return;
     finishing.current = true;
     if (storageKey !== undefined) {
       const store = localStore();

@@ -488,6 +488,25 @@ describe('Onboarding steps that wait for the target', () => {
     expect(dialog()).toHaveAccessibleName('After');
   });
 
+  it('asks again on a later event when the app keeps a controlled step where it is', async () => {
+    const onStepChange = vi.fn();
+    const steps: OnboardingStep[] = [{ id: 'card', target: '#card', title: 'Open the card', advanceOn: 'click' }, { id: 'after', title: 'After' }];
+    render(
+      <>
+        <div id="card"><button type="button">Open card</button></div>
+        <Onboarding steps={steps} open step="card" onStepChange={onStepChange} reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Open the card' });
+    fireEvent.click(screen.getByRole('button', { name: 'Open card' }));
+    await passed();
+    expect(onStepChange).toHaveBeenCalledTimes(1);
+    expect(onStepChange).toHaveBeenLastCalledWith('after');
+    fireEvent.click(screen.getByRole('button', { name: 'Open card' }));
+    await passed();
+    expect(onStepChange).toHaveBeenCalledTimes(2);
+  });
+
   it('keeps Next when the target is not found', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     render(<Page><Onboarding steps={[{ id: 'ghost', target: '#nowhere', title: 'Ghost', advanceOn: 'click', timeout: 0 }, { id: 'two', title: 'Two' }]} defaultOpen reducedMotion /></Page>);
