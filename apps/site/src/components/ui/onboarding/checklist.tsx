@@ -774,11 +774,14 @@ export function OnboardingChecklist({
         <ul className="onboarding-checklist-list">
           {steps.map((step, index) => {
             const isDone = doneSet.has(step.id);
+            const line = step.task ?? step.title;
             return (
               <li key={step.id}>
                 <button
                   type="button"
                   className="onboarding-checklist-task"
+                  // "done" in the name itself: a hidden span of its own is set apart by a space ("Create a project , done").
+                  aria-label={isDone ? `${line}, ${labels.done}` : undefined}
                   aria-disabled={isDone ? true : undefined}
                   data-done={isDone ? '' : undefined}
                   data-active={step.id === active ? '' : undefined}
@@ -789,10 +792,8 @@ export function OnboardingChecklist({
                     <circle cx="8" cy="8" r="6.4" />
                     <path pathLength={1} d="M5 8.3l2.1 2.1L11.2 6" />
                   </svg>
-                  <span className="onboarding-checklist-task-text">{step.task ?? step.title}</span>
-                  {isDone ? (
-                    <span className="onboarding-checklist-sr">, {labels.done}</span>
-                  ) : (
+                  <span className="onboarding-checklist-task-text">{line}</span>
+                  {isDone ? null : (
                     <span className="onboarding-checklist-go" aria-hidden="true">
                       →
                     </span>

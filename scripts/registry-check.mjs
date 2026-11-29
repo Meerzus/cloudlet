@@ -517,8 +517,7 @@ try {
       assert.equal(await page.locator('.onboarding-checklist-count').textContent(), '1/2');
       await reloadedPill.click();
       await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
-      // Chromium puts a space before the visually hidden ", done"; the other engines do not.
-      const doneTask = checklistPanel.getByRole('button', { name: /^Create a project ?, done$/ });
+      const doneTask = checklistPanel.getByRole('button', { name: 'Create a project, done', exact: true });
       assert.equal(await doneTask.getAttribute('aria-disabled'), 'true');
       assert.equal(await checklistPanel.getByRole('button', { name: 'Read the basics', exact: true }).getAttribute('aria-disabled'), null);
       await page.waitForFunction(() => document.querySelector('.onboarding-checklist').getAnimations({ subtree: true }).every((animation) => animation.playState !== 'running'));

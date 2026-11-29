@@ -225,6 +225,9 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   under its own key and a Reset, the checklist's agent adapter in the Agent section, and Checklist
   props and labels, the step's `task`, the record and the outcome in the references, with the
   checklist's keys and announcements. A tour of one step is described as having no count and no Back.
+- A done task in the checklist is named "Create a project, done" in every browser: its "done" was a
+  hidden element of its own, which browsers set apart with a space ("Create a project , done"); it is
+  now part of the task's name itself. The registry item carries the change.
 
 ## 2026-11-25
 
