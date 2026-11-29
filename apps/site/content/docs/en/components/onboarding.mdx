@@ -1,9 +1,9 @@
 ---
 title: Onboarding
-description: A product tour that dims the page around a cutout springing from target to target. Installed as source with the shadcn CLI.
+description: A product tour that dims the page around a cutout springing from target to target, and a get-started checklist built from the same steps. Installed as source with the shadcn CLI.
 ---
 
-`Onboarding` walks a person through your app one step at a time. The page dims around a cutout that springs from one element to the next as one shape, and a dark pill beside it carries the step's title, text, count and Back, Next, Done and Skip. A press beside the target does nothing; the target itself stays live.
+`Onboarding` walks a person through your app one step at a time. The page dims around a cutout that springs from one element to the next as one shape, and a dark pill beside it carries the step's title, text, count and Back, Next, Done and Skip. A press beside the target does nothing; the target itself stays live. `OnboardingChecklist` turns the same steps into a get-started list in a corner of the screen, where the person picks the order and each task gets done by doing it ([Checklist](#checklist)).
 
 ## Preview
 
@@ -15,7 +15,7 @@ The tour is a shadcn registry item, not an npm package: the CLI copies its sourc
 
 <InstallCommand command="npx shadcn@latest add https://cloudlet.dev/r/onboarding.json" />
 
-It adds seven files under your `ui` and `lib` aliases and nothing to `package.json`:
+It adds ten files under your `ui` and `lib` aliases and nothing to `package.json`:
 
 | File | What it holds |
 | --- | --- |
@@ -24,7 +24,10 @@ It adds seven files under your `ui` and `lib` aliases and nothing to `package.js
 | `components/ui/onboarding/geometry.ts` | The cutout's outline, the pill's placement and finding a step's target |
 | `components/ui/onboarding/spring-channel.ts` | The interruptible spring every moving value runs on |
 | `components/ui/onboarding/storage.ts` | The `storageKey` record in localStorage |
+| `components/ui/onboarding/checklist.tsx` | `OnboardingChecklist`, its props and labels |
+| `components/ui/onboarding/checklist.css` | The checklist's styles, imported by it |
 | `components/ui/onboarding/onboarding-agent.ts` | `useOnboardingAgent`, which connects the tour to the Cloudlet agent bridge; nothing runs until you import it |
+| `components/ui/onboarding/checklist-agent.ts` | `useOnboardingChecklistAgent`, the same for the checklist |
 | `lib/spring.ts` | The spring math, shared with the color picker |
 
 ## Usage
@@ -61,7 +64,7 @@ export function ProductTour() {
 
 `onOpenChange(false)` and `onFinish` come when the person closes the tour: Done on the last step finishes it as `completed`, Skip and Esc as `skipped`, and `step` says where they were. When your app closes it through `open={false}`, neither is called: the app already knows. Such a close folds the tour back like Skip; give `exit="complete"` when your app closes it because the person finished, and it opens away like Done. Leave `open` out and give `defaultOpen` for a tour that opens by itself after mount; `step` with `onStepChange` controls the current step the same way, and `defaultStep` picks where an uncontrolled tour starts.
 
-The tour opens out of the element that had focus, usually the button that started it, and Skip folds it back there; Done opens the cutout past the edges of the screen. A step with `advanceOn: "click"` has no Next: it goes on when the person presses its target. `advanceOn: { event, when }` does the same for any other event on the target, such as the right value typed in a field ([Waiting for a target](#waiting-for-a-target)). The pill sits on the side of the target where it fits, or on the `placement` you give, and stays inside the viewport; the tour follows scrolling and resizing and scrolls a target out of view into the middle of the screen.
+The tour opens out of the element that had focus, usually the button that started it, and Skip folds it back there; Done opens the cutout past the edges of the screen. A step with `advanceOn: "click"` has no Next: it goes on when the person presses its target. `advanceOn: { event, when }` does the same for any other event on the target, such as the right value typed in a field ([Waiting for a target](#waiting-for-a-target)). The pill sits on the side of the target where it fits, or on the `placement` you give, and stays inside the viewport; the tour follows scrolling and resizing and scrolls a target out of view into the middle of the screen. A tour of one step has no count and no Back, and a screen reader hears its title and text without "Step 1 of 1": → and Done complete it, ← does nothing.
 
 ### Show once
 
@@ -271,6 +274,82 @@ export function App() {
 
 A step that changes the page usually needs no promise: the next page's target is waited for like any other, within the step's `timeout` — give a slow page a longer one. A full reload in the middle of the tour starts it over: `storageKey` does not keep the current step, so the tour opens again by the rules of [Show once](#show-once) and [Remind](#remind).
 
+### Checklist
+
+`OnboardingChecklist` takes the same `steps` and shows them as tasks: a dark pill in a corner with a progress ring, "Get started" and "2/5" grows into a panel with the list, and the person does the tasks in any order. A step's `task` is its short line in the list ("Create a project"); a step without one shows its `title`. The tour does not read `task`, so one list of steps serves both.
+
+```tsx title="get-started.tsx"
+"use client";
+
+import { useState } from "react";
+import { OnboardingChecklist } from "@/components/ui/onboarding/checklist";
+import type { OnboardingStep } from "@/components/ui/onboarding/onboarding";
+
+const steps: OnboardingStep[] = [
+  { id: "new", target: "#new-project", task: "Create a project", title: "New project", body: "Every project starts here." },
+  {
+    id: "invite",
+    target: "#invite-form",
+    task: "Invite a teammate",
+    title: "Invite your team",
+    body: "Type an email and press Send.",
+    // Your app calls target.dispatchEvent(new CustomEvent("invite-sent", { bubbles: true })).
+    advanceOn: { event: "invite-sent" },
+  },
+  { id: "shortcuts", task: "Learn the shortcuts", title: "Shortcuts", body: "Press ? anywhere to see them." },
+];
+
+export function GetStarted({ isNew }: { isNew: boolean }) {
+  const [open, setOpen] = useState(isNew);
+  return (
+    <>
+      {/* In your Help menu: brings the checklist back, finished or not. */}
+      <button type="button" onClick={() => setOpen(true)}>Get started</button>
+      <OnboardingChecklist
+        steps={steps}
+        open={open}
+        onOpenChange={setOpen}
+        storageKey="get-started"
+        onFinish={({ reason }) => console.log(reason)}
+      />
+    </>
+  );
+}
+```
+
+**A task shows what it is about.** Pressing a task that is not done folds the panel and shows the task with the tour's own `Onboarding` of that one step, grown out of the pill: a ring on its target with the page left live, or with `overlay="dim"` the page darkened around it, and a pill with the step's `title` and `body`. The step's `placement`, `before` and `timeout` work as in the tour, so a task can open a menu or lead to another page first ([Tours across pages](#tours-across-pages)); mount the checklist above the routes then. Close (`labels.close`) and Esc end the show without marking the task, and so does pressing the checklist's pill; focus comes back to the pill. `onActiveChange` hears the task's id when the person presses it and `null` when its show ends; `active` shows a task from your app as a press would.
+
+**What marks a task done:**
+
+- the person acting on the target during the show: a press on it, or the step's own `advanceOn` event, such as the right value typed in a field — a task with a target has no Done;
+- Done in the show of a task without a target, which stands in the centre: reading it is the action;
+- your app, through a controlled `done` with `onDoneChange` — anything anywhere, a flag of yours or the server's answer.
+
+What does not: acting on a target while its task is not shown — the checklist does not watch every task's target — and a task whose target was not found after its wait, which shows in the centre with Close alone. The check draws, the count and the ring move, and a screen reader hears "Create a project: done. 2 of 5."; `onDoneChange` gets the new list.
+
+**Memory.** With `storageKey`, an uncontrolled checklist reads the tasks done from its own record after mount and writes each new one, and keeps how it finished; with a controlled `done` the record keeps only how it finished. Give it its own key, not the tour's: the checklist reads a tour's record under its key as no record. Ids the steps no longer have are ignored and new tasks start not done, so changing the list keeps the progress; to start everyone over, put a version in the key, `storageKey="get-started-v2"`. Without storage, in a private window or on the server, it works without the record, and it renders nothing on the server.
+
+```json title="localStorage"
+{ "version": 1, "done": ["new", "invite"], "outcome": "completed", "finishedAt": 1764400042000 }
+```
+
+**All set and Dismiss.** When the last task gets done, the caption turns to "All set", the panel opens with every check, folds back and the checklist leaves: `onFinish({ reason: "completed" })`, then `onOpenChange(false)`. Dismiss in the panel puts it away at once with `reason: "dismissed"`. A checklist with `defaultOpen` that finished either way stays closed on the next visit; an explicit `open` from your app shows it again with its progress, so a Get started item in your Help menu needs nothing else. When your app closes it through `open={false}`, neither callback is called.
+
+**Corner and Toaster.** `position` puts it in `bottom-right` (the default), `bottom-left`, `top-right` or `top-left`, `--onboarding-checklist-offset` (12px) from the edges plus the safe area. Its layer is fixed below the tour's, so a task's show stands over it, and it knows nothing about the Toaster: the Toaster's `auto` position is at the top centre on a wide screen and at the bottom centre on a phone. When a Toaster shares its corner, or on a phone, where its notifications run across the bottom, give the checklist another corner, or lift it through a class of yours, `className="get-started"`:
+
+```css title="globals.css"
+/* On a phone the Toaster's notifications run across the bottom: lift the checklist above them. */
+@media (max-width: 639px) {
+  .onboarding-checklist.get-started[data-position^="bottom"] {
+    bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px));
+  }
+}
+```
+
+`--onboarding-checklist-offset` moves it from both edges of its corner at once; `bottom` or `top` moves it on one. The selector with your class outweighs the checklist's own stylesheet whatever order the styles load in; a Tailwind utility in `className` needs `!` for the same reason, as in the example below.
+
+`open`, `expanded`, `active` and `done` are each controlled or not, with `defaultOpen`, `defaultExpanded` and `defaultDone` and their `on…Change`, so your app — or the [agent's adapter](#checklist-and-the-agent) — can hold any of them. The checklist reuses the tour's motion numbers and a few of its helpers, which `onboarding.tsx` exports and you do not need to call: `MOTION`, `useControllable`, `prefersStill` and `snapshot`.
+
 ### Styling
 
 The pill is dark in both themes and reads its colors from `--onboarding-*` variables on `.onboarding`, the tour's layer: `background`, `foreground`, `muted`, `outline`, `button`, `primary`, `primary-foreground`, `focus`, `radius`, `max-width`, `shadow`, `dim`, `edge`, `ring`, `z-index`, `font-family` and `mono`. A `.dark` ancestor switches them to the dark theme, and the ring of `overlay="none"` takes your shadcn `--ring`. Set them in your stylesheet, or on a class you pass as `className`:
@@ -284,9 +363,11 @@ The pill is dark in both themes and reads its colors from `--onboarding-*` varia
 
 The layer is portalled into `<body>` and shown in the browser's top layer with `popover="manual"`, so it stands above any `z-index` of your app; without popover support it is fixed with `--onboarding-z-index`. A tour over your app's own modal `<dialog>` is not supported yet.
 
+The checklist reads the same `--onboarding-*` colors on `.onboarding-checklist`, its layer, and adds `--onboarding-checklist-track` and `--onboarding-checklist-accent` (the ring's and the checks' empty and filled strokes), `offset`, `width` (15rem for the panel), `radius` and `z-index`. Its layer is fixed, not in the top layer, so a modal dialog of your app stands over it.
+
 ### Reduced motion
 
-Under `prefers-reduced-motion: reduce` the cutout and the pill move without flight: each step appears in place with a short fade, and the tour goes the same way. Pass `reducedMotion` to ask for the same, or put `data-reduced-motion` on `<body>` or `<html>`. The tour lives in `<body>`, so the attribute on a wrapper inside your app does not reach it. In forced-colors mode the pill, the ring and the cutout draw in system colors; under `prefers-reduced-transparency` the pill is solid.
+Under `prefers-reduced-motion: reduce` the cutout and the pill move without flight: each step appears in place with a short fade, and the tour goes the same way. Pass `reducedMotion` to ask for the same, or put `data-reduced-motion` on `<body>` or `<html>`. The tour lives in `<body>`, so the attribute on a wrapper inside your app does not reach it. In forced-colors mode the pill, the ring and the cutout draw in system colors; under `prefers-reduced-transparency` the pill is solid. The checklist under reduced motion swaps the pill and the panel with a short fade instead of growing, draws its checks at once and keeps a shorter All set beat; `reducedMotion` does the same for it.
 
 ## Examples
 
@@ -332,6 +413,12 @@ The first and the last step have no target and stand in the centre; `onFinish` s
 
 <Example name="onboarding/centered" />
 
+### Checklist
+
+Get started shows a checklist of four tasks in the corner of the window, under `storageKey`. Press a task: the ring lands on its button, and pressing that button marks it. Learn the shortcuts has no target and stands in the centre with Done. Load the page again and the checks are still there; Dismiss, or do every task to see All set, and Get started brings it back. Reset deletes the record.
+
+<Example name="onboarding/checklist" />
+
 ## Agent
 
 `onboarding-agent.ts` connects the tour to the [agent bridge](/docs/agents), experimental for now. `useOnboardingAgent(agent, props, options)` takes the tour's props and returns them wrapped; spread them on `Onboarding`:
@@ -371,6 +458,40 @@ The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component:
 The adapter decides when a reminder is due with `useOnboardingReminder({ enabled, storageKey, remind, onDue })` from `onboarding.tsx`, the hook the tour runs itself; its `OnboardingReminderOptions` take `enabled` (check and listen, `false` while the tour is open or your app controls it) and `onDue({ initial })`, where `initial` is true for the first check after mount.
 
 `OnboardingAgentOptions` are `name` (default `onboarding`; a second tour on one agent needs its own) and `label` (default `Tour`). `ONBOARDING_VERBS` is the verbs' text for a model. Like the color adapters, the file carries copies of the bridge's protocol types, so it needs no `@cloudlet/agent` import: `AgentEntryShape`, `AgentSignalShape`, `AgentValueShape`, `AgentPermissionShape`, `AgentStepCallShape`, `AgentStepNamesShape`, `AgentStepCheckShape`, `AgentRunContextShape`, `AgentRunOutcomeShape`, `AgentSummonOutcomeShape`, `AgentChangeShape`, `AgentVerbsShape`, `AgentComponentShape` and `AgentConnectorShape`.
+
+
+### Checklist and the agent
+
+`checklist-agent.ts` does the same for the checklist: `useOnboardingChecklistAgent(agent, props, options)` takes its props and returns them wrapped.
+
+```tsx title="get-started-agent.tsx"
+"use client";
+
+import { createAgent } from "@cloudlet/agent";
+import { OnboardingChecklist } from "@/components/ui/onboarding/checklist";
+import { useOnboardingChecklistAgent } from "@/components/ui/onboarding/checklist-agent";
+import type { OnboardingStep } from "@/components/ui/onboarding/onboarding";
+
+const agent = createAgent();
+
+const steps: OnboardingStep[] = [
+  { id: "new", target: "#new-project", task: "Create a project", title: "New project" },
+  { id: "shortcuts", task: "Learn the shortcuts", title: "Shortcuts", body: "Press ? anywhere to see them." },
+];
+
+export function GetStartedAgent() {
+  const checklist = useOnboardingChecklistAgent(agent, { steps, defaultOpen: true, storageKey: "get-started" }, { label: "Get started" });
+  return <OnboardingChecklist {...checklist} />;
+}
+```
+
+The checklist is one `OnboardingChecklistEntry` in the snapshot: `ref`, `component: 'onboarding-checklist'`, `label`, `open`, `expanded` (`false` while closed), `active` (the task shown, `null` for none), `done` and `total` (numbers) and `tasks`, each an `OnboardingChecklistEntryTask` with `id`, `task` (its line), `title`, `body` (`null` without text) and `done` — read even while the checklist is closed. Its verbs, an `OnboardingChecklistAction`, work while it is open: `expand` and `collapse` the panel (`expand` during a show ends it, as a press on the pill does), `show [id]` a task that is not done the way a press on it does, and `hide` to end the show without marking the task. Each answers with `{ expanded, active, done }`; refusals name the checklist and its tasks, `There is no task "nope" in "Get started". Its tasks: "new", "shortcuts".`, and an app that does not take the value reads as `The app did not expand "Get started": it is still folded.`
+
+- **The agent does not mark tasks.** No verb marks a task done or dismisses the checklist, and none opens it: a task gets done only when the person acts on what its show points at, or your app marks it; only the person or your app puts it away, and only your app opens it. An agent can lead the person to a task, not do it for them.
+- **Changes.** `agent.subscribe` hears `open`, `expanded`, `active` and `done` (how many) with who started each: `user` through the checklist, `agent` through a verb — the fold a show starts goes with the show's author — `app` through the props or the record written in another tab, and `system` for the All set beat and the leave after it. Closing carries the reason, `completed` or `dismissed`.
+- **Uncontrolled.** A checklist without `open`, `expanded`, `active` or `done` is held by the hook with the checklist's own rules: a finished `defaultOpen` checklist stays closed, the tasks done are read from the record, written to it and read again whenever it is written, in this tab or another, and each show starts with `defaultExpanded` and no task. With `agent` null or undefined the props come back as they are.
+
+`OnboardingChecklistAgentOptions` are `name` (default `checklist`) and `label` (default `Checklist`); `ONBOARDING_CHECKLIST_VERBS` is the verbs' text for a model. A tour and a checklist on one agent share who started a change through what `onboarding-agent.ts` exports for both, which you do not need to call: `commitNow`, `useChangeAuthor` with `ChangeAuthor` and `ChangeSourceShape`, and `useAgentPort` with `AgentPortMethods`.
 
 ## API Reference
 
@@ -414,6 +535,7 @@ The adapter decides when a reminder is due with `useOnboardingReminder({ enabled
 | `placement` | `OnboardingPlacement` | `"auto"` (default), `"top"`, `"bottom"`, `"left"` or `"right"`: the side of the target for the pill; it flips when that side has no room. |
 | `advanceOn` | `"click" \| OnboardingAdvance` | The step goes on when the person presses its target, or on `{ event, when? }`: when `event` happens on the target or bubbles up to it and `when`, if given, returns `true`. The pill has no Next; a target that never shows keeps Next. |
 | `timeout` | `number` | How long, in ms from the moment the step became current, it waits for `before` and its target: `5000` by default, `0` not to wait, `Infinity` as long as it is current. Past it the step shows in the centre. |
+| `task` | `string` | The step's short line in a checklist; without it the checklist shows `title`. The tour does not read it. |
 | `before` | `(context: OnboardingBeforeContext) => void \| Promise<void>` | Gets the page ready each time the step becomes current; a returned promise is waited for within `timeout`. `context.signal` aborts when the step stops being current, the tour closes or unmounts, or `timeout` runs out. |
 
 ### Keyboard and screen readers
@@ -423,6 +545,8 @@ Opening moves focus into the pill. → and ← go to the next and the previous s
 The pill is a non-modal `role="dialog"` named by the step's title and described by its text. Don't show again is a native checkbox named by its label, so screen readers announce its state themselves. A live region speaks each step a moment after it shows, "Step 2 of 5. Create a project. Every project starts here.", so quick presses announce only the step where they stop.
 
 While a step waits for its `before` or its target, the pill is `aria-busy="true"` and the live region says "Step 3 of 5. Billing. Loading…" (`labels.waiting`); once the step shows, it speaks the whole step. A step that shows within the announcement's delay is spoken whole, with no loading words first. Next is disabled while the step waits, and focus on it moves into the pill; Back, Skip, Esc, ← and Tab work as usual, and → does nothing until the step shows.
+
+The checklist's pill is a button with `aria-expanded` and `aria-controls`, named by its progress, "Get started, 2 of 5 done". Enter or Space opens the panel and moves focus into it: a region named by its heading, with the list of tasks, Collapse and Dismiss, in Tab order. A done task stays in the list with `aria-disabled` and "done" after its name. Esc in the panel and Collapse fold it and return focus to the pill, and so does the end of a task's show. A live region speaks each task done, "Create a project: done. 2 of 5.", and "All set" when the last one is.
 
 ### Labels
 
@@ -438,3 +562,48 @@ While a step waits for its `before` or its target, the pill is `aria-busy="true"
 | `position` | `Step {n} of {total}` | spoken before the step's title and text |
 | `waiting` | `Loading…` | spoken in place of the step's text while the step waits |
 | `dontShowAgain` | `Don't show again` | the checkbox of a `remind` tour after its first completion |
+
+
+### Checklist props
+
+`OnboardingChecklistProps`; only `steps` is required.
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `steps` | `readonly OnboardingStep[]` | — | The tasks: the tour's steps, shown by `task` (else `title`). |
+| `open` | `boolean` | — | Whether the checklist is on the screen (controlled); shows it even when it finished. |
+| `defaultOpen` | `boolean` | `false` | Shows it after mount when it owns `open`, unless `storageKey` says it finished. |
+| `onOpenChange` | `(open: boolean) => void` | — | Called with `false` when it leaves on its own: Dismiss, or every task done; not when your app closes it. |
+| `expanded` | `boolean` | — | Whether the panel with the list is open rather than the pill (controlled). |
+| `defaultExpanded` | `boolean` | `false` | Whether the panel starts open; each new show starts so. |
+| `onExpandedChange` | `(expanded: boolean) => void` | — | The person opened or folded the panel (the pill, Collapse, Esc), or the All set beat did. |
+| `active` | `string \| null` | — | Id of the task shown now (controlled); a task that is done or not in the list does not show. |
+| `onActiveChange` | `(active: string \| null) => void` | — | The id when the person presses a task that is not done; `null` when its show ends. |
+| `done` | `readonly string[]` | — | Ids of the tasks done (controlled); ids the list does not have are not counted. |
+| `defaultDone` | `readonly string[]` | `[]` | Tasks done at first when it owns `done`; the `storageKey` record wins when there is one. |
+| `onDoneChange` | `(done: readonly string[]) => void` | — | The new list when a task gets done in its show. |
+| `onFinish` | `(finish: OnboardingChecklistFinish) => void` | — | `{ reason: "completed" \| "dismissed" }` after the All set beat or Dismiss; not when your app closes it. |
+| `storageKey` | `string` | — | The localStorage key of the checklist's own record, not the tour's ([Checklist](#checklist)). |
+| `position` | `OnboardingChecklistPosition` | `"bottom-right"` | `"bottom-right"`, `"bottom-left"`, `"top-right"` or `"top-left"`. |
+| `overlay` | `"dim" \| "none"` | `"none"` | How a task's show points at its target: `none` rings it, `dim` darkens the page around it. |
+| `labels` | `Partial<OnboardingChecklistLabels>` | `DEFAULT_CHECKLIST_LABELS` | Texts and announcements; anything left out keeps its English default. |
+| `reducedMotion` | `boolean` | `false` | Moves without growth, as under the system's reduced motion. |
+| `className` | `string` | — | Added to the checklist's layer and to its task's show; set `--onboarding-*` and `--onboarding-checklist-*` through it. |
+
+`OnboardingChecklistFinish` is `{ reason: OnboardingChecklistOutcome }`, where `OnboardingChecklistOutcome` is `"completed" | "dismissed"`, the same word the record keeps as `outcome`. The record is `{ version: 1, done: string[], outcome?, finishedAt? }`: `done` holds the ids of the tasks done, `finishedAt` in milliseconds since the epoch.
+
+### Checklist labels
+
+`OnboardingChecklistLabels`; `{n}` is the number of tasks done, `{total}` the number of tasks and `{task}` a task's line.
+
+| Key | Default | Where |
+| --- | --- | --- |
+| `title` | `Get started` | the pill's caption and the panel's heading |
+| `counter` | `{n}/{total}` | the count in the pill |
+| `progress` | `{n} of {total}` | the count beside the heading, and in the pill's name |
+| `collapse` | `Collapse` | the button that folds the panel |
+| `dismiss` | `Dismiss` | the button that puts the checklist away |
+| `allSet` | `All set` | the pill's caption once every task is done, also spoken |
+| `done` | `done` | spoken after a done task's name, and in the pill's name |
+| `close` | `Close` | the button that ends a task's show without marking it |
+| `taskDone` | `{task}: done. {n} of {total}.` | spoken when a task gets done |

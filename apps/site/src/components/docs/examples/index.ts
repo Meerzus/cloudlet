@@ -3,6 +3,7 @@ import { BrandForm } from './color-palette/form';
 import { OklchPalette } from './color-palette/oklch';
 import { TranslucentPalette } from './color-palette/opacity';
 import { CenteredSteps } from './onboarding/centered';
+import { Checklist } from './onboarding/checklist';
 import { ControlledStep } from './onboarding/controlled';
 import { MenuTour } from './onboarding/menu';
 import { RingTour } from './onboarding/no-overlay';
@@ -32,6 +33,7 @@ export const EXAMPLES: Readonly<Record<string, ComponentType>> = {
   'color-picker/panel': InlinePanel,
   'color-picker/swatch': AccentVariable,
   'onboarding/centered': CenteredSteps,
+  'onboarding/checklist': Checklist,
   'onboarding/controlled': ControlledStep,
   'onboarding/menu': MenuTour,
   'onboarding/no-overlay': RingTour,

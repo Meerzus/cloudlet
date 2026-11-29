@@ -218,6 +218,13 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   sibling files, and never an adapter; a clean Next.js app installs the item, marks a task by pressing
   its target and finds it done after a reload in Chromium, Firefox and WebKit, and its bridge snapshot
   carries the checklist's record.
+- The Onboarding page describes the checklist: a Checklist part of Usage (tasks from the same steps
+  and their `task` line, what a task's show looks like, what marks a task done and what does not, its
+  own `storageKey` record, All set, Dismiss and bringing it back through `open`, the four corners and
+  a recipe for a Toaster in the same corner or on a phone), a live Checklist example with four tasks
+  under its own key and a Reset, the checklist's agent adapter in the Agent section, and Checklist
+  props and labels, the step's `task`, the record and the outcome in the references, with the
+  checklist's keys and announcements. A tour of one step is described as having no count and no Back.
 
 ## 2026-11-25
 

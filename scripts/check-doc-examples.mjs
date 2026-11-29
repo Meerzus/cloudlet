@@ -136,6 +136,8 @@ try {
         '@/components/ui/color-palette/color-palette-agent': [resolve(root, 'apps/site/src/components/ui/color-palette/color-palette-agent.ts')],
         '@/components/ui/onboarding/onboarding': [resolve(root, 'apps/site/src/components/ui/onboarding/onboarding.tsx')],
         '@/components/ui/onboarding/onboarding-agent': [resolve(root, 'apps/site/src/components/ui/onboarding/onboarding-agent.ts')],
+        '@/components/ui/onboarding/checklist': [resolve(root, 'apps/site/src/components/ui/onboarding/checklist.tsx')],
+        '@/components/ui/onboarding/checklist-agent': [resolve(root, 'apps/site/src/components/ui/onboarding/checklist-agent.ts')],
         '@/components/ui/color-picker/color': [resolve(root, 'apps/site/src/components/ui/color-picker/color.ts')],
         '@/components/ui/color-picker/morph': [resolve(root, 'apps/site/src/components/ui/color-picker/morph.ts')],
         '@/lib/spring': [resolve(root, 'apps/site/src/lib/spring.ts')],
