@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.4.1 — 2026-11-29
+
+A fix for apps that scale their interface with CSS `zoom`: the Island now fits its content under any
+zoom on an ancestor. No API changes; upgrading from 1.4.0 needs nothing else.
 
 ### Fixes
 
