@@ -203,6 +203,15 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   back to the pill. The step's `before` and its wait for the target work as in the tour, so a task can
   lead to another page. `onActiveChange` reports `null` when a show ends, and `onDoneChange` the list
   with the task marked.
+- The checklist joins the experimental agent bridge through `useOnboardingChecklistAgent` in the
+  item's new `checklist-agent.ts` (the checklist does not import it): an agent reads whether the
+  checklist is open and expanded, the task shown, the progress and every task's line, title, text and
+  whether it is done; it expands and collapses the list, shows a task the way a press on it does and
+  ends the show. No step marks a task done or puts the checklist away — only the person acting on the
+  task, or the app, does. `agent.subscribe` hears `open`, `expanded`, `active` and `done` with who
+  changed them (the person, the agent, the app, or the checklist itself for the "All set" beat). The
+  tour's adapter exports the bridge plumbing both share; the registry item carries that change, the
+  checklist's adapter is not in it yet.
 
 ## 2026-11-25
 

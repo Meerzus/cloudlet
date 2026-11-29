@@ -9,7 +9,9 @@ import { isFinished, localStore, markFinished, nextShowAt, readRecord, remindEnd
 // The Onboarding tour's side of the agent bridge (@cloudlet/agent). The tour never imports this
 // file, so a page that does not call the hook ships none of it. The protocol and the connection are
 // declared here structurally, as in the Color picker's adapter: this file compiles in a project
-// without the bridge package, and installing the tour does not install the picker.
+// without the bridge package, and installing the tour does not install the picker. The checklist's
+// adapter (checklist-agent.ts) takes the protocol and the connection from here, so a tour and a
+// checklist on one agent share who started a change.
 
 // --- Protocol -----------------------------------------------------------------------------------
 
@@ -163,8 +165,8 @@ export interface AgentConnectorShape {
   readonly connect: (component: AgentComponentShape) => () => void;
 }
 
-/** Who made a change, as a change record names it. */
-type ChangeSourceShape = AgentChangeShape['source'];
+/** Who made a change, as a change record names it; shared with the checklist's adapter. */
+export type ChangeSourceShape = AgentChangeShape['source'];
 
 // --- Connection ---------------------------------------------------------------------------------
 
@@ -174,7 +176,7 @@ type ChangeSourceShape = AgentChangeShape['source'];
  * renders or commits, where `flushSync` could not flush. An app that sets the value later (after a
  * server answers, or in a transition) is seen as not having taken it.
  */
-function commitNow(write: () => void): void {
+export function commitNow(write: () => void): void {
   flushSync(write);
 }
 
@@ -188,7 +190,7 @@ function commitNow(write: () => void): void {
  * changed, so neither a mark the app ignored nor a value the app passes on in a later commit is
  * named after it. Adapters on different agents, or without one, never share a mark.
  */
-interface ChangeAuthor {
+export interface ChangeAuthor {
   readonly mark: (source: MarkSource) => void;
   /** The marked author of this commit, or `app` when nobody marked it. */
   readonly settle: () => ChangeSourceShape;
@@ -224,7 +226,7 @@ function slotOf(agent: AgentConnectorShape): MarkSlot {
 // adapter that marked always renders in that commit, and React runs a commit's passive effects
 // before it commits again, whichever microtasks come first. A mark set after the commit and before
 // its passive effects has not been read yet, so it stays for the commit it belongs to.
-function useChangeAuthor(agent: AgentConnectorShape | null | undefined): ChangeAuthor {
+export function useChangeAuthor(agent: AgentConnectorShape | null | undefined): ChangeAuthor {
   const [, rerender] = useReducer((count: number) => count + 1, 0);
   const [own] = useState((): MarkSlot => ({ current: null }));
   const slot = agent ? slotOf(agent) : own;
@@ -276,7 +278,7 @@ function useChangeAuthor(agent: AgentConnectorShape | null | undefined): ChangeA
 }
 
 /** What an adapter answers the bridge with: stable functions that read its committed state. */
-interface AgentPortMethods {
+export interface AgentPortMethods {
   readonly snapshot: () => readonly AgentEntryShape[];
   readonly check: (step: AgentStepCallShape) => AgentStepCheckShape;
   readonly run: (step: AgentStepCallShape, context: AgentRunContextShape) => AgentRunOutcomeShape | PromiseLike<AgentRunOutcomeShape>;
@@ -296,7 +298,7 @@ interface AgentPortMethods {
  *
  * @throws TypeError from `connect` for a name already connected: give a second component its own.
  */
-function useAgentPort(
+export function useAgentPort(
   agent: AgentConnectorShape | null | undefined,
   name: string,
   methods: AgentPortMethods,
