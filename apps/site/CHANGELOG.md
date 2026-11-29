@@ -80,6 +80,10 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 - `exit` says how the tour leaves when the app closes it through `open`: `collapse` (the default)
   folds it back like Skip, `complete` opens the cutout past the screen like Done. The agent's `next`
   on the last step now leaves that way too, instead of folding the tour back.
+- Focus goes back where it belongs in more cases: to the button pressed to open the tour where the
+  browser does not focus a pressed button (Safari), and to the opener when the app unmounts an open
+  tour. Tab inside a target follows the browser's order: positive `tabindex` first, one radio
+  button of a group.
 
 ## 2026-11-25
 

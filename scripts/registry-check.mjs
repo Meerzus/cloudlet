@@ -332,10 +332,9 @@ try {
       // the focus returns to the button that opened it.
       const tourButton = page.getByRole('button', { name: 'Start tour', exact: true });
       await tourButton.scrollIntoViewIfNeeded();
-      // Opened from the keyboard: WebKit does not focus a button pressed with the mouse, so a tour opened
-      // by a click there has no element to give the focus back to.
-      await tourButton.focus();
-      await page.keyboard.press('Enter');
+      // Opened by a mouse press: WebKit does not focus the pressed button, and the tour still gives the
+      // focus back to it.
+      await tourButton.click();
       const tourPill = page.getByRole('dialog', { name: 'Start here', exact: true });
       await tourPill.waitFor();
       const tourCount = page.locator('.onboarding-sizer > .onboarding-text .onboarding-count');

@@ -632,6 +632,74 @@ describe('Onboarding focus and announcements', () => {
     await waitFor(() => expect(layer()).toBeNull());
   });
 
+  it('returns focus to the button pressed to open it when the browser did not focus it (Safari)', async () => {
+    render(<Launcher />);
+    const start = screen.getByRole('button', { name: 'Start tour' });
+    // Safari focuses nothing on a mouse press of a button: the page keeps focus.
+    fireEvent.pointerDown(start);
+    fireEvent.click(start);
+    await screen.findByRole('dialog');
+    expect(dialog()).toHaveFocus();
+    fireEvent.click(button('Skip'));
+    expect(start).toHaveFocus();
+    await waitFor(() => expect(layer()).toBeNull());
+
+    // A press long before the opening does not count.
+    const clock = vi.spyOn(performance, 'now');
+    clock.mockReturnValue(0);
+    fireEvent.pointerDown(start);
+    (document.activeElement as HTMLElement | null)?.blur();
+    clock.mockReturnValue(5000);
+    fireEvent.click(start);
+    await screen.findByRole('dialog');
+    fireEvent.click(button('Skip'));
+    expect(start).not.toHaveFocus();
+  });
+
+  it('returns focus when the app unmounts the open tour', async () => {
+    function Owner({ tour }: { tour: boolean }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <Page>
+          <button type="button" onClick={() => setOpen(true)}>Start tour</button>
+          {tour ? <Onboarding steps={STEPS} open={open} reducedMotion /> : null}
+        </Page>
+      );
+    }
+    const { rerender } = render(<Owner tour />);
+    const start = await launch();
+    expect(dialog()).toHaveFocus();
+    rerender(<Owner tour={false} />);
+    expect(layer()).toBeNull();
+    expect(start).toHaveFocus();
+  });
+
+  it('goes round a target in the browser’s Tab order: positive tabindex first, one radio of a group', async () => {
+    render(
+      <>
+        <div id="form">
+          <button type="button">Plain</button>
+          <label>Small <input type="radio" name="size" value="s" /></label>
+          <label>Medium <input type="radio" name="size" value="m" defaultChecked /></label>
+          <label>Large <input type="radio" name="size" value="l" /></label>
+          <label>Red <input type="radio" name="colour" value="r" /></label>
+          <label>Blue <input type="radio" name="colour" value="b" /></label>
+          <button type="button" tabIndex={2}>Second</button>
+          <button type="button" tabIndex={1}>First</button>
+        </div>
+        <Onboarding steps={[{ id: 'form', target: '#form', title: 'Order' }, { id: 'end', title: 'End' }]} defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog');
+    const names: string[] = [];
+    for (let i = 0; i < 7; i += 1) {
+      key('Tab');
+      const active = document.activeElement as HTMLElement;
+      names.push(active.textContent || active.closest('label')?.textContent?.trim() || '');
+    }
+    expect(names).toEqual(['Skip', 'Next', 'First', 'Second', 'Plain', 'Medium', 'Red']);
+  });
+
   it('does nothing on a press beside the target under the dimming', async () => {
     const onFinish = vi.fn();
     render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion onFinish={onFinish} /></Page>);

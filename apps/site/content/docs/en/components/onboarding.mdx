@@ -190,7 +190,7 @@ The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component:
 
 ### Keyboard and screen readers
 
-Opening moves focus into the pill. → and ← go to the next and the previous step, → on the last step finishes the tour as `completed`, and Esc skips it. The keys are left alone while focus is in a field, an editable region or a widget that takes arrows, or when your page has handled the key; to close the tour from a field, Tab into the pill first. Tab and Shift+Tab go round the pill's buttons and the target,. After a step change focus stays on the pressed button or returns to the pill, and however the tour closes, focus goes back to the element that had it when the tour opened.
+Opening moves focus into the pill. → and ← go to the next and the previous step, → on the last step finishes the tour as `completed`, and Esc skips it. The keys are left alone while focus is in a field, an editable region or a widget that takes arrows, or when your page has handled the key; to close the tour from a field, Tab into the pill first. Tab and Shift+Tab go round the pill's buttons and the target, in the browser's order inside it. After a step change focus stays on the pressed button or returns to the pill, and however the tour closes — or if your app unmounts it while open — focus goes back to the element that had it when the tour opened, or to the button pressed to open it where the browser does not focus a pressed button (Safari).
 
 The pill is a non-modal `role="dialog"` named by the step's title and described by its text. A live region speaks each step a moment after it shows, "Step 2 of 5. Create a project. Every project starts here.", so quick presses announce only the step where they stop.
 

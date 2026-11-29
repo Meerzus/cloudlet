@@ -674,6 +674,21 @@ function focusedOutside(root: Element): Element | null {
   return active;
 }
 
+/** A press this recent still counts as what opened the tour. */
+const PRESS_FRESH = 1000;
+
+/** The last press on the page: Safari (and Firefox on macOS) do not focus a button pressed with the mouse. */
+interface Press {
+  readonly element: Element;
+  readonly at: number;
+}
+
+/** The focusable element a fresh press landed on, outside the tour: where focus goes back when nothing had it at the opening. */
+function pressedOutside(root: Element, press: Press | null): Element | null {
+  if (!press || now() - press.at > PRESS_FRESH || !press.element.isConnected || root.contains(press.element)) return null;
+  const control = press.element.closest(TABBABLE);
+  return control && canFocus(control) ? control : null;
+}
 
 /** An inert copy of the text for the blur swap: no ids or names, hidden from assistive tech. */
 function snapshot(text: HTMLElement): HTMLElement {
@@ -719,10 +734,24 @@ function canFocus(element: Element): element is HTMLElement | SVGElement {
   return typeof check === 'function' ? check.call(element, { visibilityProperty: true, contentVisibilityAuto: true }) : true;
 }
 
-/** The elements Tab reaches in `container` (itself included), in document order. */
+/** A radio button Tab passes over: another of its group is checked, or none is and it is not the first. */
+function skippedRadio(element: Element, candidates: readonly Element[]): boolean {
+  if (!(element instanceof HTMLInputElement) || element.type !== 'radio' || !element.name) return false;
+  const group = candidates.filter((other): other is HTMLInputElement => other instanceof HTMLInputElement && other.type === 'radio' && other.name === element.name && other.form === element.form);
+  const checked = group.find((radio) => radio.checked);
+  return checked ? checked !== element : group[0] !== element;
+}
+
+/** The elements Tab reaches in `container` (itself included), in the browser's order: positive `tabindex` first, then the document's. */
 function tabbables(container: Element): (HTMLElement | SVGElement)[] {
   const candidates = [...(container.matches(TABBABLE) ? [container] : []), ...Array.from(container.querySelectorAll(TABBABLE))];
-  return candidates.filter((element): element is HTMLElement | SVGElement => canFocus(element) && (element as HTMLElement).tabIndex >= 0 && !(element instanceof HTMLInputElement && element.type === 'hidden'));
+  const reachable = candidates.filter((element): element is HTMLElement | SVGElement => canFocus(element) && (element as HTMLElement).tabIndex >= 0 && !(element instanceof HTMLInputElement && element.type === 'hidden'));
+  const order = reachable.filter((element) => !skippedRadio(element, reachable));
+  // A stable sort: equal positive indexes and all the zeros keep the document's order.
+  return order.sort((a, b) => {
+    const [x, y] = [(a as HTMLElement).tabIndex, (b as HTMLElement).tabIndex];
+    return x > 0 && y > 0 ? x - y : x > 0 ? -1 : y > 0 ? 1 : 0;
+  });
 }
 
 /** Nothing has focus: the page itself does. */
@@ -762,8 +791,9 @@ const ANNOUNCE_DELAY = 300;
  * The pill is a dialog that does not lock the page (`aria-modal="false"`). Opening moves focus into
  * it; Tab and Shift+Tab go round the pill's buttons and the target, → and ← go to the next and the
  * previous step, Esc skips — except while focus is in a field, an editable region or a widget that
- * takes arrows. A live region speaks "Step 2 of 5. Title. Text". Closing returns focus to the element
- * that had it when the tour opened. The app closing it through `open` folds it back,
+ * takes arrows. A live region speaks "Step 2 of 5. Title. Text". Closing (or unmounting while open)
+ * returns focus to the element that had it when the tour opened, or to the control pressed to open it
+ * where the browser does not focus a pressed button. The app closing it through `open` folds it back,
  * or opens it away like Done with `exit="complete"`. A step with `advanceOn: 'click'` goes on when
  * the target is pressed. With `storageKey` the tour remembers that it was completed or skipped and
  * does not open on its own again.
@@ -841,6 +871,10 @@ export function Onboarding({
   const copy = useRef<HTMLElement | null>(null);
   const latest = useRef({ steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit });
   latest.current = { steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit };
+  /** The last press on the page (see `pressedOutside`). */
+  const press = useRef<Press | null>(null);
+  /** The tour is showing as of the last commit: an unmount then returns focus. */
+  const shown = useRef(false);
 
   // The layer's lifetime: attach the stage, lift the layer into the top layer, follow reduced motion live.
   useLayoutEffect(() => {
@@ -915,7 +949,7 @@ export function Onboarding({
     const previous = target.current;
     target.current = resolved;
     if (!s.active) {
-      origin.current = focusedOutside(element);
+      origin.current = focusedOutside(element) ?? pressedOutside(element, press.current);
       s.open(origin.current, resolved, placement);
       pill.current?.focus({ preventScroll: true });
     } else {
@@ -931,6 +965,32 @@ export function Onboarding({
     }
     shownIndex.current = index;
   }, [showing, present, index, stepKey, placement, overlay]);
+
+  // Presses on the page, so a tour opened by a button the browser did not focus can still return there.
+  useEffect(() => {
+    const onPointerDown = (event: PointerEvent) => {
+      if (event.target instanceof Element) press.current = { element: event.target, at: now() };
+    };
+    document.addEventListener('pointerdown', onPointerDown, { capture: true, passive: true });
+    return () => document.removeEventListener('pointerdown', onPointerDown, { capture: true });
+  }, []);
+
+  // Unmounted while showing: focus in the tour, on its target or lost goes back to where it was at the
+  // opening, as a close would send it. Runs before React removes the layer.
+  useLayoutEffect(() => {
+    shown.current = showing;
+  });
+  useLayoutEffect(
+    () => () => {
+      const element = root.current;
+      const back = origin.current;
+      if (!shown.current || !element || !back || !canFocus(back)) return;
+      const document = element.ownerDocument;
+      const active = document.activeElement;
+      if (focusLost(document) || element.contains(active) || (active !== null && target.current?.contains(active) === true)) back.focus();
+    },
+    [],
+  );
 
   // A fresh copy of the text after every commit: the next step change blurs it out.
   useLayoutEffect(() => {
