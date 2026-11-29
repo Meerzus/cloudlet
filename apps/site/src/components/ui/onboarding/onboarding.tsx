@@ -22,6 +22,7 @@ import {
   type Size,
 } from './geometry';
 import { SPRING_STEP, SpringChannel } from './spring-channel';
+import { isFinished, localStore, markFinished, markShown, readRecord, writeRecord } from './storage';
 import './onboarding.css';
 
 export type { OnboardingPlacement, OnboardingTarget } from './geometry';
@@ -35,12 +36,12 @@ export interface OnboardingStep {
   readonly body?: string;
   /** Side of the target for the pill; `auto` (the default) picks the side where it fits. */
   readonly placement?: OnboardingPlacement;
-  /** Go on when the person presses the target instead of Next. */
+  /** Go on when the person presses the target: the pill has no Next and → does nothing (a target that is not found keeps Next). */
   readonly advanceOn?: 'click';
 }
 
 export interface OnboardingFinish {
-  /** `completed`: Done on the last step. `skipped`: Skip. */
+  /** `completed`: Done (or → , or a press on an `advanceOn` target) on the last step. `skipped`: Skip or Esc. */
   readonly reason: 'completed' | 'skipped';
   /** Id of the step the tour was on. */
   readonly step: string;
@@ -48,12 +49,24 @@ export interface OnboardingFinish {
 
 export interface OnboardingLabels {
   readonly next: string;
-  readonly back: string;
+  /** Replaces Next on the last step. */
   readonly done: string;
+  readonly back: string;
   readonly skip: string;
+  /** The count in the pill; `{n}` is the step's place and `{total}` the number of steps: "2/5". */
+  readonly counter: string;
+  /** Spoken before the step's title and text when a step shows: "Step 2 of 5". */
+  readonly position: string;
 }
 
-export const DEFAULT_LABELS: OnboardingLabels = { next: 'Next', back: 'Back', done: 'Done', skip: 'Skip' };
+export const DEFAULT_LABELS: OnboardingLabels = {
+  next: 'Next',
+  done: 'Done',
+  back: 'Back',
+  skip: 'Skip',
+  counter: '{n}/{total}',
+  position: 'Step {n} of {total}',
+};
 
 export interface OnboardingProps {
   readonly steps: readonly OnboardingStep[];
@@ -61,7 +74,7 @@ export interface OnboardingProps {
   readonly open?: boolean;
   /** Whether the tour opens on its own after mount (uncontrolled). */
   readonly defaultOpen?: boolean;
-  /** Called when the person closes the tour (Done, Skip); not when the app closes it through `open`. */
+  /** Called when the person closes the tour (Done, Skip, Esc); not when the app closes it through `open`. */
   readonly onOpenChange?: (open: boolean) => void;
   /** Id of the current step (controlled). */
   readonly step?: string;
@@ -70,7 +83,10 @@ export interface OnboardingProps {
   readonly onStepChange?: (id: string) => void;
   /** How the person closed the tour; not called when the app closes it through `open`. */
   readonly onFinish?: (finish: OnboardingFinish) => void;
-  /** localStorage key for "show once". */
+  /**
+   * localStorage key for "show once": the tour records its first show and how it finished, and a
+   * `defaultOpen` tour that was completed or skipped stays closed. An explicit `open` always shows it.
+   */
   readonly storageKey?: string;
   /** `dim` (default) darkens the page around a cutout; `none` leaves the page bright with a ring on the target. */
   readonly overlay?: 'dim' | 'none';
@@ -627,6 +643,59 @@ const popoverSupported = () => typeof HTMLElement !== 'undefined' && 'popover' i
 /** Stops React events from the tour's portal before they bubble into the app's tree around `<Onboarding>`. */
 const contain = (event: { stopPropagation: () => void }) => event.stopPropagation();
 
+// --- Keyboard and focus ---------------------------------------------------------------------------
+
+/** Widgets that move something with the arrow keys themselves. */
+const ARROW_ROLES = ['combobox', 'grid', 'listbox', 'menu', 'menubar', 'radiogroup', 'scrollbar', 'searchbox', 'separator', 'slider', 'spinbutton', 'tablist', 'textbox', 'toolbar', 'tree', 'treegrid'];
+const ARROW_WIDGET = ARROW_ROLES.map((role) => `[role="${role}"]`).join(', ');
+/** Inputs that neither type nor take arrows. */
+const PRESS_INPUTS = new Set(['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'reset', 'submit']);
+
+/** Focus sits where keys type or move something (a field, an editable region, a widget that takes arrows): the tour leaves its keys alone. */
+function ownsKeys(element: Element | null): boolean {
+  if (!element) return false;
+  if (element.closest('[contenteditable]:not([contenteditable="false"])')) return true;
+  if (element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) return true;
+  if (element instanceof HTMLInputElement) return !PRESS_INPUTS.has(element.type);
+  return element.closest(ARROW_WIDGET) !== null;
+}
+
+const TABBABLE = 'a[href], area[href], button, input, select, textarea, iframe, summary, audio[controls], video[controls], [contenteditable]:not([contenteditable="false"]), [tabindex]';
+
+/** Can take focus now: connected, enabled, not inert or hidden. */
+function canFocus(element: Element): element is HTMLElement | SVGElement {
+  if (!(element instanceof HTMLElement || element instanceof SVGElement) || !element.isConnected) return false;
+  if ((element as HTMLButtonElement).disabled === true || element.closest('[inert]')) return false;
+  // Where checkVisibility exists it sees display: none, visibility: hidden and content-visibility.
+  const check = (element as HTMLElement & { checkVisibility?: (options?: object) => boolean }).checkVisibility;
+  return typeof check === 'function' ? check.call(element, { visibilityProperty: true, contentVisibilityAuto: true }) : true;
+}
+
+/** The elements Tab reaches in `container` (itself included), in document order. */
+function tabbables(container: Element): (HTMLElement | SVGElement)[] {
+  const candidates = [...(container.matches(TABBABLE) ? [container] : []), ...Array.from(container.querySelectorAll(TABBABLE))];
+  return candidates.filter((element): element is HTMLElement | SVGElement => canFocus(element) && (element as HTMLElement).tabIndex >= 0 && !(element instanceof HTMLInputElement && element.type === 'hidden'));
+}
+
+/** Nothing has focus: the page itself does. */
+const focusLost = (document: Document) => {
+  const active = document.activeElement;
+  return !active || active === document.body || active === document.documentElement;
+};
+
+const fill = (template: string, n: number, total: number) => template.replace('{n}', String(n)).replace('{total}', String(total));
+
+/** "Step 2 of 5. Title. Body": parts joined by a full stop unless one already ends a sentence. */
+function announcement(position: string, title: string, body: string | undefined): string {
+  return [position, title, body]
+    .map((part) => part?.trim() ?? '')
+    .filter(Boolean)
+    .reduce((text, part) => (text ? `${text}${/[.!?…:]$/.test(text) ? '' : '.'} ${part}` : part), '');
+}
+
+/** The live region speaks a step this long after it shows: quick presses speak only where they stop, and the region exists before it changes (Safari's VoiceOver skips a region that changes as it appears). */
+const ANNOUNCE_DELAY = 300;
+
 // --- Component ------------------------------------------------------------------------------------
 
 /**
@@ -642,6 +711,14 @@ const contain = (event: { stopPropagation: () => void }) => event.stopPropagatio
  * reduced motion (system, `reducedMotion`, or `data-reduced-motion` on `<body>` or `<html>`) the
  * tour moves without flight and fades in 80 ms.
  *
+ * The pill is a dialog that does not lock the page (`aria-modal="false"`). Opening moves focus into
+ * it; Tab and Shift+Tab go round the pill's buttons and the target, → and ← go to the next and the
+ * previous step, Esc skips — except while focus is in a field, an editable region or a widget that
+ * takes arrows. A live region speaks "Step 2 of 5. Title. Text". Closing returns focus to the element
+ * that had it when the tour opened. A step with `advanceOn: 'click'` goes on when the target is
+ * pressed. With `storageKey` the tour remembers that it was completed or skipped and does not open
+ * on its own again.
+ *
  * Renders into `<body>` in the top layer (`popover="manual"`; `position: fixed` where popovers are
  * missing), nothing on the server. Styles: onboarding.css, imported here (`--onboarding-*`).
  */
@@ -654,6 +731,7 @@ export function Onboarding({
   defaultStep,
   onStepChange,
   onFinish,
+  storageKey,
   overlay = 'dim',
   labels: partial,
   reducedMotion = false,
@@ -661,16 +739,21 @@ export function Onboarding({
 }: OnboardingProps) {
   const labels = { ...DEFAULT_LABELS, ...partial };
   const initialStep = defaultStep ?? steps[0]?.id ?? '';
-  const [open, setOpen] = useControllable(openProp, defaultOpen, onOpenChange);
+  const [open, setOpen, setOwnOpen] = useControllable(openProp, defaultOpen, onOpenChange);
   const [stepId, setStepId, setOwnStep] = useControllable(stepProp, initialStep, onStepChange);
   const found = steps.findIndex((item) => item.id === stepId);
   const index = found === -1 ? 0 : found;
   const step = steps[index];
   const last = index === steps.length - 1;
 
-  // Nothing renders on the server or in the hydration pass; the tour decides after mount.
+  // Nothing renders on the server or in the hydration pass; the tour decides after mount. A tour
+  // that would open on its own stays closed when its record says it was already finished.
   const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  useEffect(() => {
+    if (storageKey !== undefined && openProp === undefined && defaultOpen && isFinished(readRecord(localStore(), storageKey))) setOwnOpen(false);
+    setMounted(true);
+    // Decided once, at mount.
+  }, []);
   const showing = mounted && open && step !== undefined;
   // The layer stays while it closes: `exiting` holds it until the stage has settled.
   const [wasShowing, setWasShowing] = useState(showing);
@@ -680,6 +763,9 @@ export function Onboarding({
     if (!showing) setExiting(true);
   }
   const present = showing || exiting;
+  /** The step's target was not found: a step that waits for a press on it keeps Next instead. */
+  const [missing, setMissing] = useState(false);
+  const waits = step?.advanceOn === 'click' && !missing;
 
   const ids = useId();
   const titleId = `${ids}-title`;
@@ -694,7 +780,11 @@ export function Onboarding({
   const sizer = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
   const leaving = useRef<HTMLDivElement>(null);
+  const buttons = useRef<HTMLDivElement>(null);
+  const live = useRef<HTMLDivElement>(null);
   const origin = useRef<Element | null>(null);
+  /** The element the current step points at, as resolved when it showed. */
+  const target = useRef<Element | null>(null);
   /** How the person closed the tour; the app closing it through `open` leaves it null (a collapse). */
   const closing = useRef<'collapse' | 'complete' | null>(null);
   const shownIndex = useRef<number | null>(null);
@@ -736,18 +826,28 @@ export function Onboarding({
     if (present && root.current) stage.current?.setStill(prefersStill(root.current, reducedMotion));
   }, [present, reducedMotion]);
 
-  // Open, change step, close.
+  // Open, change step, close — and where focus goes each time.
   const stepKey = step?.id;
   const placement = step?.placement ?? 'auto';
   useLayoutEffect(() => {
     const s = stage.current;
     const element = root.current;
     if (!s || !element) return;
+    const document = element.ownerDocument;
     if (!showing) {
       if (!present) return;
       const kind = closing.current ?? 'collapse';
       closing.current = null;
       shownIndex.current = null;
+      // Focus goes back to where it was at the opening when it is in the tour, on its target or lost
+      // (the closing layer is inert); focus the app has put elsewhere stays. First, so a scroll it
+      // causes is done before the collapse measures the origin.
+      const active = document.activeElement;
+      const back = origin.current;
+      if (back && canFocus(back) && (focusLost(document) || element.contains(active) || (active !== null && target.current?.contains(active) === true))) {
+        back.focus();
+      }
+      target.current = null;
       s.close(kind, origin.current, () => {
         setExiting(false);
         // An uncontrolled tour starts over next time.
@@ -757,17 +857,27 @@ export function Onboarding({
     }
     const current = latest.current.step;
     if (!current) return;
-    const target = resolveTarget(current.target, element.ownerDocument);
-    if (current.target !== undefined && target === null && process.env.NODE_ENV !== 'production') {
+    const resolved = resolveTarget(current.target, document);
+    if (current.target !== undefined && resolved === null && process.env.NODE_ENV !== 'production') {
       console.warn(`Onboarding: the target of step "${current.id}" (${describeTarget(current.target)}) is not in the document; the step shows in the centre.`);
     }
+    setMissing(current.target !== undefined && resolved === null);
+    const previous = target.current;
+    target.current = resolved;
     if (!s.active) {
       origin.current = focusedOutside(element);
-      s.open(origin.current, target, placement);
+      s.open(origin.current, resolved, placement);
+      pill.current?.focus({ preventScroll: true });
     } else {
       const changed = shownIndex.current !== null && shownIndex.current !== index;
       if (changed && copy.current) s.swap(copy.current);
-      s.show(target, placement, changed);
+      s.show(resolved, placement, changed);
+      // Focus stays on the pressed button; it moves into the pill when it was lost, sits on a button
+      // that went away or turned off, or stayed on the previous step's target.
+      const active = document.activeElement;
+      const stale = active !== null && pill.current?.contains(active) === true && active !== pill.current && !canFocus(active);
+      const behind = active !== null && previous !== null && previous.contains(active) && resolved?.contains(active) !== true;
+      if (focusLost(document) || stale || behind) pill.current?.focus({ preventScroll: true });
     }
     shownIndex.current = index;
   }, [showing, present, index, stepKey, placement, overlay]);
@@ -777,9 +887,21 @@ export function Onboarding({
     if (present && text.current) copy.current = snapshot(text.current);
   });
 
+  // Memory: the first show is written when the tour shows, the outcome when it finishes.
+  useEffect(() => {
+    if (!showing || storageKey === undefined) return;
+    const store = localStore();
+    const record = readRecord(store, storageKey);
+    if (!record) writeRecord(store, storageKey, markShown(null, Date.now()));
+  }, [showing, storageKey]);
+
   const finish = (reason: OnboardingFinish['reason']) => {
     if (!open || !step) return;
     closing.current = reason === 'completed' ? 'complete' : 'collapse';
+    if (storageKey !== undefined) {
+      const store = localStore();
+      writeRecord(store, storageKey, markFinished(readRecord(store, storageKey), reason, Date.now()));
+    }
     onFinish?.({ reason, step: step.id });
     setOpen(false);
   };
@@ -793,22 +915,99 @@ export function Onboarding({
     const previous = steps[index - 1];
     if (open && previous) setStepId(previous.id);
   };
+  const act = useRef({ next, back, finish, waits });
+  act.current = { next, back, finish, waits };
+
+  // The live region speaks the step once it has shown and the person has stopped on it.
+  const spoken = step ? announcement(fill(labels.position, index + 1, steps.length), step.title, step.body) : '';
+  useEffect(() => {
+    const region = live.current;
+    if (!showing || !region) return;
+    region.textContent = '';
+    const timer = setTimeout(() => {
+      region.textContent = spoken;
+    }, ANNOUNCE_DELAY);
+    return () => clearTimeout(timer);
+  }, [showing, spoken]);
+
+  // A step that waits for the target: a press on it (its own handlers run as usual) goes on.
+  const waitsKey = waits ? stepKey : undefined;
+  useEffect(() => {
+    const element = target.current;
+    if (!showing || waitsKey === undefined || !element) return;
+    const onClick = () => act.current.next();
+    element.addEventListener('click', onClick);
+    return () => element.removeEventListener('click', onClick);
+  }, [showing, waitsKey]);
+
+  // Keys while the tour is open: → ← Esc, and Tab round the pill and the target.
+  useEffect(() => {
+    const element = root.current;
+    if (!showing || !element) return;
+    const document = element.ownerDocument;
+    const cycle = (event: KeyboardEvent) => {
+      const dialog = pill.current;
+      const row = buttons.current;
+      if (!dialog || !row) return;
+      const active = document.activeElement;
+      const aim = target.current?.isConnected ? target.current : null;
+      const inside = active !== null && (dialog.contains(active) || aim?.contains(active) === true);
+      // Focus the app or the person put elsewhere on the page (the page stays live) keeps its own Tab.
+      if (!inside && !focusLost(document)) return;
+      const order = [...tabbables(row), ...(aim ? tabbables(aim) : [])];
+      event.preventDefault();
+      if (order.length === 0) {
+        dialog.focus({ preventScroll: true });
+        return;
+      }
+      const at = active ? order.indexOf(active as HTMLElement) : -1;
+      const to = at === -1 ? (event.shiftKey ? order.length - 1 : 0) : (at + (event.shiftKey ? -1 : 1) + order.length) % order.length;
+      order[to]?.focus();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing) return;
+      if (event.key === 'Tab') {
+        if (!event.ctrlKey && !event.metaKey) cycle(event);
+        return;
+      }
+      if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+      if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft' && event.key !== 'Escape') return;
+      if (ownsKeys(document.activeElement)) return;
+      const actions = act.current;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        actions.finish('skipped');
+        return;
+      }
+      const rtl = pill.current ? document.defaultView?.getComputedStyle(pill.current).direction === 'rtl' : false;
+      const forward = (event.key === 'ArrowRight') !== rtl;
+      // A step that waits for a press on its target is not stepped over from the keyboard.
+      if (forward && actions.waits) return;
+      event.preventDefault();
+      if (forward) actions.next();
+      else actions.back();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, [showing]);
 
   if (!present || !step || typeof document === 'undefined') return null;
 
-  const counter = `${index + 1}/${steps.length}`;
-  const actions = (live: boolean): ReactNode => (
+  const counter = fill(labels.counter, index + 1, steps.length);
+  const actions = (isLive: boolean): ReactNode => (
     <>
-      <button type="button" className="onboarding-button onboarding-skip" tabIndex={live ? undefined : -1} onClick={live ? () => finish('skipped') : undefined}>
+      <button type="button" className="onboarding-button onboarding-skip" tabIndex={isLive ? undefined : -1} onClick={isLive ? () => finish('skipped') : undefined}>
         {labels.skip}
       </button>
       <span className="onboarding-spacer" />
-      <button type="button" className="onboarding-button" disabled={index === 0} tabIndex={live ? undefined : -1} onClick={live ? back : undefined}>
+      <button type="button" className="onboarding-button" disabled={index === 0} tabIndex={isLive ? undefined : -1} onClick={isLive ? back : undefined}>
         {labels.back}
       </button>
-      <button type="button" className="onboarding-button onboarding-primary" tabIndex={live ? undefined : -1} onClick={live ? next : undefined}>
-        {last ? labels.done : labels.next}
-      </button>
+      {waits ? null : (
+        <button type="button" className="onboarding-button onboarding-primary" tabIndex={isLive ? undefined : -1} onClick={isLive ? next : undefined}>
+          {last ? labels.done : labels.next}
+        </button>
+      )}
     </>
   );
 
@@ -819,6 +1018,7 @@ export function Onboarding({
       popover={popoverSupported() ? 'manual' : undefined}
       data-overlay={overlay}
       data-state="enter"
+      inert={!showing}
       onClick={contain}
       onPointerDown={contain}
       onMouseDown={contain}
@@ -829,7 +1029,7 @@ export function Onboarding({
         <path ref={halo} className="onboarding-halo" />
         <path ref={ring} className="onboarding-ring" />
       </svg>
-      <div ref={pill} className="onboarding-pill" role="dialog" aria-modal="false" aria-labelledby={titleId} aria-describedby={step.body ? bodyId : undefined}>
+      <div ref={pill} className="onboarding-pill" role="dialog" aria-modal="false" aria-labelledby={titleId} aria-describedby={step.body ? bodyId : undefined} tabIndex={-1}>
         <div ref={sizer} className="onboarding-sizer">
           <div ref={text} className="onboarding-text">
             <div className="onboarding-head">
@@ -844,8 +1044,10 @@ export function Onboarding({
           </div>
         </div>
         <div ref={leaving} className="onboarding-leaving" aria-hidden="true" inert />
-        <div className="onboarding-actions onboarding-live">{actions(true)}</div>
+        <div ref={buttons} className="onboarding-actions onboarding-live">{actions(true)}</div>
       </div>
+      {/* Speaks each step; filled a moment after the step shows (see ANNOUNCE_DELAY). */}
+      <div ref={live} className="onboarding-announcer" aria-live="polite" aria-atomic="true" />
     </div>,
     document.body,
   );

@@ -80,6 +80,8 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
 }
+/* Focus lands on the pill when the tour opens; the pill itself is the visible surface, its buttons carry the rings. */
+.onboarding-pill:focus { outline: none; }
 .onboarding[data-state='open'] .onboarding-scrim,
 .onboarding[data-state='open'] .onboarding-pill { opacity: 1; }
 .onboarding[data-state='closing'] .onboarding-scrim { transition-duration: 300ms; transition-timing-function: ease-in; }
@@ -88,6 +90,17 @@
 .onboarding[data-state='closing'] * { pointer-events: none !important; }
 .onboarding[data-motion='reduced'] .onboarding-scrim,
 .onboarding[data-motion='reduced'] .onboarding-pill { transition-duration: 80ms; transition-timing-function: linear; }
+
+/* The live region that speaks each step: in the accessibility tree, out of sight. */
+.onboarding-announcer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
 
 /* Measures the pill: the text and a hidden copy of the buttons at their natural width, capped to fit a phone. */
 .onboarding-sizer {
