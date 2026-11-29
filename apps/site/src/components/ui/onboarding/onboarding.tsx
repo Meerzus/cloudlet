@@ -997,12 +997,11 @@ export function Onboarding({
     if (present && text.current) copy.current = snapshot(text.current);
   });
 
-  // Memory: the first show is written when the tour shows, the outcome when it finishes.
+  // Memory: every show is written when the tour shows (the first one stays), the outcome when it finishes.
   useEffect(() => {
     if (!showing || storageKey === undefined) return;
     const store = localStore();
-    const record = readRecord(store, storageKey);
-    if (!record) writeRecord(store, storageKey, markShown(null, Date.now()));
+    writeRecord(store, storageKey, markShown(readRecord(store, storageKey), Date.now()));
   }, [showing, storageKey]);
 
   const finish = (reason: OnboardingFinish['reason']) => {

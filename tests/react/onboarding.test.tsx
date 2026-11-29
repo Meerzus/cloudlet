@@ -731,10 +731,11 @@ describe('Onboarding with storageKey', () => {
   it('records the first show, then the outcome', async () => {
     const { unmount } = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" /></Page>);
     await screen.findByRole('dialog');
-    await waitFor(() => expect(stored()).toEqual({ version: 1, firstShownAt: expect.any(Number) }));
+    await waitFor(() => expect(stored()).toEqual({ version: 1, firstShownAt: expect.any(Number), lastShownAt: expect.any(Number) }));
     const firstShownAt = stored()?.firstShownAt;
+    expect(stored()?.lastShownAt).toBe(firstShownAt);
     fireEvent.click(button('Skip'));
-    expect(stored()).toEqual({ version: 1, firstShownAt, outcome: 'skipped', finishedAt: expect.any(Number) });
+    expect(stored()).toEqual({ version: 1, firstShownAt, lastShownAt: firstShownAt, outcome: 'skipped', finishedAt: expect.any(Number) });
     unmount();
   });
 
@@ -748,8 +749,9 @@ describe('Onboarding with storageKey', () => {
     }
     render(<Page><Onboarding steps={STEPS} open reducedMotion storageKey="tour" /></Page>);
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
-    // The record keeps its first show.
+    // The record keeps its first show and moves the last one.
     expect(stored()?.firstShownAt).toBe(1);
+    await waitFor(() => expect(stored()?.lastShownAt).toBeGreaterThan(1));
   });
 
   it('opens again after a reload when the tour was only shown', async () => {
@@ -773,7 +775,7 @@ describe('Onboarding with storageKey', () => {
     localStorage.setItem('tour', '{"version":1,"outcome":');
     render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" /></Page>);
     await screen.findByRole('dialog');
-    await waitFor(() => expect(stored()).toEqual({ version: 1, firstShownAt: expect.any(Number) }));
+    await waitFor(() => expect(stored()).toEqual({ version: 1, firstShownAt: expect.any(Number), lastShownAt: expect.any(Number) }));
     key('Escape');
     expect(stored()).toMatchObject({ version: 1, outcome: 'skipped' });
   });

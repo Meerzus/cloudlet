@@ -89,6 +89,9 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   browser does not focus a pressed button (Safari), and to the opener when the app unmounts an open
   tour. Tab inside a target follows the browser's order: positive `tabindex` first, one radio
   button of a group.
+- The record under `storageKey` remembers more: `lastShownAt`, written every time the tour shows,
+  and `completedAt`, the first time it was completed, which a later Skip keeps. It stays
+  `version: 1`, and a record written before reads as it is. Showing a tour once works as before.
 
 ## 2026-11-25
 
