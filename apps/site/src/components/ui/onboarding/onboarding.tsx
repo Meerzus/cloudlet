@@ -60,8 +60,8 @@ export interface OnboardingStep {
   readonly placement?: OnboardingPlacement;
   /**
    * Go on when the person acts on the target: `'click'` on a press, an `OnboardingAdvance` on its
-   * event. The step waits for the person: the pill has no Next and → does nothing (a target that is
-   * not found keeps Next).
+   * event. The step waits for the person: the pill has no Next and → does nothing (a step without a
+   * target, or a target that is not found, keeps Next).
    */
   readonly advanceOn?: 'click' | OnboardingAdvance;
   /**
@@ -1038,8 +1038,8 @@ export interface OnboardingReminderOptions {
  * from then on, while enabled, it checks again each time the tab becomes visible. A check finds the
  * reminder due (`isRemindDue` on the stored record) and the person not busy — focus in a field or a
  * modal dialog open — and calls `onDue`. While busy it waits: the check runs again when focus leaves
- * the field (`focusout`) or a dialog closes (`close`, caught on the way down), as well as on the next
- * return to the tab. There is no timer: the tour never jumps out in the middle of work.
+ * the field (`focusout`), a dialog closes (`close`, caught on the way down) or the page changes (an
+ * `aria-modal` dialog a library removes without either), as well as on the next return to the tab. There is no timer: the tour never jumps out in the middle of work.
  */
 export function useOnboardingReminder({ enabled, storageKey, remind, onDue }: OnboardingReminderOptions): void {
   const schedule = remind !== undefined && storageKey !== undefined ? resolveRemind(remind) : null;
@@ -1058,20 +1058,26 @@ export function useOnboardingReminder({ enabled, storageKey, remind, onDue }: On
     if (!enabled || storageKey === undefined || every === undefined || span === undefined) return;
     const document = window.document;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const check = (initial: boolean) => {
-      waiting.current = false;
-      if (!isRemindDue(readRecord(localStore(), storageKey), { every, for: span }, Date.now())) return;
-      if (busy(document)) {
-        waiting.current = true;
-        return;
-      }
-      due.current({ initial });
-    };
     // Focus has not landed yet while focusout runs, and a closing dialog hands focus back after it closes.
     const later = () => {
       if (!waiting.current) return;
       clearTimeout(timer);
       timer = setTimeout(() => check(false), 0);
+    };
+    // While it waits: an `aria-modal` dialog a library removes or hides sends no `close`, and focus it
+    // held may leave without a `focusout`, so a change to the page checks again too.
+    const observer = typeof MutationObserver === 'function' ? new MutationObserver(later) : null;
+    const watch = () => observer?.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'open', 'hidden', 'style', 'class'] });
+    const check = (initial: boolean) => {
+      waiting.current = false;
+      observer?.disconnect();
+      if (!isRemindDue(readRecord(localStore(), storageKey), { every, for: span }, Date.now())) return;
+      if (busy(document)) {
+        waiting.current = true;
+        watch();
+        return;
+      }
+      due.current({ initial });
     };
     const onVisibility = () => {
       if (document.visibilityState === 'visible') check(false);
@@ -1083,9 +1089,12 @@ export function useOnboardingReminder({ enabled, storageKey, remind, onDue }: On
     if (first.current) {
       first.current = false;
       check(true);
+    } else if (waiting.current) {
+      watch();
     }
     return () => {
       clearTimeout(timer);
+      observer?.disconnect();
       document.removeEventListener('visibilitychange', onVisibility);
       document.removeEventListener('focusout', later);
       document.removeEventListener('close', later, true);
@@ -1233,7 +1242,8 @@ export function Onboarding({
    */
   const [wait, setWait] = useState<{ readonly step: string; readonly generation: number; readonly for: OnboardingWait['for'] } | null>(null);
   const pending = showing && wait !== null;
-  const waits = step?.advanceOn !== undefined && !missing;
+  // A step without a target has nothing to act on: it keeps Next.
+  const waits = step?.advanceOn !== undefined && step.target !== undefined && !missing;
 
   const ids = useId();
   const titleId = `${ids}-title`;
@@ -1696,7 +1706,8 @@ export function Onboarding({
       clearTimeout(moving);
       element.removeEventListener(advanceEvent, onEvent);
     };
-  }, [showing, pending, waitsKey, advanceEvent]);
+    // A placement or overlay change resolves the target again (the step effect above): the listener moves to it.
+  }, [showing, pending, waitsKey, advanceEvent, placement, overlay]);
 
   // Keys while the tour is open: → ← Esc, and Tab round the pill and the target.
   useEffect(() => {

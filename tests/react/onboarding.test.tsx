@@ -606,17 +606,15 @@ describe('Onboarding steps that wait for the target', () => {
     expect(dialog()).toHaveAccessibleName('After');
   });
 
-  it('keeps one listener across renders that pass a new when, and drops it when the tour closes', async () => {
+  it('keeps one listener across renders that pass a new when, and goes on by the latest when', async () => {
     const add = vi.spyOn(HTMLElement.prototype, 'addEventListener');
     function Tour() {
-      const [open, setOpen] = useState(true);
       const [count, setCount] = useState(0);
       return (
         <>
           <input id="name" aria-label="Project name" />
           <button type="button" onClick={() => setCount(count + 1)}>Render {count}</button>
-          <Onboarding open={open} onOpenChange={setOpen} steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input', when: () => count > 0 } }, { id: 'after', title: 'After' }]} reducedMotion />
-          <button type="button" onClick={() => setOpen(false)}>Close tour</button>
+          <Onboarding defaultOpen steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input', when: () => count > 0 } }, { id: 'after', title: 'After' }]} reducedMotion />
         </>
       );
     }
@@ -625,16 +623,65 @@ describe('Onboarding steps that wait for the target', () => {
     const field = screen.getByRole('textbox', { name: 'Project name' });
     const inputs = () => add.mock.calls.filter(([type], at) => type === 'input' && add.mock.contexts[at] === field).length;
     expect(inputs()).toBe(1);
-    // The latest when is read when the event comes.
     fireEvent.input(field, { target: { value: 'a' } });
+    await passed();
     expect(dialog()).toHaveAccessibleName('Name it');
     fireEvent.click(screen.getByRole('button', { name: 'Render 0' }));
     expect(inputs()).toBe(1);
+    // The latest when is read when the event comes.
+    fireEvent.input(field, { target: { value: 'b' } });
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+    add.mockRestore();
+  });
+
+  it('drops the listener when the tour closes', async () => {
+    const remove = vi.spyOn(HTMLElement.prototype, 'removeEventListener');
+    function Tour() {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          <input id="name" aria-label="Project name" />
+          <Onboarding open={open} onOpenChange={setOpen} steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input' } }, { id: 'after', title: 'After' }]} reducedMotion />
+          <button type="button" onClick={() => setOpen(false)}>Close tour</button>
+        </>
+      );
+    }
+    render(<Tour />);
+    await screen.findByRole('dialog', { name: 'Name it' });
+    const field = screen.getByRole('textbox', { name: 'Project name' });
+    const removed = () => remove.mock.calls.filter(([type], at) => type === 'input' && remove.mock.contexts[at] === field).length;
+    expect(removed()).toBe(0);
     fireEvent.click(screen.getByRole('button', { name: 'Close tour' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-    fireEvent.input(field, { target: { value: 'b' } });
-    expect(screen.queryByRole('dialog')).toBeNull();
-    add.mockRestore();
+    expect(removed()).toBe(1);
+    remove.mockRestore();
+  });
+
+  it('moves the listener to a target the app replaced along with the step\'s placement', async () => {
+    function Tour() {
+      const [version, setVersion] = useState(0);
+      return (
+        <>
+          <input key={version} id="name" aria-label="Project name" />
+          <button type="button" onClick={() => setVersion(1)}>Replace</button>
+          <Onboarding defaultOpen steps={[{ id: 'name', target: '#name', title: 'Name it', placement: version === 0 ? 'bottom' : 'top', advanceOn: { event: 'input' } }, { id: 'after', title: 'After' }]} reducedMotion />
+        </>
+      );
+    }
+    render(<Tour />);
+    await screen.findByRole('dialog', { name: 'Name it' });
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    fireEvent.input(screen.getByRole('textbox', { name: 'Project name' }), { target: { value: 'a' } });
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('keeps Next on a step with advanceOn but no target, which has nothing to act on', async () => {
+    render(<Onboarding steps={[{ id: 'intro', title: 'Intro', advanceOn: { event: 'input' } }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion />);
+    await screen.findByRole('dialog', { name: 'Intro' });
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('After');
   });
 });
 
@@ -2056,6 +2103,17 @@ describe('Onboarding with remind', () => {
     render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
     expect(await screen.findByRole('dialog')).toBeInTheDocument();
     kept.remove();
+  });
+
+  it("opens once a library's modal dialog leaves the page without a close event or a focus change", async () => {
+    const modal = document.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.append(modal);
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await settled();
+    expect(layer()).toBeNull();
+    act(() => modal.remove());
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
   });
 
   it('does not open once for has passed or after the person declined', async () => {

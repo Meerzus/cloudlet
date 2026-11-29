@@ -493,11 +493,21 @@ export function OnboardingChecklist({
   // the state flips. Leaving shrinks back into the corner; the layer goes once the leave has run, and
   // focus inside goes back where it came from. Showing again during the leave turns it around.
   const leaveTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // An uncontrolled panel and task start over with the next show.
+  const startOver = () => {
+    if (!latest.current.expandedControlled) setOwnExpanded(latest.current.defaultExpanded);
+    if (!latest.current.activeControlled) setOwnActive(null);
+  };
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) return;
     if (showing) {
-      clearTimeout(leaveTimer.current);
+      // Shown again during the leave: the leave turns around, and the new show still starts over.
+      if (leaveTimer.current !== undefined) {
+        clearTimeout(leaveTimer.current);
+        leaveTimer.current = undefined;
+        startOver();
+      }
       if (element.dataset.state === 'enter') void element.offsetWidth;
       element.dataset.state = 'open';
       return;
@@ -513,10 +523,9 @@ export function OnboardingChecklist({
     clearTimeout(leaveTimer.current);
     leaveTimer.current = setTimeout(
       () => {
+        leaveTimer.current = undefined;
         setExiting(false);
-        // An uncontrolled panel and task start over with the next show.
-        if (!latest.current.expandedControlled) setOwnExpanded(latest.current.defaultExpanded);
-        if (!latest.current.activeControlled) setOwnActive(null);
+        startOver();
       },
       still.current ? MOTION.reduced : Math.max(SHRINK.duration, FADE),
     );

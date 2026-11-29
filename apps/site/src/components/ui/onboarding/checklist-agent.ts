@@ -253,7 +253,11 @@ export function useOnboardingChecklistAgent<Props extends OnboardingChecklistPro
             if (entry.active !== null) state.writeActive(null);
             state.writeExpanded(true);
           },
-          took: (now) => (now.expanded ? null : texts.notExpanded(now.label)),
+          took: (now) => {
+            if (!now.expanded) return texts.notExpanded(now.label);
+            // The app opened the list but kept its task shown: the show did not end.
+            return entry.active !== null && now.active !== null ? texts.notHidden(now.label, now.active) : null;
+          },
         };
       }
       if (action === 'collapse') {
@@ -374,6 +378,15 @@ export function useOnboardingChecklistAgent<Props extends OnboardingChecklistPro
       recordWritten();
     });
   }, [watched]);
+  // Done tasks held here are written as the checklist writes its own: the first list too (`defaultDone`
+  // with no record yet), not only the tasks done later.
+  useEffect(() => {
+    if (!agent || done !== undefined || storageKey === undefined) return;
+    const store = localStore();
+    const record = readChecklistRecord(store, storageKey);
+    if (sameIds(record?.done ?? EMPTY, ownDone)) return;
+    writeChecklistRecord(store, storageKey, withDone(record, ownDone));
+  }, [agent, ownDone, done, storageKey]);
   // Unmounted (or, under StrictMode, about to mount again): a step in flight finds no checklist.
   useLayoutEffect(() => () => { committed.current = null; }, []);
 

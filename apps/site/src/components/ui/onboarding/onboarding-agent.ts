@@ -492,7 +492,9 @@ const sameActions = (a: readonly string[], b: readonly string[]) => a.length ===
 /** Same reminders; before the tour has ever shown (no `endsAt`) the time it was first read stands. */
 const sameRemind = (a: OnboardingEntryRemind | null, b: OnboardingEntryRemind | null) =>
   a === b || (a !== null && b !== null && a.dismissed === b.dismissed && a.endsAt === b.endsAt && (a.nextAt === b.nextAt || a.endsAt === null));
-const iso = (time: number | null) => (time === null ? null : new Date(time).toISOString());
+/** The latest time a `Date` holds; a schedule past it (`for: 1e16`) reads as that day rather than throwing. */
+const LATEST = 8.64e15;
+const iso = (time: number | null) => (time === null ? null : new Date(Math.min(time, LATEST)).toISOString());
 
 /** What a step answers with: where the tour stands after it. */
 const standing = (entry: OnboardingEntry): AgentValueShape => freeze({ open: entry.open, step: entry.step });
@@ -804,6 +806,15 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
   const [, recordWritten] = useReducer((count: number) => count + 1, 0);
   const watched = agent && remind !== undefined ? storageKey : undefined;
   useEffect(() => (watched === undefined ? undefined : watchRecord(watched, recordWritten)), [watched]);
+  // Time passes without a write: a return to the tab, when the tour checks its reminder, reads `remind` anew too.
+  useEffect(() => {
+    if (watched === undefined) return undefined;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') recordWritten();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [watched]);
   // Reminders: due at mount, the tour simply starts open (no `onOpenChange`, as `defaultOpen`); later
   // it opens as the app would open it, and starts over at the first step. Either way the tour opened
   // itself, so the agent hears it from `system`.

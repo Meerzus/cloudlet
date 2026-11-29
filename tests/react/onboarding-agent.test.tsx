@@ -528,6 +528,27 @@ describe('useOnboardingAgent with remind', () => {
     expect((await run(agent, 'start')).ok).toBe(true);
   });
 
+  it('drops the next show when the reminders end while the person is away, read on their return', async () => {
+    seed({ firstShownAt: T0 - 6 * DAY, lastShownAt: T0 - HOUR, outcome: 'skipped', finishedAt: T0 - HOUR });
+    const agent = createAgent();
+    render(<RemindTour agent={agent} />);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(remindOf(agent)?.nextAt).toBe(at(T0 + 5 * HOUR));
+    comeBack(T0 + 2 * DAY);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(entry(agent)?.remind).toEqual({ nextAt: null, endsAt: at(T0 + DAY), dismissed: false });
+  });
+
+  it('reads reminders that end past the latest date a Date holds as that date, without throwing', async () => {
+    seed({ firstShownAt: T0, lastShownAt: T0, outcome: 'skipped', finishedAt: T0 });
+    const agent = createAgent();
+    render(<RemindTour agent={agent} remind={{ every: '6h', for: 1e16 }} />);
+    await settled();
+    expect(remindOf(agent)).toEqual({ nextAt: at(T0 + 6 * HOUR), endsAt: '+275760-09-13T00:00:00.000Z', dismissed: false });
+  });
+
   it('leaves the reminders to the tour without an agent: onOpenChange(true) comes once', async () => {
     const onOpenChange = vi.fn<(open: boolean) => void>();
     render(<Tour agent={null} defaultOpen storageKey="tour" remind={REMIND} onOpenChange={onOpenChange} />);

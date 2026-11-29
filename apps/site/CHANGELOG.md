@@ -233,6 +233,17 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   outcome the beat wrote to its record goes, so a `defaultOpen` checklist shows again on the next
   visit. A step with `advanceOn` in a tour whose controlled `step` the app keeps where it is asks
   again on the next event instead of never again. The registry item carries both changes.
+- A tour step with `advanceOn` but no target keeps Next: it had nothing to act on, so the tour could
+  not go on. A step whose target the app replaces along with its `placement` or the tour's `overlay`
+  goes on by the event on the new target, not the old one. A reminder put off by a library's
+  `aria-modal` dialog opens once that dialog leaves the page, even without a `close` event or a focus
+  change. The checklist's panel is capped at the viewport and scrolls a long list inside it, and a
+  checklist shown again during its leave starts over with `defaultExpanded` and no task, as every new
+  show does. Through the agent adapters, `expand` fails when the app opens the list but keeps its task
+  shown, a checklist's `defaultDone` is written to its record as the checklist alone writes it, the
+  tour's `remind` is read again when the person comes back to the tab, so `nextAt` turns `null` once
+  the reminders have ended, and reminders that end past the latest date a `Date` holds read as that
+  date instead of throwing. The registry item carries the changes.
 
 ## 2026-11-25
 

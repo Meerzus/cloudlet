@@ -157,6 +157,18 @@ describe('useOnboardingChecklistAgent', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
+  it('fails expand when the app opens the list but keeps its task shown', async () => {
+    const agent = createAgent();
+    function KeepsShow() {
+      const [expanded, setExpanded] = useState(false);
+      const checklist = useOnboardingChecklistAgent(agent, { steps: STEPS, reducedMotion: true, open: true, expanded, onExpandedChange: setExpanded, active: 'invite' });
+      return <Page><OnboardingChecklist {...checklist} /></Page>;
+    }
+    render(<KeepsShow />);
+    await waitFor(() => expect(entry(agent)).toMatchObject({ active: 'invite' }));
+    expect(await errorOf(agent, 'expand')).toBe('The app did not end the show: "Checklist" still shows task "invite".');
+  });
+
   it('marks nothing itself: the person acting on the target does, and the record follows', async () => {
     const agent = createAgent();
     const changes = recorder(agent);
@@ -283,6 +295,16 @@ describe('useOnboardingChecklistAgent', () => {
     expect(entry(agent)).toMatchObject({ done: 2 });
     expect(changes).toEqual([change('done', 2, 1, 'app')]);
     expect(pill()).toHaveAccessibleName('Get started, 2 of 3 done');
+  });
+
+  it('writes the done tasks it starts with to the record, as the checklist does', async () => {
+    const { unmount } = render(<Checklist agent={createAgent()} defaultOpen storageKey={KEY} defaultDone={['create']} />);
+    await waitFor(() => expect(layer()).not.toBeNull());
+    expect(JSON.parse(localStorage.getItem(KEY) ?? 'null')).toMatchObject({ done: ['create'] });
+    unmount();
+    const agent = createAgent();
+    render(<Checklist agent={agent} defaultOpen storageKey={KEY} />);
+    expect(entry(agent)).toMatchObject({ done: 1 });
   });
 
   it('keeps a finished defaultOpen checklist closed, as the checklist does', () => {

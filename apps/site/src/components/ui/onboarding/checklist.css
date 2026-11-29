@@ -129,6 +129,11 @@
 .onboarding-checklist-panel {
   box-sizing: border-box;
   width: min(var(--onboarding-checklist-width), calc(100vw - 2 * var(--onboarding-checklist-offset) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  /* A long list on a short screen scrolls inside the panel rather than running off the screen. */
+  max-height: calc(100vh - 2 * var(--onboarding-checklist-offset) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - 2 * var(--onboarding-checklist-offset) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 12px 8px 8px;
   outline: none;
 }

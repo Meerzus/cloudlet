@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { useState } from 'react';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -279,6 +281,28 @@ describe('OnboardingChecklist', () => {
     expect(layer()).toBeNull();
     expect(onFinish).not.toHaveBeenCalled();
     expect(onOpenChange).not.toHaveBeenCalled();
+  });
+
+  it('starts a show asked for during the leave over: the default panel and no task', () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const { rerender } = render(<Checklist open />);
+    fireEvent.click(pill());
+    expect(pill()).toHaveAttribute('aria-expanded', 'true');
+    rerender(<Checklist open={false} />);
+    expect(layer()).toHaveAttribute('data-state', 'leaving');
+    rerender(<Checklist open />);
+    expect(layer()).toHaveAttribute('data-state', 'open');
+    expect(pill()).toHaveAttribute('aria-expanded', 'false');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(layer()).toHaveAttribute('data-state', 'open');
+  });
+
+  it('caps the panel at the viewport and scrolls a long list inside it', () => {
+    const css = readFileSync(resolve(process.cwd(), 'apps/site/src/components/ui/onboarding/checklist.css'), 'utf8');
+    // The panel's own rule, not one it shares with the pill.
+    const rule = /\}\s*\.onboarding-checklist-panel \{([^}]*)\}/.exec(css)?.[1] ?? '';
+    expect(rule).toMatch(/max-height: calc\(100dvh - 2 \* var\(--onboarding-checklist-offset\)/);
+    expect(rule).toMatch(/overflow-y: auto;/);
   });
 
   it('reports a pressed task through onActiveChange; a done task does nothing', () => {
