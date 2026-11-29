@@ -177,6 +177,21 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   press on the target), the "Don't show again" checkbox and the wait for a target are as before; →
   and Done complete the tour, ← does nothing. Tours of two or more steps are unchanged. The registry
   item carries the change.
+- The checklist itself, `OnboardingChecklist` in the item's new `checklist.tsx` and `checklist.css`:
+  a dark pill in a corner of the screen with a progress ring, "Get started" and "2/5" grows into a
+  panel with the list of tasks, Collapse and Dismiss, and folds back into the same shape on the
+  tour's springs, picking a quick second press up where it is; the rows appear one after another, a
+  done task's check draws as a line, the count and the caption change through a blur and the ring
+  fills. Progress comes from a controlled `done` or, with `storageKey`, from the checklist's own
+  record; when every task is done the caption turns to "All set", the panel opens with every check,
+  folds back and the checklist leaves, and Dismiss puts it away at once (`onFinish` says which); one
+  that finished does not come back with `defaultOpen`, while an explicit `open` shows it. `open`,
+  `expanded`, `active` and `done` are each controlled or not; `position` takes the four corners. The
+  pill is a button with `aria-expanded` and the progress in its name, Esc and Collapse fold the panel
+  and return focus to it, a done task stays in the list with `aria-disabled` and "done", and a live
+  region speaks each task getting done and "All set"; reduced motion swaps the pill and the panel with
+  a short fade. Pressing a task only reports it so far. The tour's file exports its motion numbers
+  and three helpers the checklist shares. The checklist is not in the registry item yet.
 
 ## 2026-11-25
 

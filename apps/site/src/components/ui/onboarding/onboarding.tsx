@@ -206,8 +206,8 @@ export interface OnboardingProps {
 
 // --- Motion ---------------------------------------------------------------------------------------
 
-/** The Island's motion numbers: its shape springs, the slide, the header's blur swap and the reduced fade. */
-const MOTION = {
+/** The Island's motion numbers: its shape springs, the slide, the header's blur swap and the reduced fade. Shared with the checklist. */
+export const MOTION = {
   shapeOpen: { stiffness: 900, damping: 60, mass: 2 } satisfies SpringConfig,
   shapeClose: { stiffness: 900, damping: 45, mass: 1 } satisfies SpringConfig,
   slide: { stiffness: 1200, damping: 60, mass: 1 } satisfies SpringConfig,
@@ -810,8 +810,8 @@ class Stage {
 
 // --- State ----------------------------------------------------------------------------------------
 
-/** A value the app may control; without control the component keeps its own. */
-function useControllable<T>(controlled: T | undefined, initial: T, onChange?: (value: T) => void) {
+/** A value the app may control; without control the component keeps its own. Shared with the checklist. */
+export function useControllable<T>(controlled: T | undefined, initial: T, onChange?: (value: T) => void) {
   const [own, setOwn] = useState(initial);
   const isControlled = controlled !== undefined;
   const value = isControlled ? controlled : own;
@@ -822,8 +822,8 @@ function useControllable<T>(controlled: T | undefined, initial: T, onChange?: (v
   return [value, set, setOwn] as const;
 }
 
-/** Reduced motion: the system, the property or a `data-reduced-motion` ancestor; any of them stills the tour. */
-function prefersStill(root: Element | null, property: boolean): boolean {
+/** Reduced motion: the system, the property or a `data-reduced-motion` ancestor; any of them stills the tour (and the checklist). */
+export function prefersStill(root: Element | null, property: boolean): boolean {
   if (property) return true;
   if (typeof window === 'undefined') return true;
   if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return true;
@@ -853,8 +853,8 @@ function pressedOutside(root: Element, press: Press | null): Element | null {
   return control && canFocus(control) ? control : null;
 }
 
-/** An inert copy of the text for the blur swap: no ids or names, hidden from assistive tech. */
-function snapshot(text: HTMLElement): HTMLElement {
+/** An inert copy of the text for the blur swap: no ids or names, hidden from assistive tech. Shared with the checklist. */
+export function snapshot(text: HTMLElement): HTMLElement {
   const copy = text.cloneNode(true) as HTMLElement;
   for (const node of [copy, ...Array.from(copy.querySelectorAll('*'))]) {
     node.removeAttribute('id');
