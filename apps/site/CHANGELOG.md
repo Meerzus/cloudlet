@@ -34,6 +34,9 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   five matching sections of a page, so a page that only mentions a word often no longer pushes the
   page about it out of the results: "agent" finds Agents, `createAgent` and `toasterAgent` at the
   top.
+- On the narrowest phones (320 px) the kit's page no longer scrolls sideways: the install switch
+  keeps its four components in one row, and the onboarding item's address and import path wrap
+  inside their cards instead of stretching them.
 
 ### Toaster
 
