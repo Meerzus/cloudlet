@@ -185,15 +185,27 @@ try {
   assert((await readFile(join(consumer, 'components/ui/onboarding/spring-channel.ts'), 'utf8')).includes("from '@/lib/spring'"));
   assert((await readFile(join(consumer, 'lib/spring.ts'), 'utf8')).includes('export function springRetarget'));
   report.checks.onboardingInstalledWithoutDependencies = 'passed';
-  // The picker, the palette and the tour bring their agent bridge adapters. The adapters mirror the bridge's protocol instead of
+  // The checklist came with the same item: its component imports its own CSS, the tour and the
+  // consumer's lib alias, never an adapter; the tour does not import the checklist.
+  const installedChecklist = await readFile(join(consumer, 'components/ui/onboarding/checklist.tsx'), 'utf8');
+  await readFile(join(consumer, 'components/ui/onboarding/checklist.css'), 'utf8');
+  assert(installedChecklist.startsWith("'use client'"));
+  assert(installedChecklist.includes("import './checklist.css';"));
+  assert(installedChecklist.includes("from './onboarding'"));
+  assert(installedChecklist.includes("from '@/lib/spring'"));
+  assert(!/-agent['"]/.test(installedChecklist));
+  assert(!installedTour.includes('./checklist'));
+  report.checks.onboardingChecklistInstalled = 'passed';
+  // The picker, the palette, the tour and the checklist bring their agent bridge adapters. The adapters mirror the bridge's protocol instead of
   // importing @cloudlet/agent, so the consumer has no such package and still typechecks
   // (tsconfig includes every installed file, the adapters among them).
-  const installedAdapters = await Promise.all(['color-picker/color-picker-agent.ts', 'color-palette/color-palette-agent.ts', 'onboarding/onboarding-agent.ts'].map((file) => readFile(join(consumer, 'components/ui', file), 'utf8')));
+  const installedAdapters = await Promise.all(['color-picker/color-picker-agent.ts', 'color-palette/color-palette-agent.ts', 'onboarding/onboarding-agent.ts', 'onboarding/checklist-agent.ts'].map((file) => readFile(join(consumer, 'components/ui', file), 'utf8')));
   for (const adapter of installedAdapters) {
     assert(adapter.startsWith("'use client'"));
     assert(!/^(?:import|export) [^'"]*?from ['"]@cloudlet\/agent/m.test(adapter));
   }
   assert(installedAdapters[1].includes("from '@/components/ui/color-picker/color-picker-agent'"));
+  assert(installedAdapters[3].includes("from './onboarding-agent'"));
   assert(!(await readJSON(join(consumer, 'package.json'))).dependencies['@cloudlet/agent']);
   await assert.rejects(realpath(join(consumer, 'node_modules/@cloudlet/agent')));
   await run('npm', ['run', 'typecheck'], consumer, 'consumer-types-without-bridge');
@@ -412,7 +424,7 @@ try {
       // The bridge route: the installed adapters put the picker and the palette into the snapshot of
       // the bridge installed from its archive, and steps through the bridge change what they show.
       await page.goto(`${baseURL}/bridge`);
-      await page.waitForFunction(() => window.cloudletAgent?.snapshot().length === 3);
+      await page.waitForFunction(() => window.cloudletAgent?.snapshot().length === 4);
       const bridgeSnapshot = await page.evaluate(() => {
         const changes = [];
         window.cloudletAgent.subscribe((batch) => { changes.push(...batch); });
@@ -461,9 +473,58 @@ try {
       assert.deepEqual(tourAfter.actions, ['next', 'go', 'close']);
       assert(tourAfter.changes.length > 0 && tourAfter.changes.every((change) => change.ref === 'onboarding' && change.source === 'agent'), JSON.stringify(tourAfter.changes));
       assert(tourAfter.changes.some((change) => change.key === 'open' && change.value === true));
+      // The checklist through its adapter: its record in the snapshot (open on its own, folded, nothing
+      // done), `expand` through `act` opens the panel on the page, and the bridge hears it from `agent`.
+      const checklistEntry = await page.evaluate(() => {
+        const entry = window.cloudletAgent.snapshot().find((item) => item.ref === 'checklist');
+        return entry && { ...entry, actions: [...entry.actions], tasks: entry.tasks.map((task) => ({ ...task })) };
+      });
+      assert.deepEqual(checklistEntry, {
+        ref: 'checklist', component: 'onboarding-checklist', actions: ['expand', 'show'], label: 'Bridge checklist', open: true, expanded: false, active: null, done: 0, total: 2,
+        tasks: [{ id: 'colors', task: 'Pick your colors', title: 'Your colors', body: null, done: false }, { id: 'read', task: 'Read the basics', title: 'Read the basics', body: 'Done marks it.', done: false }],
+      });
+      const changesBeforeChecklist = await page.evaluate(() => window.registryBridgeChanges.length);
+      const checklistStep = await page.evaluate(() => window.cloudletAgent.act({ steps: [{ ref: 'checklist', action: 'expand' }] }));
+      assert.deepEqual(checklistStep, { ok: true, steps: [{ step: 0, ref: 'checklist', result: { expanded: true, active: null, done: 0 } }] });
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
+      const checklistChanges = await page.evaluate((from) => window.registryBridgeChanges.slice(from).filter((change) => change.ref === 'checklist').map(({ ref, key, value, previous, source }) => ({ ref, key, value, previous, source })), changesBeforeChecklist);
+      assert.deepEqual(checklistChanges, [{ ref: 'checklist', key: 'expanded', value: true, previous: false, source: 'agent' }]);
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-bridge.png`), fullPage: true });
-      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter }, onboarding: { colors: tourColors, finish: 'skipped notes', acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' } } });
+      // The installed checklist (registry/consumer/app/onboarding-checklist-demo.tsx): the pill grows
+      // into the list, a press on a task folds it and rings the task's target with the page live, a
+      // press on the target marks it ("1/2"), and after a reload the record keeps it done.
+      await page.goto(baseURL);
+      const checklistPill = page.getByRole('button', { name: 'Get started, 0 of 2 done', exact: true });
+      await checklistPill.waitFor();
+      assert.equal(await page.locator('.onboarding-checklist-count').textContent(), '0/2');
+      await checklistPill.click();
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
+      const checklistPanel = page.getByRole('region', { name: 'Get started', exact: true });
+      await checklistPanel.getByRole('button', { name: 'Create a project', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Create a project', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'false');
+      await settleTour('[data-checklist="create"]');
+      await page.screenshot({ path: resolve(evidencePath, `${name}-checklist-show.png`) });
+      await page.locator('[data-checklist="create"]').click();
+      await page.locator('.onboarding').waitFor({ state: 'detached' });
+      await page.getByRole('button', { name: 'Get started, 1 of 2 done', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-count')?.textContent === '1/2');
+      assert.equal(await page.locator('[data-registry-checklist-projects]').textContent(), '1');
+      await page.reload();
+      const reloadedPill = page.getByRole('button', { name: 'Get started, 1 of 2 done', exact: true });
+      await reloadedPill.waitFor();
+      assert.equal(await page.locator('.onboarding-checklist-count').textContent(), '1/2');
+      await reloadedPill.click();
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
+      // Chromium puts a space before the visually hidden ", done"; the other engines do not.
+      const doneTask = checklistPanel.getByRole('button', { name: /^Create a project ?, done$/ });
+      assert.equal(await doneTask.getAttribute('aria-disabled'), 'true');
+      assert.equal(await checklistPanel.getByRole('button', { name: 'Read the basics', exact: true }).getAttribute('aria-disabled'), null);
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist').getAnimations({ subtree: true }).every((animation) => animation.playState !== 'running'));
+      assert.deepEqual(errors, []);
+      await page.screenshot({ path: resolve(evidencePath, `${name}-checklist.png`) });
+      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter, checklistEntry, checklistStep, checklistChanges }, onboarding: { colors: tourColors, finish: 'skipped notes', acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' }, checklist: { marked: '1/2', afterReload: '1/2' } } });
       await page.close();
     } finally { await browser.close(); }
   }
@@ -474,6 +535,8 @@ try {
   report.checks.onboardingInBrowsers = 'passed';
   report.checks.onboardingAcrossPages = 'passed';
   report.checks.onboardingAdapterOnBridgeInBrowsers = 'passed';
+  report.checks.onboardingChecklistInBrowsers = 'passed';
+  report.checks.onboardingChecklistAdapterOnBridgeInBrowsers = 'passed';
   await cp(join(consumer, 'package-lock.json'), resolve(evidencePath, 'installed-package-lock.json'));
   await cp(join(consumer, 'package.json'), resolve(evidencePath, 'installed-package.json'));
   await cp(join(consumer, 'components'), resolve(evidencePath, 'installed-components'), { recursive: true });

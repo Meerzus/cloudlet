@@ -81,26 +81,37 @@ const paletteAdapter = palette.files[2];
 assert(paletteAdapter.content.startsWith("'use client';"));
 assertImports(paletteAdapter, ['react', '@/components/ui/color-picker/color-picker-agent', '@/components/ui/color-picker/color', './color-palette']);
 assert(palette.files[1].content.includes('var(--ring'));
-// The tour ships the site's own files. Its component files may import React, react-dom (the portal),
-// lib/spring, their siblings and its CSS — not the adapter, so a component that imports it fails the
-// build. The adapter may import React, react-dom (flushSync), ./geometry, ./storage and types from the
-// component; neither reaches for @cloudlet/agent or the color picker.
+// The tour and the checklist ship the site's own files. The tour's files may import React, react-dom
+// (the portal), lib/spring, their siblings and its CSS; the checklist may import the same and the tour
+// (it shows a task with a one-step Onboarding) and its own CSS — neither imports an adapter, so a
+// component that does fails the build. The tour's adapter may import React, react-dom (flushSync),
+// ./geometry, ./storage and types from the tour; the checklist's adapter may import React, types from
+// the checklist, the tour's adapter (the bridge plumbing both share) and ./storage. None reaches for
+// @cloudlet/agent or the color picker.
 const onboarding = await readJSON('registry/r/onboarding.json');
 assert(validateItem(onboarding), JSON.stringify(validateItem.errors));
-assert.deepEqual(onboarding.files.map((file) => [file.path.split('/').pop(), file.type]), [['onboarding.tsx', 'registry:ui'], ['onboarding.css', 'registry:ui'], ['geometry.ts', 'registry:ui'], ['spring-channel.ts', 'registry:ui'], ['storage.ts', 'registry:ui'], ['onboarding-agent.ts', 'registry:ui'], ['spring.ts', 'registry:lib']]);
+assert.deepEqual(onboarding.files.map((file) => [file.path.split('/').pop(), file.type]), [['onboarding.tsx', 'registry:ui'], ['onboarding.css', 'registry:ui'], ['geometry.ts', 'registry:ui'], ['spring-channel.ts', 'registry:ui'], ['storage.ts', 'registry:ui'], ['checklist.tsx', 'registry:ui'], ['checklist.css', 'registry:ui'], ['onboarding-agent.ts', 'registry:ui'], ['checklist-agent.ts', 'registry:ui'], ['spring.ts', 'registry:lib']]);
 assert.equal(onboarding.dependencies, undefined);
 assert.equal(onboarding.registryDependencies, undefined);
-const tour = onboarding.files[0].content;
+const onboardingFile = (name) => onboarding.files.find((file) => file.path.endsWith(`/${name}`));
+const tour = onboardingFile('onboarding.tsx').content;
 assert(tour.startsWith("'use client';"));
 assert(tour.includes("import './onboarding.css';"));
-const onboardingAdapter = onboarding.files[5];
+const checklist = onboardingFile('checklist.tsx');
+assert(checklist.content.startsWith("'use client';"));
+assert(checklist.content.includes("import './checklist.css';"));
+assertImports(checklist, ['react', 'react-dom', '@/lib/spring', './geometry', './onboarding', './spring-channel', './storage', './checklist.css']);
+const onboardingAdapter = onboardingFile('onboarding-agent.ts');
 assert(onboardingAdapter.content.startsWith("'use client';"));
 assertImports(onboardingAdapter, ['react', 'react-dom', './geometry', './onboarding', './storage']);
-for (const file of onboarding.files.filter((entry) => !entry.path.endsWith('.css') && entry !== onboardingAdapter && !entry.path.endsWith('/lib/spring.ts'))) {
+const checklistAdapter = onboardingFile('checklist-agent.ts');
+assert(checklistAdapter.content.startsWith("'use client';"));
+assertImports(checklistAdapter, ['react', 'react-dom', './checklist', './onboarding-agent', './storage']);
+for (const file of ['onboarding.tsx', 'geometry.ts', 'spring-channel.ts', 'storage.ts'].map(onboardingFile)) {
   assertImports(file, ['react', 'react-dom', '@/lib/spring', './geometry', './spring-channel', './storage', './onboarding.css']);
 }
 assert(onboarding.files.every((file) => !/color-picker/.test(importsOf(file).join(' '))));
-assert(onboarding.files[1].content.includes('var(--ring'));
+assert(onboardingFile('onboarding.css').content.includes('var(--ring'));
 // The catalog lists items without their source: the CLI reads `content` from `/r/<item>.json`, and the
 // shadcn registry index rejects a catalog whose files carry `content`.
 const catalog = { ...source, items: [item, picker, palette, onboarding].map((entry) => ({ ...entry, files: entry.files.map(({ content, ...file }) => file) })) };
@@ -118,7 +129,7 @@ const evidence = {
     `https://ui.shadcn.com/schema/${name}.json`,
     createHash('sha256').update(await readFile(resolve(root, `registry/schema/${name}.json`))).digest('hex'),
   ]))),
-  checks: { officialCatalogSchema: 'passed', officialItemSchema: 'passed', shadcnBuild: 'passed', clientDirective: 'passed', publicRuntimeOnly: 'passed', explicitCssImports: 'passed', colorPickerFiles: 'passed', colorPickerImports: 'passed', colorPaletteFiles: 'passed', colorPaletteImports: 'passed', colorPickerAdapterImports: 'passed', colorPaletteAdapterImports: 'passed', onboardingFiles: 'passed', onboardingImports: 'passed', onboardingAdapterImports: 'passed', noAgentPackageImports: 'passed' },
+  checks: { officialCatalogSchema: 'passed', officialItemSchema: 'passed', shadcnBuild: 'passed', clientDirective: 'passed', publicRuntimeOnly: 'passed', explicitCssImports: 'passed', colorPickerFiles: 'passed', colorPickerImports: 'passed', colorPaletteFiles: 'passed', colorPaletteImports: 'passed', colorPickerAdapterImports: 'passed', colorPaletteAdapterImports: 'passed', onboardingFiles: 'passed', onboardingImports: 'passed', onboardingAdapterImports: 'passed', onboardingChecklistImports: 'passed', onboardingChecklistAdapterImports: 'passed', noAgentPackageImports: 'passed' },
 };
 await mkdir(resolve(root, 'artifacts/integration/registry'), { recursive: true });
 await writeFile(resolve(root, 'artifacts/integration/registry/build.json'), JSON.stringify(evidence, null, 2) + '\n');

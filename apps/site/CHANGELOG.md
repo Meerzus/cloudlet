@@ -212,6 +212,12 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   changed them (the person, the agent, the app, or the checklist itself for the "All set" beat). The
   tour's adapter exports the bridge plumbing both share; the registry item carries that change, the
   checklist's adapter is not in it yet.
+- `npx shadcn add @cloudlet/onboarding` now installs the checklist too: `checklist.tsx`,
+  `checklist.css` and `checklist-agent.ts` join the item next to the tour, still with no dependencies.
+  The registry's build checks that the checklist imports only React, `lib/spring`, the tour and its
+  sibling files, and never an adapter; a clean Next.js app installs the item, marks a task by pressing
+  its target and finds it done after a reload in Chromium, Firefox and WebKit, and its bridge snapshot
+  carries the checklist's record.
 
 ## 2026-11-25
 

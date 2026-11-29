@@ -87,7 +87,7 @@
       "$schema": "https://ui.shadcn.com/schema/registry-item.json",
       "name": "onboarding",
       "title": "Cloudlet Onboarding",
-      "description": "A product tour: the page dims around a cutout that morphs from target to target on interruptible springs, with a dark pill beside it carrying the step's title, text, count and Back, Next, Done and Skip. Arrow keys, Esc, focus that returns where it was, and storageKey to show a tour once. No dependencies.",
+      "description": "A product tour: the page dims around a cutout that morphs from target to target on interruptible springs, with a dark pill beside it carrying the step's title, text, count and Back, Next, Done and Skip. Arrow keys, Esc, focus that returns where it was, and storageKey to show a tour once. OnboardingChecklist turns the same steps into a \"Get started\" pill that grows into a list of tasks: a task shows its element and acting on it marks it done, and progress stays under its own storageKey. No dependencies.",
       "files": [
         {
           "path": "apps/site/src/components/ui/onboarding/onboarding.tsx",
@@ -110,7 +110,19 @@
           "type": "registry:ui"
         },
         {
+          "path": "apps/site/src/components/ui/onboarding/checklist.tsx",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/checklist.css",
+          "type": "registry:ui"
+        },
+        {
           "path": "apps/site/src/components/ui/onboarding/onboarding-agent.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/checklist-agent.ts",
           "type": "registry:ui"
         },
         {
@@ -118,7 +130,7 @@
           "type": "registry:lib"
         }
       ],
-      "docs": "Import Onboarding from components/ui/onboarding/onboarding; it imports its own onboarding.css. steps take an id, a target (a CSS selector, a ref or a function returning the element), a title and an optional body; open/onOpenChange and step/onStepChange control it, onFinish hears completed or skipped, storageKey remembers a finished defaultOpen tour in localStorage. The pill is dark in both themes and reads its colors from --onboarding-* variables; the shadcn token --ring colors the ring when overlay=\"none\". The tour renders in a portal in body (the top layer where popover is supported), so .dark and data-reduced-motion count on body or html. onboarding-agent.ts (useOnboardingAgent) connects the tour to the Cloudlet agent bridge and costs nothing until you import it.",
+      "docs": "Import Onboarding from components/ui/onboarding/onboarding; it imports its own onboarding.css. steps take an id, a target (a CSS selector, a ref or a function returning the element), a title and an optional body; open/onOpenChange and step/onStepChange control it, onFinish hears completed or skipped, storageKey remembers a finished defaultOpen tour in localStorage. The pill is dark in both themes and reads its colors from --onboarding-* variables; the shadcn token --ring colors the ring when overlay=\"none\". The tour renders in a portal in body (the top layer where popover is supported), so .dark and data-reduced-motion count on body or html. OnboardingChecklist from components/ui/onboarding/checklist imports its own checklist.css and takes the same steps (a step's task is its line in the list): pressing a task shows it with a ring on its target, and a press on the target (or the step's advanceOn) marks it done; done/onDoneChange let the app mark tasks, and storageKey keeps its own record, not the tour's. onboarding-agent.ts (useOnboardingAgent) and checklist-agent.ts (useOnboardingChecklistAgent) connect the tour and the checklist to the Cloudlet agent bridge and cost nothing until you import them.",
       "type": "registry:ui"
     }
   ]
