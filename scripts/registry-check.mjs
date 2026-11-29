@@ -420,6 +420,7 @@ try {
       assert.deepEqual({ ...tourEntry, actions: [...tourEntry.actions], steps: tourEntry.steps.map((entry) => ({ ...entry })) }, {
         ref: 'onboarding', component: 'onboarding', actions: ['start'], label: 'Bridge tour', open: false, step: null,
         steps: [{ id: 'colors', title: 'Your colors', body: 'The accent and the palette live here.', waitsForPerson: false }, { id: 'finish', title: 'That is all', body: null, waitsForPerson: false }],
+        remind: null,
       });
       const changesBeforeTour = await page.evaluate(() => window.registryBridgeChanges.length);
       const tourStep = await page.evaluate(() => window.cloudletAgent.act({ steps: [{ ref: 'onboarding', action: 'start' }] }));
