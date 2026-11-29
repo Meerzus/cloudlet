@@ -4,13 +4,18 @@ import { UNCHANGED, getControllerKernel, reject, type ControllerKernel } from '.
 
 // The notification center's side of a controller. Only the `center` entry imports this module, so
 // the root entry and the renderer chunk never carry it. The core keeps one slot for it (`center`
-// on the kernel) and reports each record it admits there; everything the center decides lives
-// here: which records go to it, their wall-clock time and order, the unseen count and the snapshot.
-// A controller without a center leaves the slot empty and runs no line of this module.
+// on the kernel), reports each record it admits there and asks it whether a toast goes to the
+// center; everything the center decides lives here: which records go to it, how long their toast
+// stays, their wall-clock time and order, the unseen count and the snapshot. The core owns where a
+// record lives (the Toaster's `records` or the center's `centerRecords`) and every close, because
+// a record in the center is the same open record with the same handle. A controller without a
+// center leaves the slot empty and runs no line of this module.
 
 const freeze = Object.freeze;
 const EMPTY: readonly never[] = freeze([]);
 const SERVER: NotificationCenterSnapshot<never> = freeze({ open: false, entries: EMPTY, unseen: 0 });
+/** Time on screen of a toast that goes to the center, when its spec gives none. */
+const TOAST_DURATION = 8000;
 
 /** When a record reached the center: its wall-clock time and its place in arrival order. */
 interface Arrival {
@@ -43,17 +48,20 @@ export function createNotificationCenter<Slot>(controller: object): Notification
     admitted(record: RecordState<Slot>) {
       arrivals.set(record, { time: Date.now(), order: ++arrived });
     },
+    // Records admitted before the center connected never reach it.
+    takes: (record: RecordState<Slot>) => arrivals.has(record) && goesToCenter(record as RecordState<unknown>),
+    duration: TOAST_DURATION,
   });
 
-  const entryOf = (record: RecordState<Slot>, arrival: Arrival): NotificationCenterEntry<Slot> => {
+  const entryOf = (record: RecordState<Slot>, arrival: Arrival, toast: boolean): NotificationCenterEntry<Slot> => {
     const operation = record.operation?.getSnapshot() ?? null;
     const group = record.group ?? null;
     const previous = entries.get(record);
     if (previous && previous.kind === record.kind && previous.content === record.content && previous.priority === record.priority
         && previous.occurrences === record.occurrences && previous.operation === operation && previous.action === record.action
-        && previous.toast) return previous;
+        && previous.toast === toast) return previous;
     const entry = freeze({ handle: record.handle, kind: record.kind, content: record.content, priority: record.priority,
-      occurrences: record.occurrences, operation, action: record.action, group, time: arrival.time, toast: true });
+      occurrences: record.occurrences, operation, action: record.action, group, time: arrival.time, toast });
     entries.set(record, entry);
     return entry;
   };
@@ -66,7 +74,12 @@ export function createNotificationCenter<Slot>(controller: object): Notification
     const kept: { readonly entry: NotificationCenterEntry<Slot>; readonly arrival: Arrival }[] = [];
     for (const record of k.records.values()) {
       const arrival = arrivals.get(record);
-      if (arrival && goesToCenter(record as RecordState<unknown>)) kept.push({ entry: entryOf(record, arrival), arrival });
+      if (arrival && goesToCenter(record as RecordState<unknown>)) kept.push({ entry: entryOf(record, arrival, true), arrival });
+    }
+    // A record that has left the Toaster stays in the center whatever its content says now.
+    for (const record of k.centerRecords.values()) {
+      const arrival = arrivals.get(record)!;
+      kept.push({ entry: entryOf(record, arrival, false), arrival });
     }
     kept.sort((a, b) => b.arrival.time - a.arrival.time || b.arrival.order - a.arrival.order);
     const unseen = kept.filter(({ arrival }) => arrival.order > seen).length;

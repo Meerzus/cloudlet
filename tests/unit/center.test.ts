@@ -133,6 +133,8 @@ describe('a controller with a center', () => {
   // Identities differ between controllers; everything else must match.
   const normalize = (value: unknown) => JSON.parse(JSON.stringify(value).replace(/cloudlet-\d+/gu, 'cloudlet'));
 
+  // Only notifications that stay out of the center: those that go to it leave the Toaster in time
+  // (center-lifecycle.test.ts).
   async function run(withCenter: boolean) {
     const { controller, bridge, clock } = harness();
     if (withCenter) createNotificationCenter(controller);
@@ -141,17 +143,17 @@ describe('a controller with a center', () => {
     controller.onEvent((event) => events.push(event));
     controller.subscribe(() => snapshots.push(bridge.getSnapshot()));
     const lease = attach(bridge);
-    const described = admit(controller, { title: 'Described', description: { kind: 'text', text: 'More' } });
+    const described = admit(controller, { title: 'Described', center: false, description: { kind: 'text', text: 'More' } });
     acknowledge(bridge, lease, described);
     const plain = admit(controller, { title: 'Saved' });
     acknowledge(bridge, lease, plain);
-    admit(controller, { title: 'With action', action: command, group: 'g' });
-    admit(controller, { title: 'Flagged', center: true, dedupeKey: 'flag' });
-    controller.show({ title: 'Flagged again', center: true, dedupeKey: 'flag' });
-    const operation = controller.track(Promise.resolve(3), { pending: { title: 'Working' }, success: { title: 'Worked' }, error: { title: 'Failed' } });
+    admit(controller, { title: 'With action', action: command, group: 'g', center: false });
+    admit(controller, { title: 'Flagged', center: false, dedupeKey: 'flag' });
+    controller.show({ title: 'Flagged again', center: false, dedupeKey: 'flag' });
+    const operation = controller.track(Promise.resolve(3), { pending: { title: 'Working' }, success: { title: 'Worked' }, error: { title: 'Failed' }, center: false });
     await operation.result;
     await Promise.resolve();
-    controller.update(plain, { description: { kind: 'text', text: 'Now described' } });
+    controller.update(plain, { title: 'Saved again' });
     clock.advanceBy(7_000);
     controller.dismiss(described);
     clock.advanceBy(60_000);
@@ -160,7 +162,7 @@ describe('a controller with a center', () => {
     return normalize({ events, snapshots });
   }
 
-  it('behaves exactly as one without: the same events and renderer snapshots', async () => {
+  it('behaves exactly as one without for notifications that stay out of it: the same events and renderer snapshots', async () => {
     const [without, withCenter] = [await run(false), await run(true)];
     expect(withCenter).toEqual(without);
     expect((without as { events: unknown[] }).events.length).toBeGreaterThan(10);

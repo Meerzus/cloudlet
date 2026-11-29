@@ -14,6 +14,16 @@
   `unseen` counts them; `subscribe` reports each change. `open`, `close`, `add` and `clear` change
   nothing yet. The Toaster behaves exactly as without a center, and the root entry does not load the
   subpath.
+- With a notification center connected, a toast that goes to the center stays 8 seconds when its
+  spec gives no `duration` (a number or `null` still decides), and an Island that opened by itself
+  no longer holds its time; one the person opened still does. When its time runs out it leaves the
+  Toaster for the center as the same notification: no `closed` event and no `onClose`, the same
+  handle, `toast: false` in the center's snapshot. There `getHandle`, `update` and `dismiss` still
+  work, its operation settles and retries, and an action started before it left still closes it on
+  success or shows its failure; `requestFocus` answers `not-visible`, `clear()` and Clear all leave
+  it alone, `dispose()` closes it, and a `show` with its `dedupeKey` starts a new notification
+  (its `id` is still taken). "Saved" and other toasts that do not go to the center close with
+  `timeout` as before. A controller without a center behaves exactly as it did.
 
 ## 1.4.1 — 2026-11-29
 
