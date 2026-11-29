@@ -210,8 +210,18 @@ const fraction = ({ value, unit }: Token, scale: number): number | null =>
 
 const alphaOf = (entry: Token | null): number | null => (entry === null ? 1 : fraction(entry, 1));
 
-/** Parses a hex, rgb(), hsl() or oklch() color into sRGB; `null` for anything else (var(), names). */
+/** A channel that overflows on the way (`hsl(1e309 100% 50%)`, `1e308turn`) turns NaN: not a color. */
+const finite = (rgba: Rgba | null): Rgba | null => (rgba && [rgba.r, rgba.g, rgba.b, rgba.a].every(Number.isFinite) ? rgba : null);
+
+/**
+ * Parses a hex, rgb(), hsl() or oklch() color into sRGB; `null` for anything else (var(), names) and
+ * for a color whose channels do not come out as finite numbers.
+ */
 export function parseColor(input: string): Rgba | null {
+  return finite(readColor(input));
+}
+
+function readColor(input: string): Rgba | null {
   const text = input.trim();
   const hex = HEX.exec(text);
   if (hex) {
@@ -243,7 +253,8 @@ export function parseColor(input: string): Rgba | null {
   const l = first.unit === '%' || first.unit === '' || first.unit === 'none' ? fraction(first, 1) : null;
   const c = second.unit === '%' ? (second.value / 100) * 0.4 : second.unit === '' || second.unit === 'none' ? Math.max(0, second.value) : null;
   const h = degrees(third);
-  if (l === null || c === null || h === null) return null;
+  // Chroma has no upper bound to clamp to: an infinite one is not a color, not the greyest fallback.
+  if (l === null || c === null || h === null || !Number.isFinite(c)) return null;
   return oklchToRgb({ l, c, h: mod360(h), a });
 }
 
@@ -291,8 +302,10 @@ export function formatColor(rgba: Rgba, format: ColorFormat): string {
 /** HSV → canonical string in one step: what the picker emits. */
 export const formatHsva = (hsva: Hsva, format: ColorFormat): string => formatColor(hsvToRgb(hsva), format);
 
-/** Parses any supported color straight into HSV; `null` if it does not parse. */
+/** Parses any supported color straight into HSV; `null` if it does not parse or a channel is not finite. */
 export function parseToHsva(input: string): Hsva | null {
   const rgba = parseColor(input);
-  return rgba ? rgbToHsv(rgba) : null;
+  if (!rgba) return null;
+  const hsva = rgbToHsv(rgba);
+  return [hsva.h, hsva.s, hsva.v, hsva.a].every(Number.isFinite) ? hsva : null;
 }

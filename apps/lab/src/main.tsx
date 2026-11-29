@@ -12,6 +12,9 @@ let active = true;
 async function mount() {
   const params = new URLSearchParams(location.search);
   const fixture = params.get('fixture');
+  // `&cssZoom=1.5|0.75|nested`: a CSS `zoom` on the page (rules in fixture-styles.css; the CSP forbids style attributes).
+  const zoom = params.get('cssZoom');
+  if (zoom === '1.5' || zoom === '0.75' || zoom === 'nested') document.documentElement.dataset.labZoom = zoom;
   if (['no-reset', 'hostile', 'long-text', 'zoom', 'portal', 'inset'].includes(fixture ?? '')) {
     const { EnvironmentFixture, isEnvironmentFixtureRoute } = await import('./environment-fixture.js');
     if (!active) return;
