@@ -37,6 +37,8 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 - On the narrowest phones (320 px) the kit's page no longer scrolls sideways: the install switch
   keeps its four components in one row, and the onboarding item's address and import path wrap
   inside their cards instead of stretching them.
+- The unpressed names in the install switch keep 4.5:1 over the hero's paint in every palette: the
+  switch's backing is a little denser.
 
 ### Toaster
 
