@@ -960,6 +960,29 @@ describe('Onboarding with remind', () => {
     modal.remove();
   });
 
+  it('waits while a library\'s modal dialog (aria-modal) is open, not for a hidden one', async () => {
+    const modal = document.createElement('div');
+    modal.setAttribute('role', 'dialog');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.append(modal);
+    const view = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    await settled();
+    expect(layer()).toBeNull();
+    modal.remove();
+    comeBack(T0 + HOUR);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    view.unmount();
+    localStorage.clear();
+    // A closed dialog a library keeps in the page, hidden, is not open.
+    const kept = document.createElement('div');
+    kept.setAttribute('aria-modal', 'true');
+    Object.defineProperty(kept, 'checkVisibility', { value: () => false });
+    document.body.append(kept);
+    render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion storageKey="tour" remind={REMIND} /></Page>);
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    kept.remove();
+  });
+
   it('does not open once for has passed or after the person declined', async () => {
     seed({ firstShownAt: T0, lastShownAt: T0 + 6 * DAY + 20 * HOUR });
     vi.setSystemTime(T0 + 7 * DAY);

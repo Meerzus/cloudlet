@@ -816,13 +816,21 @@ function typing(element: Element | null): boolean {
   return element instanceof HTMLInputElement && !NOT_TYPED.has(element.type);
 }
 
-/** A modal dialog (or a fullscreen element) is open; a browser without `:modal` is taken as having none. */
+/**
+ * A modal dialog is open: a native one (or a fullscreen element), which `:modal` matches, or one a
+ * library draws as `aria-modal="true"` on a plain element (Radix, so shadcn's Dialog, Sheet and Alert
+ * Dialog) while it is rendered. A browser without `:modal` sees only the second kind.
+ */
 function modalOpen(document: Document): boolean {
   try {
-    return document.querySelector(':modal') !== null;
+    if (document.querySelector(':modal') !== null) return true;
   } catch {
-    return false;
+    // No `:modal` in this browser.
   }
+  for (const element of document.querySelectorAll('[aria-modal="true"]')) {
+    if (typeof element.checkVisibility !== 'function' || element.checkVisibility()) return true;
+  }
+  return false;
 }
 
 /** The person is in the middle of something a tour must not jump over: typing in a field or inside a modal dialog. */
