@@ -196,8 +196,10 @@ export interface ControllerKernel<Slot> {
   readonly assign: (record: RecordState<Slot>) => void;
   readonly newest: () => RecordState<Slot> | null;
   readonly formOf: (record: RecordState<Slot>) => FormState | null;
-  readonly handleError: (handle: NotificationHandle) => HandleRejection | 'disposed' | undefined;
-  readonly withRecord: <Args extends unknown[], Result>(action: (record: RecordState<Slot>, ...args: Args) => Result)
+  /** With `anywhere`, a record in the center is found too; the renderer and the agent port pass none. */
+  readonly handleError: (handle: NotificationHandle, anywhere?: boolean) => HandleRejection | 'disposed' | undefined;
+  /** With `anywhere`, the action reaches a record in the center too (the center's own interface). */
+  readonly withRecord: <Args extends unknown[], Result>(action: (record: RecordState<Slot>, ...args: Args) => Result, anywhere?: boolean)
     => (handle: NotificationHandle, ...args: Args) => Result | Rejected<HandleRejection | 'disposed'>;
   readonly autoDismissing: (host: boolean | undefined) => boolean;
   readonly setHostAutoDismiss: (value: boolean | undefined) => void;

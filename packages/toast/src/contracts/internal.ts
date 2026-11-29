@@ -185,3 +185,35 @@ export interface RendererBridge<Slot = never> {
   readonly cancelOperation: (lease: HostLease, handle: NotificationHandle, expected: OperationAttemptToken, reason?: unknown) => CancelOperationResult;
   readonly reportDiagnostic: (lease: HostLease, diagnostic: Diagnostic) => BridgeResult;
 }
+
+/** How a person clears one record of the notification center: its close button or a swipe. */
+export type CenterCloseReason = Extract<CloseReason, 'close-button' | 'swipe'>;
+
+/**
+ * The notification center's own interface into the core: what its cards do, always on behalf of
+ * the person (`source: 'user'`). It reaches exactly the records the center lists: those that have
+ * left the Toaster for the center and live toasts that go to it; any other handle is
+ * `stale-handle`. It holds no host lease and touches nothing of the Toaster's host.
+ */
+export interface CenterPort {
+  /** Immutable presentation fallback, the same text the Toaster shows. */
+  readonly renderError: string;
+  /** Calls the listener when the center's snapshot or a draft of one of its forms changes. */
+  readonly subscribe: (listener: () => void) => Unsubscribe;
+  /**
+   * One draft per listed record with a form action, in the center's order; the same array while
+   * no draft changes. The server has none.
+   */
+  readonly forms: () => readonly FormDraft[];
+  /** Runs a command, or validates and submits a form. */
+  readonly invokeAction: (handle: NotificationHandle) => ActionResult;
+  readonly setFormValue: (handle: NotificationHandle, name: string, value: string) =>
+    BridgeResult | { readonly status: 'rejected'; readonly reason: 'no-form' | 'already-pending' };
+  readonly retryOperation: (handle: NotificationHandle, expected: OperationAttemptToken) => RetryOperationResult;
+  readonly cancelOperation: (handle: NotificationHandle, expected: OperationAttemptToken, reason?: unknown) => CancelOperationResult;
+  /** Clears one listed record: one `closed` with the reason and `source: 'user'`. */
+  readonly dismiss: (handle: NotificationHandle, reason: CenterCloseReason) => MutationResult;
+  /** Opens or closes the center as the person. */
+  readonly setOpen: (open: boolean) => MutationResult;
+  readonly reportDiagnostic: (diagnostic: Diagnostic) => BridgeResult;
+}

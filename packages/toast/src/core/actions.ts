@@ -58,9 +58,10 @@ export function invokeAction<Slot>(k: ControllerKernel<Slot>, record: RecordStat
       k.mutate(() => { form.errors = errors; });
       return { status: 'invalid' as const, errors };
     }
-    // `validate` is the app's code and may have replaced the action it was checking: the press was
-    // for the one that is gone, so neither runs.
-    if (k.records.get(handle.id) !== record || record.content.action !== action) return reject('action-replaced');
+    // `validate` is the app's code and may have closed the record or replaced the action it was
+    // checking: the press was for the one that is gone, so neither runs. A record in the center is
+    // open, and so is one that `validate` sent there.
+    if (!k.holds(record) || record.content.action !== action) return reject('action-replaced');
   }
   const actionToken = k.token() as ActionAttemptToken;
   // The record may have left the Toaster for the center since the press: the attempt goes on there.

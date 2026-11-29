@@ -1,10 +1,12 @@
 import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterSnapshot } from '../contracts/center.js';
 import type { ClearResult, MutationResult } from '../contracts/controller.js';
-import type { ChangeSource } from '../contracts/events.js';
-import type { InputIssue } from '../contracts/identity.js';
+import type { ChangeSource, Diagnostic } from '../contracts/events.js';
+import type { InputIssue, OperationAttemptToken } from '../contracts/identity.js';
+import type { CenterCloseReason, CenterPort, FormDraft } from '../contracts/internal.js';
 import type { AdmissionResult, CloseReason, NotificationContent, NotificationSpec } from '../contracts/notifications.js';
-import type { RecordState } from './controller.js';
-import { UNCHANGED, getControllerKernel, reject, type ControllerKernel } from './controller.js';
+import type { OperationBinding, RecordState } from './controller.js';
+import { APPLIED, UNCHANGED, getControllerKernel, reject, type ControllerKernel } from './controller.js';
+import { invokeAction, setFormValue } from './actions.js';
 import { validateSpec } from './validation.js';
 
 // The notification center's side of a controller. Only the `center` entry imports this module, so
@@ -25,6 +27,10 @@ import { validateSpec } from './validation.js';
 // Toaster's capacity instead): one more closes the oldest by time, and an `add` that would itself
 // be the oldest is refused. `clear` closes every record of the center and every live toast that
 // goes to it.
+//
+// The center's own interface (the cards of `NotificationCenter`) acts through a port of its own,
+// always as the person: the renderer bridge and the agent port never see a record in the center,
+// and the Toaster's host lease stays the Toaster's.
 
 const freeze = Object.freeze;
 const EMPTY: readonly never[] = freeze([]);
@@ -42,10 +48,11 @@ interface Arrival {
 
 // One center per kernel, so a second call on the same controller returns the first center.
 const centers = new WeakMap<ControllerKernel<unknown>, NotificationCenterController<unknown>>();
-// Opening, closing and clearing with a named source, for the center's own interface.
+// Opening, closing and clearing with a named source, and the port of the center's own interface.
 interface Inner {
   readonly setOpen: (open: boolean, source: ChangeSource) => MutationResult;
   readonly clear: (reason: CloseReason, source: ChangeSource) => ClearResult;
+  readonly port: CenterPort;
 }
 const inners = new WeakMap<object, Inner>();
 const innerOf = (center: NotificationCenterController<unknown>) => {
@@ -103,6 +110,19 @@ export function setCenterOpen(center: NotificationCenterController<unknown>, ope
 export function clearCenter(center: NotificationCenterController<unknown>, reason: CloseReason, source: ChangeSource): ClearResult {
   return innerOf(center).clear(reason, source);
 }
+
+/**
+ * The port of a center's own interface: its cards' actions, forms, operations and clearing, and
+ * opening and closing, all as the person. Throws a TypeError for a center this package instance
+ * did not create.
+ */
+export function getCenterPort(center: NotificationCenterController<unknown>): CenterPort {
+  return innerOf(center).port;
+}
+
+/** Diagnostic codes the center's interface may report, as the renderer may. */
+const REPORTABLE: readonly Diagnostic['code'][] = ['invalid-input', 'second-host', 'stale-host', 'mapper-error', 'callback-error',
+  'listener-error', 'cancellation-error', 'slot-error', 'formatter-error', 'invalid-container'];
 
 /** Throws a TypeError for a controller this package instance did not create. */
 export function createNotificationCenter<Slot>(controller: object): NotificationCenterController<Slot> {
@@ -242,7 +262,93 @@ export function createNotificationCenter<Slot>(controller: object): Notification
     add: (spec) => add(spec),
     clear: () => clear('clear', 'app'),
   });
+  // The center's own interface. It reaches what the snapshot lists: a record that has left the
+  // Toaster for the center, or a live toast that goes to it.
+  const listed = (record: RecordState<Slot>) => k.centerRecords.get(record.handle.id) === record || takes(record);
+  function withListed<Args extends unknown[], Result>(action: (record: RecordState<Slot>, ...args: Args) => Result) {
+    return k.withRecord((record, ...args: Args) => listed(record) ? action(record, ...args) : reject('stale-handle'), true);
+  }
+  function withOperation<Args extends unknown[], Result>(action: (operation: OperationBinding, ...args: Args) => Result) {
+    return withListed((record, expected: OperationAttemptToken, ...args: Args) => {
+      const operation = record.operation;
+      return !operation ? reject('no-operation') : operation.getSnapshot().token !== expected
+        ? reject('stale-operation-token') : action(operation, ...args);
+    });
+  }
+
+  // Drafts of the listed records' forms, rebuilt only after a commit (every commit publishes a new
+  // renderer snapshot) and kept as the same array while none of them changes.
+  const drafts = new WeakMap<RecordState<Slot>, FormDraft>();
+  let forms: readonly FormDraft[] = EMPTY;
+  let formsSource: unknown;
+  const draftOf = (record: RecordState<Slot>): FormDraft | null => {
+    const form = k.formOf(record);
+    if (!form) return null;
+    const previous = drafts.get(record);
+    if (previous && previous.values === form.values && previous.errors === form.errors && previous.authors === form.authors) return previous;
+    const draft = freeze({ handle: record.handle, values: form.values, errors: form.errors, authors: form.authors });
+    drafts.set(record, draft);
+    return draft;
+  };
+  const getForms = (): readonly FormDraft[] => {
+    const next = k.rendererSnapshot;
+    if (next === formsSource) return forms;
+    formsSource = next;
+    const kept: FormDraft[] = [];
+    for (const { handle } of getSnapshot().entries) {
+      const record = k.records.get(handle.id) ?? k.centerRecords.get(handle.id);
+      const draft = record && draftOf(record);
+      if (draft) kept.push(draft);
+    }
+    if (kept.length !== forms.length || kept.some((draft, index) => forms[index] !== draft)) forms = freeze(kept);
+    return forms;
+  };
+
+  const port = freeze<CenterPort>({
+    renderError: k.options.messages?.renderError ?? 'Content unavailable',
+    subscribe(listener) {
+      if (typeof listener !== 'function') throw new TypeError('Listener must be a function');
+      let notified = getSnapshot();
+      let drafted = getForms();
+      return k.subscribe(() => {
+        const next = getSnapshot();
+        const nextForms = getForms();
+        if (next === notified && nextForms === drafted) return;
+        notified = next;
+        drafted = nextForms;
+        listener();
+      });
+    },
+    forms: getForms,
+    invokeAction: withListed((record) => {
+      const result = invokeAction(k, record, 'user');
+      // The attempt's token is for callers without a snapshot; the center reads it in its entry.
+      return result.status === 'started' ? { status: 'started' as const } : result;
+    }),
+    setFormValue: withListed((record, name: string, value: string) => setFormValue(k, record, name, value)),
+    retryOperation: withOperation((operation) => {
+      const result = operation.retry('user');
+      return result.status === 'started' ? { status: 'started' as const, token: result.attempt.token } : result;
+    }),
+    cancelOperation: withOperation((operation, reason?: unknown) => operation.cancel(reason, 'user')),
+    dismiss: withListed((record, reason: CenterCloseReason) => {
+      // The center's close reasons are a closed protocol, as the renderer's are.
+      if (reason !== 'close-button' && reason !== 'swipe') return reject('invalid-input');
+      k.close(record, reason, 'user');
+      return APPLIED;
+    }),
+    setOpen: (next: boolean) => k.disposed ? reject('disposed') : typeof next !== 'boolean' ? reject('invalid-input') : setOpen(next, 'user'),
+    reportDiagnostic(report: Diagnostic) {
+      if (k.disposed) return reject('disposed');
+      if (!report || typeof report.source !== 'string' || typeof report.message !== 'string' || !REPORTABLE.includes(report.code)) {
+        return reject('invalid-input');
+      }
+      k.diagnostic(report);
+      return APPLIED;
+    },
+  });
+
   centers.set(k as ControllerKernel<unknown>, center as NotificationCenterController<unknown>);
-  inners.set(center, { setOpen, clear });
+  inners.set(center, { setOpen, clear, port });
   return center;
 }
