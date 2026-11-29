@@ -6,6 +6,14 @@
   group) and `center` (`true` sends the notification to the notification center, `false` keeps it
   out). They are validated and kept with the notification, and nothing acts on them yet: the
   notification center reads them. An `update` patch cannot change either.
+- A new subpath, `@cloudlet/toast/center`, exports `createNotificationCenter(controller)`: the
+  notification center of a controller, connected right after the controller is created (a second
+  call returns the same center). For now it only watches: `getSnapshot()` lists the live
+  notifications that go to the center (`center: true`, or else a description, an action or an
+  operation), newest first, each with its wall-clock `time`, its `group` and `toast: true`, and
+  `unseen` counts them; `subscribe` reports each change. `open`, `close`, `add` and `clear` change
+  nothing yet. The Toaster behaves exactly as without a center, and the root entry does not load the
+  subpath.
 
 ## 1.4.1 — 2026-11-29
 

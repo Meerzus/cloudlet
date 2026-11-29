@@ -7,14 +7,16 @@ const site = fileURLToPath(new URL('./apps/site/src', import.meta.url));
 const toast = fileURLToPath(new URL('./packages/toast/src/index.ts', import.meta.url));
 /** Its agent adapter, the `@cloudlet/toast/agent` subpath the docs demo connects. */
 const toastAgent = fileURLToPath(new URL('./packages/toast/src/agent.ts', import.meta.url));
+/** The notification center, the `@cloudlet/toast/center` subpath, likewise in both projects. */
+const toastCenter = { find: /^@cloudlet\/toast\/center$/, replacement: fileURLToPath(new URL('./packages/toast/src/center.ts', import.meta.url)) };
 /** The agent bridge, likewise from source in both projects. */
 const agent = { find: /^@cloudlet\/agent$/, replacement: fileURLToPath(new URL('./packages/agent/src/index.ts', import.meta.url)) };
 
 export default defineConfig({
   test: {
     projects: [
-      { resolve: { alias: [agent, { find: '@', replacement: site }] }, test: { name: 'unit', environment: 'node', include: ['tests/unit/**/*.test.ts'] } },
-      { resolve: { alias: [{ find: /^@cloudlet\/toast$/, replacement: toast }, { find: /^@cloudlet\/toast\/agent$/, replacement: toastAgent }, agent, { find: '@', replacement: site }] }, test: {
+      { resolve: { alias: [toastCenter, agent, { find: '@', replacement: site }] }, test: { name: 'unit', environment: 'node', include: ['tests/unit/**/*.test.ts'] } },
+      { resolve: { alias: [{ find: /^@cloudlet\/toast$/, replacement: toast }, { find: /^@cloudlet\/toast\/agent$/, replacement: toastAgent }, toastCenter, agent, { find: '@', replacement: site }] }, test: {
         name: 'react', environment: 'jsdom', include: ['tests/react/**/*.test.tsx'],
         setupFiles: ['tests/setup/react.ts'],
       } },

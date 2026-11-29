@@ -24,6 +24,7 @@ export default defineConfig({
         index: rootEntry,
         react: fileURLToPath(new URL('./src/react.ts', import.meta.url)),
         agent: fileURLToPath(new URL('./src/agent.ts', import.meta.url)),
+        center: fileURLToPath(new URL('./src/center.ts', import.meta.url)),
         styles: fileURLToPath(new URL('./src/styles.css', import.meta.url)),
       },
       formats: ['es'],

@@ -85,6 +85,14 @@ export interface Announcement<Slot> {
   readonly closedBy: ChangeSource | null;
 }
 
+/**
+ * What the core tells a connected notification center (core/center.ts). The center keeps its own
+ * state; the core only reports each record it admits, inside the admitting transaction.
+ */
+export interface CenterHook<Slot> {
+  readonly admitted: (record: RecordState<Slot>) => void;
+}
+
 export const ATTENTION_DELAY = 600;
 
 const freeze = Object.freeze;
@@ -132,6 +140,8 @@ export interface ControllerKernel<Slot> {
   hostDelay: number | undefined;
   hostAutoDismiss: boolean | undefined;
   island: IslandState<Slot> | null;
+  /** The connected notification center; null until one connects, and it never disconnects. */
+  center: CenterHook<Slot> | null;
   /** Closes the Island and remembers who closed it. */
   readonly collapse: (source: ChangeSource) => void;
   /**
@@ -219,6 +229,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
   /** `Toaster autoDismiss`: overrides ControllerOptions.autoDismiss while defined and attached. */
   let hostAutoDismiss: boolean | undefined;
   let attention: AttentionCandidate<Slot> | null = null;
+  let center: CenterHook<Slot> | null = null;
   let cancelAttention: Unsubscribe | null = null;
   let attentionEpoch = 0;
   // A record an agent asked the person to look at while they were busy. It is kept apart from the
@@ -683,6 +694,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     record.remaining = budget(record);
     records.set(id, record);
     initialize?.(record);
+    center?.admitted(record);
     nominate(record, now);
     const deliveries: Delivery[] = [{ type: 'admitted', source: 'app', handle }];
     if (record.operation) {
@@ -1007,6 +1019,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     get hostDelay() { return hostDelay; }, set hostDelay(value) { hostDelay = value; },
     get hostAutoDismiss() { return hostAutoDismiss; }, set hostAutoDismiss(value) { hostAutoDismiss = value; },
     get island() { return island; }, set island(value) { island = value; },
+    get center() { return center; }, set center(value) { center = value; },
     get announced() { return announced; },
     collapse,
     get attention() { return attention; }, set attention(value) { attention = value; },
