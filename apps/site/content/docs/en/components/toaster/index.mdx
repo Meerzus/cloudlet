@@ -432,6 +432,29 @@ cloudlet.acknowledgeOverflow(); // the missed count survives clear()
 ```
 
 </Demos>
+## Agent
+
+An agent in your app can read the stack and act on it through the [agent bridge](/docs/agents), experimental for now. The adapter ships in the package as `@cloudlet/toast/agent`; connect the controller with one line:
+
+```tsx title="toaster-agent.tsx"
+'use client';
+
+import { createAgent } from '@cloudlet/agent';
+import { useCloudlet } from '@cloudlet/toast';
+import { toasterAgent } from '@cloudlet/toast/agent';
+import { useEffect } from 'react';
+
+const agent = createAgent();
+
+export function ConnectToasterAgent() {
+  const cloudlet = useCloudlet();
+  useEffect(() => agent.connect(toasterAgent(cloudlet)), [cloudlet]);
+  return null;
+}
+```
+
+The snapshot then holds the Toaster (`open`, `close`, `clear`, `acknowledge`) and each notification (`dismiss`, `show`, `press`, `fill`, `submit`, `cancel`, `retry`, by state). Pressing an action and submitting a form need a person unless the action says otherwise with its `agent` marker: `'allow'` lets an agent press it, `'deny'` never. A step that needs a person opens the Island on its notification for them. Links are never opened, and what a person typed never reaches the agent. Every event and `CloseNotice` names who caused it in `source`. Records, verbs and messages: [toasterAgent](/docs/agents/api/toast).
+
 ## API Reference
 
 | Export | What it is | Reference |

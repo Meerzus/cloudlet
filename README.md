@@ -48,6 +48,17 @@ npm install @cloudlet/toast
 
 If Cloudlet saves you some work, a star helps the next developer find it.
 
+## Agents (experimental)
+
+An agent in your app can read and act on Cloudlet components through `@cloudlet/agent`, under the
+permission your app grants. Steps with consequences wait for a person.
+
+```sh
+npm install @cloudlet/agent
+```
+
+Try it live and read the reference in the [Agents docs](https://cloudlet.dev/docs/agents).
+
 ## Contributing
 
 Bug reports and ideas are welcome in [issues](https://github.com/Meerzus/cloudlet/issues). The
@@ -58,4 +69,5 @@ through [SECURITY](SECURITY.md), not public issues. Everyone taking part follows
 ## License
 
 [MIT](LICENSE). Third-party notices: [packages/toast](packages/toast/THIRD_PARTY_NOTICES.md),
-[apps/site](apps/site/THIRD_PARTY_NOTICES.md). The [changelog](CHANGELOG.md) lists every release.
+[apps/site](apps/site/THIRD_PARTY_NOTICES.md). Each package keeps its own changelog:
+[`@cloudlet/toast`](packages/toast/CHANGELOG.md), [`@cloudlet/agent`](packages/agent/CHANGELOG.md).

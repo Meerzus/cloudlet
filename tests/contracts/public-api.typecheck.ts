@@ -3,11 +3,16 @@ import type { ReactNode } from 'react';
 import type {
   AdmissionResult,
   CancellationSignal,
+  ChangeSource,
+  CloseNotice,
+  IslandSnapshot,
+  SemanticEvent,
   CloudletMotionConstants,
   CloudletMotionOverrides,
   CloudletPart,
   CloudletProviderProps,
   CloudletProviderComponent,
+  CommandAction,
   CreateCloudlet,
   ToasterMotion,
   NotificationController,
@@ -23,6 +28,7 @@ import type {
 } from '../../packages/toast/src/index.js';
 
 import { CloudletProvider, createCloudlet, Toaster, useCloudlet, useOptionalCloudlet } from '../../packages/toast/src/index.js';
+import { toasterAgent, type ToasterAgent, type ToasterAgentEntry, type ToasterAgentOptions } from '../../packages/toast/src/agent.js';
 // @ts-expect-error The renderer bridge is package-private.
 import type { RendererBridge } from '../../packages/toast/src/index.js';
 
@@ -82,6 +88,15 @@ export function verifyPublicContracts(factory: CreateCloudlet, slot: ReactNode) 
   controller.show({ title: 'Missing speech', description: { kind: 'rich', content: slot } });
   // @ts-expect-error Arbitrary React content is not a command or navigation action.
   controller.show({ title: 'Invalid action', action: slot });
+  controller.show({ title: 'Deleted', action: { kind: 'command', label: 'Undo', run: () => undefined, agent: 'deny' } });
+  controller.show({ title: 'Reply', action: { kind: 'form', label: 'Send', run: () => undefined, agent: 'allow',
+    fields: [{ name: 'reply', kind: 'text', label: 'Reply' }] } });
+  const marker: NonNullable<CommandAction['agent']> = 'confirm';
+  // @ts-expect-error An agent marker is allow, confirm or deny.
+  controller.show({ title: 'Deleted', action: { kind: 'command', label: 'Undo', run: () => undefined, agent: 'always' } });
+  // @ts-expect-error A link takes no agent marker: the bridge never follows it.
+  controller.show({ title: 'Report', action: { kind: 'link', label: 'Open', href: '/', agent: 'deny' } });
+  void marker;
   // @ts-expect-error Track does not deduplicate independent operations.
   controller.track(Promise.resolve(1), { pending: { title: 'Loading' }, success: { title: 'Done' }, error: { title: 'Failed' }, dedupeKey: 'same' });
   // @ts-expect-error Pending operation has no TTL.
@@ -146,6 +161,57 @@ export function verifyRuntimeFactory(slot: ReactNode) {
   } });
   void [finalFactory, provider, result];
   controller.dispose();
+}
+
+export function verifyChangeSource(factory: CreateCloudlet) {
+  const controller = factory();
+  // Every event says who caused it, without narrowing by `type`.
+  controller.onEvent((event: SemanticEvent) => {
+    const source: ChangeSource = event.source;
+    // @ts-expect-error There are four sources.
+    const other: ChangeSource = 'timer';
+    void [source, other];
+  });
+  controller.show({ title: 'Saved', onClose: (notice) => {
+    const source: 'user' | 'agent' | 'app' | 'system' = notice.source;
+    void source;
+  } });
+  const island: IslandSnapshot = controller.getSnapshot().island;
+  const opener: ChangeSource | null = island.source;
+  // @ts-expect-error A notice built by hand names its source.
+  const incomplete: CloseNotice = { handle: controller.getHandle('a')!, reason: 'timeout' };
+  // @ts-expect-error So does an Island snapshot.
+  const collapsed: IslandSnapshot = { open: false, reason: null, current: null };
+  void [opener, incomplete, collapsed];
+}
+
+export function verifyAgentSubpath() {
+  const controller: ReactCloudletController = createCloudlet();
+  const options: ToasterAgentOptions = { name: 'secondary' };
+  const component: ToasterAgent = toasterAgent(controller, options);
+  const notifications: NotificationController<ReactNode> = controller;
+  const projected: ToasterAgent = toasterAgent(notifications);
+  const entries: readonly ToasterAgentEntry[] = component.snapshot();
+  for (const entry of entries) {
+    if (entry.component === 'notification') {
+      const label: string = entry.label;
+      // @ts-expect-error Application content never reaches an agent record.
+      void entry.content;
+      // @ts-expect-error Form fields expose whether they hold text, never the text.
+      void entry.action?.fields?.[0]?.value;
+      void label;
+    } else {
+      const open: boolean = entry.island.open;
+      void open;
+    }
+  }
+  const unsubscribe: () => void = component.subscribe(() => undefined);
+  const stop: () => void = component.subscribe((changes) => {
+    const source: 'user' | 'agent' | 'app' | 'system' | undefined = changes?.[0]?.source;
+    void source;
+  });
+  void stop;
+  void [projected, unsubscribe];
 }
 
 void Toaster;

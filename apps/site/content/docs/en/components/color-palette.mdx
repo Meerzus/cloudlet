@@ -19,6 +19,7 @@ The palette is its own registry item. It lists the color picker as a registry de
 | --- | --- |
 | `components/ui/color-palette/color-palette.tsx` | `ColorPalette`, its props and labels |
 | `components/ui/color-palette/color-palette.css` | The styles, imported by the component itself |
+| `components/ui/color-palette/color-palette-agent.ts` | `useColorPaletteAgent`, which connects the palette to the Cloudlet agent bridge; nothing runs until you import it |
 
 ## Usage
 
@@ -64,6 +65,29 @@ On touch screens, which have no hover, the × stays in view on every swatch. Und
 `alpha` adds the opacity slider to every picker.
 
 <Example name="color-palette/opacity" />
+
+## Agent
+
+`color-palette-agent.ts` connects the palette to the [agent bridge](/docs/agents), experimental for now. `useColorPaletteAgent(agent, props, options)` wraps the palette's props:
+
+```tsx title="brand-agent.tsx"
+"use client";
+
+import { createAgent } from "@cloudlet/agent";
+import { useState } from "react";
+import { ColorPalette } from "@/components/ui/color-palette/color-palette";
+import { useColorPaletteAgent } from "@/components/ui/color-palette/color-palette-agent";
+
+const agent = createAgent();
+
+export function BrandAgent() {
+  const [colors, setColors] = useState<readonly string[]>(["#245cdb", "#ff9500"]);
+  const palette = useColorPaletteAgent(agent, { colors, onChange: setColors }, { name: "brand", label: "Brand palette" });
+  return <ColorPalette {...palette} />;
+}
+```
+
+The palette is one `ColorPaletteEntry`: `label`, `colors` as it shows them, `max`, `format`, `formats` and `alpha`. Its verbs, a `ColorPaletteAction`, are `set [index, color]`, `add [color]` while there are fewer than `max`, and `remove [index]` while more than one is left; indexes count from 0, and each answers with the colors after it. `ColorPaletteAgentOptions` are `name` (default `color-palette`) and `label` (default `labels.group`); `COLOR_PALETTE_VERBS` is the verbs' text for a model. Each change reaches `agent.subscribe` under the key `colors`. Refusals name the palette: `There is no color 5 in "Brand palette": it has colors 0–1.`, `… already holds 4 colors, its most.`, `… holds only one color, its least. Set it instead.` The answer, the author of a change and the format follow the same rules as the [picker's adapter](/docs/components/color-picker#agent), with whom the palette shares one author on the same agent.
 
 ## API Reference
 

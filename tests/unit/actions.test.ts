@@ -37,7 +37,7 @@ describe('command action attempts', () => {
     source.resolve();
     await flushActions();
     expect(controller.getHandle(handle.id)).toBeUndefined();
-    expect(closed).toEqual([{ handle, reason: 'action-success' }]);
+    expect(closed).toEqual([{ handle, reason: 'action-success', source: 'user' }]);
   });
 
   it('releases a failed attempt, keeps the message available, and permits a fresh successful action token', async () => {
@@ -362,4 +362,19 @@ describe('action lifetime, navigation descriptors and scheduler ownership', () =
       expect(record(controller, handle).kind).toBe('success');
     }
   });
+});
+
+it('does not run an action whose notification a listener dismissed as the attempt started', () => {
+  const { controller, bridge } = harness();
+  const lease = attach(bridge);
+  const run = vi.fn();
+  const gone = admit(controller, { title: 'Dismissed', action: { kind: 'command', label: 'Run', run } });
+  const off = controller.onEvent((event) => { if (event.type === 'action-started') controller.dismiss(event.handle); });
+  expect(bridge.invokeAction(lease, gone)).toEqual({ status: 'started' });
+  expect(run).not.toHaveBeenCalled();
+  expect(controller.getHandle(gone.id)).toBeUndefined();
+  off();
+  const kept = admit(controller, { title: 'Kept', action: { kind: 'command', label: 'Run', run } });
+  expect(bridge.invokeAction(lease, kept)).toEqual({ status: 'started' });
+  expect(run).toHaveBeenCalledTimes(1);
 });

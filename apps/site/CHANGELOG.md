@@ -2,8 +2,51 @@
 
 Changes to the website and to the shadcn registry items that have no npm package. Registry items are
 installed as source, so they have no versions: a section is named after the day it reached
-cloudlet.dev. The history of the npm package `@cloudlet/toast` is in the
-[root CHANGELOG](../../CHANGELOG.md).
+cloudlet.dev. The history of the npm packages is in their own changelogs:
+[`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
+
+## 2026-11-29
+
+### Website
+
+- The "Reduce motion on this page" switch in the kit's Accessibility principle now calms the Toaster
+  too: the Island of the page and the Toaster on the scene's phones change state without motion while
+  the switch is on, and move again when it is off. The note under the switch no longer says the
+  Toaster only follows the system setting.
+- The docs have an Agents page, `/docs/agents`, next to Installation: what the experimental agent
+  bridge `@cloudlet/agent` is for, how each component connects, permissions and the person's part,
+  who changed what, tools for a model and WebMCP. A new Agents group in the sidebar holds Connect a
+  model (recipes for the Vercel AI SDK and the Anthropic SDK, OpenAI's JSON Schema, changes between
+  turns, a notification tool of your own) and the references of `createAgent` and `toasterAgent`.
+  The Toaster, Color picker and Color palette pages gain an Agent section, the Toaster's Types list
+  the `agent` marker of commands and forms, and `llms.txt` mentions the bridge.
+- The Agents page has a live demo: Run starts a scripted agent, with no model behind it, that works
+  through the bridge's two tools on the page's own Toaster and on a color picker and palette, with a
+  log of every tool call and its JSON. Its press of an unmarked action needs a person: the Island
+  opens on that notification and the run waits until you press it there (or Skip). The demo's code
+  loads as the card nears the screen; before that, and without JavaScript, the card shows the log
+  of a sample run. Its colors are soft pastels of one harmony: the palette holds the Analogous
+  colors of a sky blue, and the agent turns the accent to its peach complement.
+- The site no longer shows the package size: the Toaster's FAQ drops "How big is it?" (and its
+  subtitle no longer promises answers about size), and the "Fits your stack" benefit says there are
+  no runtime dependencies instead of a first-load figure.
+
+### Toaster
+
+- The `toaster` item installs `@cloudlet/toast@1.4.0`; what changed in the package is in
+  [its changelog](../../packages/toast/CHANGELOG.md).
+
+### Color picker and Color palette
+
+- The `color-picker` item adds a sixth file, `components/ui/color-picker/color-picker-agent.ts`, and the
+  `color-palette` item a third, `components/ui/color-palette/color-palette-agent.ts`. Their hooks
+  `useColorPickerAgent` and `useColorPaletteAgent` connect the component to the Cloudlet agent bridge
+  from the outside; the components never import them, nothing runs until you do, and neither item adds
+  a dependency.
+- `useColorPickerAgent` and `useColorPaletteAgent` tell the agent bridge what their steps take:
+  `set [color]` on the picker; `set [index, color]`, `add [color]` and `remove [index]` on the palette,
+  numbers counted from 0, colors in hex, `rgb()`, `hsl()` or `oklch()`. The bridge hands these lines
+  to a model next to the snapshot.
 
 ## 2026-11-25
 

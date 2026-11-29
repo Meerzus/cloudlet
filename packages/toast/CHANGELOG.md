@@ -1,5 +1,133 @@
 # Changelog
 
+## 1.4.0 — 2026-11-29
+
+The stable release of 1.4.0-rc.1, published to npm as `latest` (`npm install @cloudlet/toast`); the
+code is the prerelease's. New since 1.3.0: the `reducedMotion` prop, `source` on every event and
+close notice, and the experimental `@cloudlet/toast/agent` subpath, which connects a controller to
+the kit's agent bridge `@cloudlet/agent` (https://cloudlet.dev/docs/agents); the root entry does not
+load it. Two things to check when you upgrade from 1.3.0: an ancestor with `data-reduced-motion` now
+calms the Toaster, and code that builds an event, a close notice or an Island snapshot by hand now
+adds `source`. Every change is listed in this changelog under 1.4.0-rc.1.
+
+### Documentation
+
+- The README has an Agents section: what `@cloudlet/toast/agent` does, the line that connects a
+  controller to `@cloudlet/agent`, and links to https://cloudlet.dev/docs/agents and the adapter's
+  reference.
+
+## 1.4.0-rc.1 — 2026-11-28
+
+A trial prerelease under the npm `next` dist-tag (`npm install @cloudlet/toast@next`); `latest` stays
+at 1.3.0. New: the `reducedMotion` prop, `source` on every event and close notice, and the
+experimental `@cloudlet/toast/agent` subpath that connects a controller to the kit's agent bridge
+`@cloudlet/agent`; the root entry does not load it. Two things to check when you upgrade: an
+ancestor with `data-reduced-motion` now calms the Toaster, and code that builds an event, a close
+notice or an Island snapshot by hand now adds `source` (see API).
+
+### Features
+
+- `Toaster` takes the app's own reduced-motion setting: the `reducedMotion` prop and
+  `data-reduced-motion` on any ancestor of the Toaster (by presence, with any value, as the kit's
+  registry components read it). Either one gives the same calm mode as the system's
+  `prefers-reduced-motion: reduce`, live and without a remount; neither can turn motion on against
+  the system, so `reducedMotion={false}` means "follow the system and the attribute". The host's own
+  `data-reduced-motion` still reports the result. An app that already sets `data-reduced-motion` on
+  an ancestor for another reason now gets a calm Toaster.
+- Experimental: `@cloudlet/toast/agent` exports `toasterAgent(controller, { name? })`, which lets an
+  agent read a controller through the kit's agent bridge (`@cloudlet/agent`). Its snapshot lists the
+  Toaster (Island, count, overflow, whether a `Toaster` is mounted) and every notification in
+  presentation order: title, text, kind, time left, operation state and the action, with the verbs
+  that apply. Form fields say whether they hold text; their values never leave Cloudlet. The subpath
+  reads the controller without the host lease, DOM or timers, and the root entry does not load it.
+- Experimental: a command or a form action takes `agent: 'allow' | 'confirm' | 'deny'`, which says
+  what an agent may do with it through `@cloudlet/toast/agent`; omitted means `confirm`. The agent
+  snapshot shows it as `action.agent`, and under `deny` it lists no `press` or `submit` (an agent can
+  still fill a form's fields). A link rejects the field with `invalid-input`. A person presses and
+  submits as before, whatever the marker.
+- Experimental: `toasterAgent` runs steps sent through `agent.act` of `@cloudlet/agent`: `open`,
+  `close`, `clear` and `acknowledge` on the Toaster record; `show`, `dismiss`, `press`, `cancel` and
+  `retry` on a notification. A step changes the controller the way the matching call does
+  (`dismiss` closes as `programmatic`, `clear` as `clear`, `open` and `show` open the Island for
+  attention). `press` follows the action's `agent` marker and reads it again right before the
+  command runs, so a marker made stricter while the step waited for approval stops it, and so does an
+  action the app replaced in the meantime: an approval covers the action it was asked about, and a form whose own `validate` replaces
+  its action is not sent, by an agent or by a person; it waits for
+  the command and, when it fails, returns the message the person sees. `cancel` and `retry` return at
+  once (`requested`, `started`). `open` and `show` need a mounted `Toaster` and are listed only while
+  one is. No step moves focus or takes the host from a `Toaster`.
+- Experimental: when a `press` needs a person (no `allow`, or `allow` said no or did not answer),
+  `toasterAgent` opens the Island on that notification for them, for attention and without moving
+  focus, even if the notification asks for no auto-open. If the person is using the Toaster at that
+  moment (hover, focus, a gesture, or a draft in the open Island), the Island waits until they stop
+  and then opens after the attention delay, and the agent is told so; a notification closed in the
+  meantime is not shown. The app's own auto-open keeps working alongside. While the person uses the
+  Toaster, `open` and `show` answer "The person is using the Island. Try again later." and change
+  nothing; `close` does the same over a draft in the open Island.
+- Experimental: `toasterAgent` fills and submits forms. `fill` with `args: [name, value]` writes a
+  field as the agent: it refuses an unknown field (and lists the field names), a value that is not a
+  string or longer than the field's `maxLength`, a running submit, and any field the person typed in,
+  even one they cleared again, naming the field but never a value. An agent's value makes a draft as
+  typing does (the `draft` pause, the open Island stays open), and a person who submits sends it.
+  `submit` follows the form's `agent` marker like `press`, and a submit that needs a person opens the
+  Island on the form for them; a form that fails its checks is not sent, the person sees the
+  messages, and the agent gets the built-in ones by field label (`"Send" was not sent. "Reply": This
+  field is required.`). What the form's own `validate` and `errorMessage` say may quote what the
+  person typed, so the agent never gets that text, in a result or in the snapshot: it reads which
+  fields were not accepted (`The form's own check did not accept "Reply".`) or `"Send" failed:
+  Action failed`; a `validate` that throws answers `Action failed` too. Each field in the agent snapshot now has `kind`, `maxLength`, `inputMode` and
+  `filledBy` (`app` for the default, `user`, `agent` or null); values, defaults and placeholders
+  still never leave Cloudlet.
+- Experimental: `toasterAgent` tells the bridge what changed and who changed it. A listener of
+  `agent.subscribe` receives records `{ ref, component, label?, key, value, previous, reason?,
+  source }` together with the new snapshot. On a notification: `present` (`true` when it appears,
+  `false` when it closes, with the close reason in `reason`), `content` (the app updated it),
+  `action` (`idle`, `pending`, `failed`), `operation` (`pending`, `cancel-requested`, `fulfilled`,
+  `rejected`, `cancelled`) and `field:<name>` (who wrote a form field last: `app`, `user`, `agent`
+  or null). On the Toaster record: `island` (the `ref` of the notification it shows, or null) and
+  `overflow` (after the missed count was acknowledged). `source` is who did it, so an agent's
+  `dismiss` step arrives as `present: false`, `reason: 'programmatic'`, `source: 'agent'`, and the
+  close button as `user`. `label` is the notification's title, since a closed one is no longer in
+  the snapshot. A field reports only a change of author, once however much is typed, and never its
+  text. A notification's `ref` is now issued when it appears, so one that is shown and closed
+  between two reads still has its number in both records; an adapter that nobody subscribed to
+  numbers on reading, as before.
+- Experimental: `toasterAgent` tells the bridge what its verbs do. The component it returns carries
+  `verbs`: for the `toaster` and `notification` records, one or two English lines per verb on its
+  arguments in order (`fill [field name, text]` takes the field's name, not its label), what it does
+  and when `press` or `submit` may need a person; a link action has no verb, and its address is
+  `action.href`. The bridge passes these to a model next to the snapshot.
+- Every event, `onClose` and the Island snapshot say who caused the change. `event.source`,
+  `CloseNotice.source` and `getSnapshot().island.source` are a `ChangeSource`: `user` (a person,
+  through the `Toaster`), `agent` (a step taken through `@cloudlet/toast/agent`), `app` (your code,
+  through the controller or an operation handle) or `system` (a timer, the outcome of an operation,
+  `dispose()`). A notification closed by the close button, by `dismiss(handle)`, by an agent's
+  `dismiss` step and by its timer reports `user`, `app`, `agent` and `system`; the close reasons are
+  unchanged, so an agent's `dismiss` is `programmatic` with `source: 'agent'`. An action remembers
+  who pressed it: `action-started`, `action-failed` and the `action-success` close carry that source
+  however long the action runs. A retry and a cancellation name who asked; `operation-settled` is
+  always `system`. `island.source` is who opened the Island or changed its slide last (`system` when
+  it opened for attention on its own, `agent` for an agent's step or its request for a person) and
+  `null` while it is closed. No event type, `CloseReason` or `IslandReason` was added.
+
+### API
+
+- `ChangeSource` is exported. `EventBase.source`, `CloseNotice.source` and `IslandSnapshot.source`
+  are required fields that Cloudlet always sets, so reading code needs no change.
+- Code that builds a `SemanticEvent`, a `CloseNotice` or an `IslandSnapshot` by hand, in a test or
+  a mock, now adds `source`; TypeScript points the places out.
+
+### Fixes
+
+- A command or a form is not run when a listener of its `action-started` event dismissed or
+  replaced the notification: the attempt ended before it began. An app that closes a notification
+  from that event and still wants the action to run closes it from `run` instead.
+- A form field named like an `Object` method (`constructor`, `toString`, …) no longer opens as
+  invalid. The form used to read such a name from `Object.prototype`, so the field was marked
+  `aria-invalid` and showed a function as its message before any submit. Messages and values are now
+  read by the field's own name only; typing, the `validate` message and the submit work as for any
+  field, and a required field named `__proto__` keeps its message.
+
 ## 1.3.0 — 2026-11-24
 
 The stack can sit in a corner. Nothing is removed or changed in behaviour; the new positions are

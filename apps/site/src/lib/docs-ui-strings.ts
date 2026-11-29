@@ -104,6 +104,22 @@ export const DOCS_UI = {
     sampleDescription: 'Your changes are safe on every device.',
     sampleAction: 'Undo',
   },
+  /** The live demo of the Agents page. */
+  agentDemo: {
+    title: 'Scripted agent',
+    run: 'Run',
+    runAgain: 'Run again',
+    stop: 'Stop',
+    skip: 'Skip',
+    log: 'Tool calls',
+    sample: 'Sample run',
+    details: 'Input and result',
+    idle: 'A sample run is below. Press Run to watch the agent work on this page.',
+    loading: 'Loading the agent…',
+    running: 'The agent is working on this page.',
+    waiting: (label: string) => `Waiting for you: press “${label}” in the Island.`,
+    statuses: { ok: 'done', person: 'needs a person', error: 'failed' },
+  },
   linkToSection: 'Link to this section',
   /** A table wider than the column, focusable so the keyboard can scroll it. */
   scrollableTable: 'Scrollable table',

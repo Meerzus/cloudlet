@@ -17,6 +17,7 @@ const SPEC_ORDER = [
   '---Getting started---',
   'index',
   'installation',
+  'agents/index',
   '---Components---',
   `${TOASTER}/index`,
   'components/color-picker',
@@ -33,6 +34,10 @@ const SPEC_ORDER = [
   `${TOASTER}/accessibility`,
   '---Toaster reference---',
   `...${TOASTER}/api`,
+  '---Agents---',
+  'agents/models',
+  'agents/api/agent',
+  'agents/api/toast',
 ];
 
 const REFERENCE_PAGES = ['create-cloudlet', 'controller', 'toaster', 'labels', 'types'];
@@ -182,11 +187,11 @@ describe('site docs tree', () => {
     expect(installation).toContain('](/docs/components/toaster#installation)');
   });
 
-  it('keeps the Toaster on one component page: Preview, Installation, Usage, Examples, API Reference', () => {
+  it('keeps the Toaster on one component page: Preview, Installation, Usage, Examples, Agent, API Reference', () => {
     expect(written).toContain(`${TOASTER}/index`);
     const { fields, body } = frontmatter(`${TOASTER}/index`);
     expect(fields['title']).toBe('Toaster');
-    expect([...body.matchAll(/^## (.+)$/gmu)].map((match) => match[1])).toEqual(['Preview', 'Installation', 'Usage', 'Examples', 'API Reference']);
+    expect([...body.matchAll(/^## (.+)$/gmu)].map((match) => match[1])).toEqual(['Preview', 'Installation', 'Usage', 'Examples', 'Agent', 'API Reference']);
     const section = (name: string) => body.split(`\n## ${name}\n`)[1]?.split('\n## ')[0] ?? '';
     expect(section('Preview'), 'Preview: the live preview of the page Toaster').toMatch(/^<ToasterPreview \/>$/mu);
     expect(section('Preview'), 'Preview: no demo block, the Examples run the catalog').not.toMatch(/^```tsx demo=/mu);
@@ -219,6 +224,25 @@ describe('site docs tree', () => {
       const used = [...group.matchAll(/^```tsx demo="([^"]+)"$/gmu)].map((match) => match[1]);
       expect(used, `${id}: demo= blocks`).toEqual(DEMOS.filter((demo) => demo.group === id).map((demo) => demo.id));
     }
+  });
+
+  it('gives every component an Agent section before its API Reference, linking to the Agents page', () => {
+    for (const page of [`${TOASTER}/index`, 'components/color-picker', 'components/color-palette']) {
+      const { body } = frontmatter(page);
+      const headings = [...body.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
+      expect(headings.indexOf('Agent'), `${page}: ## Agent`).toBe(headings.indexOf('API Reference') - 1);
+      const section = body.split('\n## Agent\n')[1]?.split('\n## ')[0] ?? '';
+      expect(section, `${page}: Agent links to /docs/agents`).toContain('](/docs/agents)');
+    }
+  });
+
+  it('has the Agents guide in Getting started and its recipes and references in a group of their own', () => {
+    const { fields, body } = frontmatter('agents/index');
+    expect(fields['title']).toBe('Agents');
+    expect(body, 'the bridge is called experimental').toMatch(/experimental/iu);
+    expect(body, 'WebMCP: Chrome and Edge behind a flag or an origin trial').toMatch(/Chrome and Edge/u);
+    expect(meta.pages.indexOf('agents/index')).toBe(meta.pages.indexOf('installation') + 1);
+    expect(meta.pages.slice(meta.pages.indexOf('---Agents---'))).toEqual(['---Agents---', 'agents/models', 'agents/api/agent', 'agents/api/toast']);
   });
 
   it('has the English locale only', () => {

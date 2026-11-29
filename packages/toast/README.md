@@ -8,7 +8,6 @@
 # Cloudlet — React notifications and operations
 
 [![npm](https://img.shields.io/npm/v/@cloudlet/toast?color=245cdb)](https://www.npmjs.com/package/@cloudlet/toast)
-[![min+gzip](https://img.shields.io/badge/min%2Bgzip-9.3%20KB%20first%20load-245cdb)](https://cloudlet.dev/toaster#faq)
 [![CI](https://github.com/Meerzus/cloudlet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Meerzus/cloudlet/actions/workflows/ci.yml)
 [![types](https://img.shields.io/npm/types/@cloudlet/toast)](https://www.npmjs.com/package/@cloudlet/toast)
 [![license](https://img.shields.io/npm/l/@cloudlet/toast)](https://github.com/Meerzus/cloudlet/blob/main/LICENSE)
@@ -71,7 +70,34 @@ Full documentation: **https://cloudlet.dev/docs/components/toaster**
 - Guides: Notifications & time, Operations & cancellation, Forms, Positioning & offsets, Styling,
   SSR & Next.js, Content Security Policy, Accessibility (including what is and is not tested).
 - Reference: `createCloudlet`, the controller, Toaster props, labels & announcements, types.
+- Agents: how an AI agent in your app reads and drives the Toaster, at
+  **https://cloudlet.dev/docs/agents**.
 - The [changelog](CHANGELOG.md) lists every change, including migration from `1.0.0-rc.0`.
+
+## Agents (experimental)
+
+`@cloudlet/toast/agent` exports `toasterAgent(controller)`, the Toaster's adapter for the kit's agent
+bridge, `@cloudlet/agent`: an agent in your app reads the notifications and runs steps on them under
+the app's permission. Pressing an action and submitting a form need a person unless the action's
+`agent` marker says otherwise; such a step opens the Island for the person instead.
+
+```ts
+import { createAgent } from '@cloudlet/agent';
+import { createCloudlet } from '@cloudlet/toast';
+import { toasterAgent } from '@cloudlet/toast/agent';
+
+const cloudlet = createCloudlet();
+const agent = createAgent();
+const disconnect = agent.connect(toasterAgent(cloudlet));
+
+agent.snapshot(); // the Toaster's record, then one per notification
+disconnect();
+```
+
+The subpath may change in any minor release; the main entry never loads it. The adapter speaks agent
+protocol 1, and the bridge refuses an adapter with another protocol number with a `TypeError` at
+`connect`, so neither package depends on the other: any `@cloudlet/agent` 0.x that understands
+protocol 1 works with it. Records, verbs and messages: https://cloudlet.dev/docs/agents/api/toast.
 
 ## Contributing and security
 

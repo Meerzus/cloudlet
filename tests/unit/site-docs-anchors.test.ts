@@ -83,11 +83,12 @@ describe('site docs anchors', () => {
     expect(broken).toEqual([]);
   });
 
-  it('keeps the Preview heading the Markdown for agents names on every component page', () => {
-    // docs-markdown.ts builds `<page>#preview` from the constants of site.ts, which the link search above cannot see.
+  it('keeps the Preview and Demo headings the Markdown for agents names on the component pages and the Agents page', () => {
+    // docs-markdown.ts builds `<page>#preview` and `<agents>#demo` from the constants of site.ts, which the link search above cannot see.
     for (const page of ['components/toaster/index', 'components/color-picker', 'components/color-palette']) expect(ids(page), page).toContain('preview');
+    expect(ids('agents/index'), 'agents/index').toContain('demo');
     const markdown = readFileSync(new URL('apps/site/src/lib/docs-markdown.ts', ROOT), 'utf8');
-    expect(markdown.match(/_DOCS_PATH\}#([a-z-]+)/gu)?.map((match) => match.split('#')[1])).toEqual(['preview', 'preview', 'preview']);
+    expect(markdown.match(/_DOCS_PATH\}#([a-z-]+)/gu)?.map((match) => match.split('#')[1])).toEqual(['demo', 'preview', 'preview', 'preview']);
   });
 
   it('sends every in-page link of a component page to one of its headings', () => {

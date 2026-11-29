@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * Lighthouse mobile on the static export of the documentation: `/docs` and one
- * Guides page must reach Performance ≥ 90, Accessibility = 100 and CLS ≈ 0 (< 0.01). Lighthouse
+ * Lighthouse mobile on the static export of the documentation: the Toaster's page, one
+ * Guides page and the Agents page with its demo must reach Performance ≥ 90, Accessibility = 100 and CLS ≈ 0 (< 0.01). Lighthouse
  * runs through `npx` (not a dependency of the workspace) in Playwright's Chromium.
  *
  *   npm run build && npm run build:site
@@ -23,7 +23,7 @@ import { chromium } from '@playwright/test';
 import { serve } from './serve-out.mjs';
 
 const LIGHTHOUSE = 'lighthouse@13.5.0';
-const PATHS = ['/docs/components/toaster', '/docs/components/toaster/notifications'];
+const PATHS = ['/docs/components/toaster', '/docs/components/toaster/notifications', '/docs/agents'];
 const THRESHOLDS = { performance: 0.9, accessibility: 1, cls: 0.01 };
 // Ubuntu 24.04 runners forbid the unprivileged user namespaces Chrome's sandbox needs, so Chrome dies
 // before it opens its debugging port; Playwright passes --no-sandbox itself, Lighthouse's launcher does
