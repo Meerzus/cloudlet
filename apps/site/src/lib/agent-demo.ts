@@ -19,11 +19,15 @@ export const DEMO = {
   linkTitle: 'Link copied',
   picker: 'Accent color',
   palette: 'Brand palette',
-  /** The colors the demo starts from and the ones the agent sets and adds. */
-  accentStart: '#245cdb',
-  paletteStart: ['#ff9500', '#5ac8fa'],
-  accent: '#34c759',
-  added: '#af52de',
+  /**
+   * The colors the demo starts from and the ones the agent sets and adds: `harmoniesOf` of a pastel
+   * sky blue (hsl 200 50% 72%) — the accent and the palette start at it, the palette holds its
+   * Analogous colors once the agent adds the third, and the agent's accent is its Complement.
+   */
+  accentStart: '#94c3db',
+  paletteStart: ['#94c3db', '#a5bce3'],
+  accent: '#dcb199',
+  added: '#8dc7cb',
 } as const;
 
 /** Milliseconds between two calls, so a person can watch the page change. */

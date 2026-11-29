@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.4.0 — 2026-11-29
+
+The stable release of 1.4.0-rc.1, published to npm as `latest` (`npm install @cloudlet/toast`); the
+code is the prerelease's. New since 1.3.0: the `reducedMotion` prop, `source` on every event and
+close notice, and the experimental `@cloudlet/toast/agent` subpath, which connects a controller to
+the kit's agent bridge `@cloudlet/agent` (https://cloudlet.dev/docs/agents); the root entry does not
+load it. Two things to check when you upgrade from 1.3.0: an ancestor with `data-reduced-motion` now
+calms the Toaster, and code that builds an event, a close notice or an Island snapshot by hand now
+adds `source`. Every change is listed in this changelog under 1.4.0-rc.1.
 
 ### Documentation
 

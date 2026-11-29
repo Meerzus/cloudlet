@@ -48,6 +48,17 @@ npm install @cloudlet/toast
 
 If Cloudlet saves you some work, a star helps the next developer find it.
 
+## Agents (experimental)
+
+An agent in your app can read and act on Cloudlet components through `@cloudlet/agent`, under the
+permission your app grants. Steps with consequences wait for a person.
+
+```sh
+npm install @cloudlet/agent
+```
+
+Try it live and read the reference in the [Agents docs](https://cloudlet.dev/docs/agents).
+
 ## Contributing
 
 Bug reports and ideas are welcome in [issues](https://github.com/Meerzus/cloudlet/issues). The

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { toasterAgent } from '../../packages/toast/src/agent';
 import { agentDemoMarkdown, DEMO, SAMPLE_LOG, SAMPLE_SUMMARY, type DemoLine } from '../../apps/site/src/lib/agent-demo';
 import { describeSnapshot, runDemoScenario } from '../../apps/site/src/lib/agent-demo-script';
+import { harmoniesOf } from '../../apps/site/src/lib/harmonies';
 
 /**
  * The scripted agent of the Agents page against the real bridge and the real Toaster adapter: it
@@ -97,5 +98,16 @@ describe('the Agents page demo', () => {
     expect(markdown).toContain('https://cloudlet.dev/docs/agents#demo');
     for (const line of SAMPLE_LOG) expect(markdown).toContain(line.phrase);
     expect(markdown).toContain(SAMPLE_SUMMARY);
+    expect(markdown).toContain(DEMO.accent);
+    expect(markdown).toContain(DEMO.added);
+  });
+
+  it('takes its colors from the harmonies of its start color: Analogous in the palette, the Complement for the accent', () => {
+    const harmony = (id: string) => harmoniesOf(DEMO.accentStart).find((entry) => entry.id === id)?.colors;
+    const [base, below, above] = harmony('analogous') ?? [];
+    expect(DEMO.paletteStart).toEqual([base, above]);
+    expect(DEMO.added).toBe(below);
+    expect(DEMO.accent).toBe(harmony('complement')?.[1]);
+    expect(DEMO.accentStart).toBe(base);
   });
 });
