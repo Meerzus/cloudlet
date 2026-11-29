@@ -103,6 +103,11 @@ export interface CenterHook<Slot> {
   readonly takes: (record: RecordState<Slot>) => boolean;
   /** Time on screen of a toast that goes to the center when its spec gives none. */
   readonly duration: number;
+  /**
+   * Asked each time a record enters the center: the record to close because the center holds more
+   * than it keeps, or null.
+   */
+  readonly excess: () => RecordState<Slot> | null;
 }
 
 export const ATTENTION_DELAY = 600;
@@ -207,7 +212,14 @@ export interface ControllerKernel<Slot> {
    * Moves a Toaster record to the center inside the caller's transaction: it leaves everything the
    * Toaster sees, as a closed record would, without closing. `source` is who moved it.
    */
-  readonly toCenter: (record: RecordState<Slot>, source: ChangeSource) => void;
+  readonly toCenter: (record: RecordState<Slot>, source: ChangeSource, deliveries: Delivery[]) => void;
+  /** Closes an open record wherever it is, inside the caller's transaction. */
+  readonly remove: (record: RecordState<Slot>, reason: CloseReason, deliveries: Delivery[], source: ChangeSource) => void;
+  /**
+   * Admits a validated spec straight into the center, whether it is open or not: no toast and no
+   * place in the Toaster's capacity. The center checks its own capacity first.
+   */
+  readonly admitToCenter: (spec: NotificationSpec<Slot>) => AdmissionResult;
   readonly acknowledgeOverflow: (source: ChangeSource) => typeof APPLIED | typeof UNCHANGED | Rejected<'disposed'>;
   readonly clear: (reason: 'clear' | 'clear-button', source: ChangeSource) => ClearResult;
   readonly reportRendererLoadError: (error: unknown) => void;
@@ -433,7 +445,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       const deliveries: Delivery[] = [];
       // A toast that goes to the center leaves for it instead of closing.
       for (const record of due) {
-        if (center?.takes(record)) toCenter(record, 'system');
+        if (center?.takes(record)) toCenter(record, 'system', deliveries);
         else remove(record, 'timeout', deliveries, 'system');
       }
       // An early delivery only rearms; a late delivery closes exactly the due generations.
@@ -632,11 +644,17 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     records.delete(record.handle.id);
   }
   /** The toast leaves for the center: no close, no event; the record stays open there. */
-  function toCenter(record: RecordState<Slot>, source: ChangeSource): void {
+  function toCenter(record: RecordState<Slot>, source: ChangeSource, deliveries: Delivery[]): void {
     leave(record, source);
     retire(record);
     record.remaining = record.activeSince = null;
     centerRecords.set(record.handle.id, record);
+    evict(deliveries);
+  }
+  /** A center over its capacity closes its oldest record, which may be the one that just came. */
+  function evict(deliveries: Delivery[]): void {
+    const excess = center?.excess();
+    if (excess) remove(excess, 'clear', deliveries, 'system');
   }
   function remove(record: RecordState<Slot>, reason: CloseReason, deliveries: Delivery[], source: ChangeSource): void {
     if (centerRecords.get(record.handle.id) === record) centerRecords.delete(record.handle.id);
@@ -698,7 +716,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     }
     return insert(spec);
   }
-  function insert(spec: NotificationSpec<Slot>, initialize?: (record: RecordState<Slot>) => void): AdmissionResult {
+  // `toCenterNow` is the center's own `add`: the record goes straight to the center, open or not.
+  function insert(spec: NotificationSpec<Slot>, initialize?: (record: RecordState<Slot>) => void, toCenterNow = false): AdmissionResult {
     if (spec.id !== undefined && (records.has(spec.id) || centerRecords.has(spec.id))) return reject('id-conflict');
     const existing = spec.dedupeKey === undefined ? undefined : [...records.values()].find((record) => record.dedupeKey === spec.dedupeKey);
     if (existing) {
@@ -712,7 +731,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     // While the center is open, a notification that goes to it skips the Toaster altogether: no
     // toast, no presentation, no attention, nothing for the Toaster to announce, and no place in
     // its capacity. Only `track` passes `initialize`, which binds the operation.
-    const direct = center?.receives(spec, initialize !== undefined) === true;
+    const direct = toCenterNow || center?.receives(spec, initialize !== undefined) === true;
     if (!direct && records.size >= 100) {
       mutate((deliveries) => {
         overflow = Math.min(Number.MAX_SAFE_INTEGER, overflow + 1);
@@ -767,6 +786,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       const operation = record.operation.getSnapshot();
       deliveries.push({ type: 'operation-started', source: 'app', handle, token: operation.token, attempt: operation.attempt });
     }
+    if (direct) evict(deliveries);
     commit(deliveries, now);
     return { status: 'created', handle };
   }
@@ -1098,7 +1118,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     get overflowAnnounced() { return overflowAnnounced; }, set overflowAnnounced(value) { overflowAnnounced = value; },
     interacting, dirty, reach, summon,
     token, diagnostic, failure, mutate, commit, settle, assign, newest, formOf, handleError, withRecord,
-    autoDismissing, setHostAutoDismiss, dismiss, holds, close, toCenter, acknowledgeOverflow, clear,
+    autoDismissing, setHostAutoDismiss, dismiss, holds, close, toCenter, remove,
+    admitToCenter: (spec) => insert(spec, undefined, true), acknowledgeOverflow, clear,
     reportRendererLoadError(error) {
       if (!disposed) diagnostic({ code: 'renderer-load-error', source: 'Toaster', message: 'Toaster renderer failed to load', error });
     },

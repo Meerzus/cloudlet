@@ -35,6 +35,21 @@
   to the center still show. `close()` only closes the center: nothing comes back to the Toaster,
   and new arrivals count as unseen again. Both answer `unchanged` when the center already is in that
   state and `disposed` after the controller is disposed.
+- The notification center takes notifications of its own and clears: `add(spec)` puts a
+  notification straight into the center without a toast, open or closed, with its own wall-clock
+  `time` (milliseconds since the epoch; omitted, the time it is added) and its `group`. The spec is
+  checked as `show` checks one, `time` must be a finite number, and `dedupeKey` and `center` are
+  refused; the answer is `created`, or `rejected` with `invalid-input`, `disposed`, `id-conflict`
+  (the `id` belongs to a live toast or a notification in the center, so loading the same
+  notifications twice gives no duplicates) or `capacity`. It sends `admitted` and counts as unseen
+  while the center is closed. Entries keep their order by `time`, newest first, the later arrival
+  first on a tie. The center keeps at most 100 notifications that have left the Toaster: one more
+  closes the oldest by time (`closed` with `clear` from `system`, and its `onClose`), and an `add`
+  older than all of a full center is refused with `capacity`; live toasts and the Toaster's missed
+  count are not affected. `clear()` closes every notification of the center and every live toast
+  that goes to it in one commit (`clear` from `app`) and answers with how many it closed; "Saved"
+  and other toasts that do not go to the center stay, and `controller.clear()` and the Island's
+  Clear all still leave the center alone.
 
 ## 1.4.1 — 2026-11-29
 

@@ -152,8 +152,13 @@ async function sequence(seed: number, withCenter: boolean) {
     }
     // With a center, it is opened and closed now and then; the stream of choices without one stays
     // as it was recorded.
+    // Records are added to it, with times before and after now, and it is cleared now and then.
     if (center && random(12) === 0) {
-      if (center.getSnapshot().open) center.close();
+      const choice = random(4);
+      if (choice === 0) {
+        trace.push(['add', center.add({ id: `n-${random(40)}`, title: `Loaded ${step}`, time: Date.now() + random(200_000) - 100_000 }).status]);
+      } else if (choice === 1 && random(3) === 0) trace.push(['center clear', center.clear().status]);
+      else if (center.getSnapshot().open) center.close();
       else if (center.open().status === 'applied') opened.opens++;
     }
     // The renderer usually shows what it is given: acknowledge most presentations.
@@ -553,7 +558,7 @@ describe('a record in the center', () => {
       // An action in progress holds the toast's time; the center's entry point takes it anyway, as
       // opening the center does.
       const k = getControllerKernel<unknown>(t.controller as Core);
-      k.mutate(() => k.toCenter(k.records.get(handle.id)!, 'app'));
+      k.mutate((deliveries) => k.toCenter(k.records.get(handle.id)!, 'app', deliveries));
       expect(t.entry(handle)).toMatchObject({ toast: false, action: { status: 'pending' } });
       if (outcome === 'success') pending.resolve(); else pending.reject(new Error('offline'));
       await Promise.resolve(); await Promise.resolve(); await Promise.resolve();

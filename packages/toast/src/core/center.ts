@@ -1,9 +1,11 @@
 import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterSnapshot } from '../contracts/center.js';
-import type { MutationResult } from '../contracts/controller.js';
+import type { ClearResult, MutationResult } from '../contracts/controller.js';
 import type { ChangeSource } from '../contracts/events.js';
-import type { NotificationContent, NotificationSpec } from '../contracts/notifications.js';
+import type { InputIssue } from '../contracts/identity.js';
+import type { AdmissionResult, CloseReason, NotificationContent, NotificationSpec } from '../contracts/notifications.js';
 import type { RecordState } from './controller.js';
 import { UNCHANGED, getControllerKernel, reject, type ControllerKernel } from './controller.js';
+import { validateSpec } from './validation.js';
 
 // The notification center's side of a controller. Only the `center` entry imports this module, so
 // the root entry and the renderer chunk never carry it. The core keeps one slot for it (`center`
@@ -17,12 +19,20 @@ import { UNCHANGED, getControllerKernel, reject, type ControllerKernel } from '.
 // While the center is open, the Toaster keeps only what does not go to the center: opening takes
 // every live toast that goes to it, in one commit, and a new one is admitted straight into the
 // center. Closing changes only the state.
+//
+// `add` admits a notification straight into the center with its own wall-clock time, open or not.
+// The center keeps at most 100 records that have left the Toaster (live toasts count against the
+// Toaster's capacity instead): one more closes the oldest by time, and an `add` that would itself
+// be the oldest is refused. `clear` closes every record of the center and every live toast that
+// goes to it.
 
 const freeze = Object.freeze;
 const EMPTY: readonly never[] = freeze([]);
 const SERVER: NotificationCenterSnapshot<never> = freeze({ open: false, entries: EMPTY, unseen: 0 });
 /** Time on screen of a toast that goes to the center, when its spec gives none. */
 const TOAST_DURATION = 8000;
+/** Records the center keeps once they have left the Toaster. */
+const CAPACITY = 100;
 
 /** When a record reached the center: its wall-clock time and its place in arrival order. */
 interface Arrival {
@@ -32,8 +42,46 @@ interface Arrival {
 
 // One center per kernel, so a second call on the same controller returns the first center.
 const centers = new WeakMap<ControllerKernel<unknown>, NotificationCenterController<unknown>>();
-// Opening and closing with a named source, for the center's own interface.
-const openers = new WeakMap<object, (open: boolean, source: ChangeSource) => MutationResult>();
+// Opening, closing and clearing with a named source, for the center's own interface.
+interface Inner {
+  readonly setOpen: (open: boolean, source: ChangeSource) => MutationResult;
+  readonly clear: (reason: CloseReason, source: ChangeSource) => ClearResult;
+}
+const inners = new WeakMap<object, Inner>();
+const innerOf = (center: NotificationCenterController<unknown>) => {
+  const inner = inners.get(center);
+  if (!inner) throw new TypeError('Notification center was not created by this Cloudlet package instance');
+  return inner;
+};
+
+/**
+ * Checks a spec for `add`: the Toaster's rules for a spec, a `time` that is a finite number, and no
+ * `dedupeKey` or `center`. Returns the spec without `time` for the core.
+ */
+function check(value: unknown): { readonly issues: readonly InputIssue[]; readonly spec: unknown; readonly time: number | undefined } {
+  const time = value !== null && typeof value === 'object' ? Object.getOwnPropertyDescriptor(value, 'time') : undefined;
+  let spec = value;
+  const extra: InputIssue[] = [];
+  if (time) {
+    // The copy keeps every other property as it is, accessors too, for the spec's own check.
+    const rest = Object.create(Object.getPrototypeOf(value)) as object;
+    for (const key of Reflect.ownKeys(value as object)) {
+      if (key !== 'time') Object.defineProperty(rest, key, Object.getOwnPropertyDescriptor(value, key)!);
+    }
+    spec = rest;
+    if (!('value' in time)) extra.push(freeze({ path: 'time', message: 'Expected a data property' }));
+    else if (time.value === undefined) extra.push(freeze({ path: 'time', message: 'Omit optional fields instead of passing undefined' }));
+    else if (typeof time.value !== 'number' || !Number.isFinite(time.value)) extra.push(freeze({ path: 'time', message: 'Expected a finite number' }));
+  }
+  const issues = [...validateSpec(spec)];
+  if (spec !== null && typeof spec === 'object') {
+    for (const key of ['dedupeKey', 'center']) {
+      if (Object.hasOwn(spec, key)) issues.push(freeze({ path: key, message: 'Field is not allowed for the notification center' }));
+    }
+  }
+  issues.push(...extra);
+  return { issues: freeze(issues), spec, time: extra.length || !time ? undefined : time.value as number };
+}
 
 /** The center's rule: the spec's flag, else a description, an action or an operation. */
 const rule = (flag: boolean | undefined, content: Pick<NotificationContent<unknown>, 'description' | 'action'>, operation: boolean) =>
@@ -45,9 +93,15 @@ const goesToCenter = (record: RecordState<unknown>) => rule(record.center, recor
  * The public `open()` and `close()` act for the app.
  */
 export function setCenterOpen(center: NotificationCenterController<unknown>, open: boolean, source: ChangeSource): MutationResult {
-  const set = openers.get(center);
-  if (!set) throw new TypeError('Notification center was not created by this Cloudlet package instance');
-  return set(open, source);
+  return innerOf(center).setOpen(open, source);
+}
+
+/**
+ * Clears a center with a named reason and source (a close button, a swipe or the clear button of
+ * the center's own interface). The public `clear()` closes with `clear` for the app.
+ */
+export function clearCenter(center: NotificationCenterController<unknown>, reason: CloseReason, source: ChangeSource): ClearResult {
+  return innerOf(center).clear(reason, source);
 }
 
 /** Throws a TypeError for a controller this package instance did not create. */
@@ -65,18 +119,35 @@ export function createNotificationCenter<Slot>(controller: object): Notification
   let open = false;
   let source: unknown;
   let snapshot: NotificationCenterSnapshot<Slot> = SERVER;
+  // The time of the record `add` is admitting; any other record takes the time it is admitted.
+  let stamp: number | undefined;
 
   const takes = (record: RecordState<Slot>) => arrivals.has(record) && goesToCenter(record as RecordState<unknown>);
   k.center = freeze({
     admitted(record: RecordState<Slot>) {
-      arrivals.set(record, { time: Date.now(), order: ++arrived });
+      arrivals.set(record, { time: stamp ?? Date.now(), order: ++arrived });
       if (open) seen = arrived;
     },
     receives: (spec: NotificationSpec<Slot>, operation: boolean) => open && rule(spec.center, spec, operation),
     // Records admitted before the center connected never reach it.
     takes,
     duration: TOAST_DURATION,
+    excess: () => k.centerRecords.size > CAPACITY ? oldest() : null,
   });
+
+  /** The center's oldest record by time; of two with the same time, the one that came first. */
+  function oldest(): RecordState<Slot> | null {
+    let found: RecordState<Slot> | null = null;
+    let first: Arrival | undefined;
+    for (const record of k.centerRecords.values()) {
+      const arrival = arrivals.get(record)!;
+      if (!first || arrival.time < first.time || (arrival.time === first.time && arrival.order < first.order)) {
+        found = record;
+        first = arrival;
+      }
+    }
+    return found;
+  }
 
   const entryOf = (record: RecordState<Slot>, arrival: Arrival, toast: boolean): NotificationCenterEntry<Slot> => {
     const operation = record.operation?.getSnapshot() ?? null;
@@ -117,15 +188,38 @@ export function createNotificationCenter<Slot>(controller: object): Notification
   function setOpen(next: boolean, by: ChangeSource): MutationResult {
     if (k.disposed) return reject('disposed');
     if (open === next) return UNCHANGED;
-    return k.mutate(() => {
+    return k.mutate((deliveries) => {
       open = next;
       if (!next) return;
       seen = arrived;
       // Every live toast that goes to the center leaves the Toaster in this one commit, with its
       // form values, its action and its operation, whatever holds its time. The core moves the
       // Island, attention, an agent's request and focus off each, as when a toast's time runs out.
-      for (const record of [...k.records.values()]) if (takes(record)) k.toCenter(record, by);
+      for (const record of [...k.records.values()]) if (takes(record)) k.toCenter(record, by, deliveries);
     });
+  }
+
+  function add(input: unknown): AdmissionResult {
+    if (k.disposed) return reject('disposed');
+    const { issues, spec, time } = check(input);
+    if (issues.length) {
+      k.diagnostic({ code: 'invalid-input', source: 'center.add', message: 'Invalid notification specification' });
+      return { ...reject('invalid-input'), issues };
+    }
+    const valid = spec as NotificationSpec<Slot>;
+    if (valid.id !== undefined && (k.records.has(valid.id) || k.centerRecords.has(valid.id))) return reject('id-conflict');
+    const at = time ?? Date.now();
+    // A full center takes a newer record in place of its oldest; one older than all it refuses.
+    if (k.centerRecords.size >= CAPACITY && at < arrivals.get(oldest()!)!.time) return reject('capacity');
+    stamp = at;
+    try { return k.admitToCenter(valid); } finally { stamp = undefined; }
+  }
+
+  function clear(reason: CloseReason, by: ChangeSource): ClearResult {
+    if (k.disposed) return reject('disposed');
+    const closing = [...k.centerRecords.values(), ...[...k.records.values()].filter(takes)];
+    if (closing.length) k.mutate((deliveries) => { for (const record of closing) k.remove(record, reason, deliveries, by); });
+    return { status: 'cleared', count: closing.length };
   }
 
   const center = freeze<NotificationCenterController<Slot>>({
@@ -143,11 +237,10 @@ export function createNotificationCenter<Slot>(controller: object): Notification
     },
     open: () => setOpen(true, 'app'),
     close: () => setOpen(false, 'app'),
-    // Adding and clearing arrive with the center's later changes; until then they change nothing.
-    add: () => k.disposed ? reject('disposed') : reject('invalid-input'),
-    clear: () => k.disposed ? reject('disposed') : { status: 'cleared', count: 0 },
+    add: (spec) => add(spec),
+    clear: () => clear('clear', 'app'),
   });
   centers.set(k as ControllerKernel<unknown>, center as NotificationCenterController<unknown>);
-  openers.set(center, setOpen);
+  inners.set(center, { setOpen, clear });
   return center;
 }

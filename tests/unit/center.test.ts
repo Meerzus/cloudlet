@@ -112,18 +112,17 @@ describe('notification center subpath', () => {
     expect(Object.isFrozen(server) && Object.isFrozen(server.entries)).toBe(true);
   });
 
-  it('answers add and clear without changing anything yet, and empties on dispose', () => {
+  it('empties on dispose and then answers disposed', () => {
     const { controller } = harness();
     const center = createNotificationCenter(controller);
     admit(controller, { title: 'Live', center: true });
-    const snapshot = center.getSnapshot();
-    expect(center.add({ title: 'From the server' })).toMatchObject({ status: 'rejected' });
-    expect(center.clear()).toEqual({ status: 'cleared', count: 0 });
-    expect(center.getSnapshot()).toBe(snapshot);
+    expect(center.add({ title: 'From the server' })).toMatchObject({ status: 'created' });
+    expect(center.getSnapshot().entries.length).toBe(2);
     controller.dispose();
     expect(center.getSnapshot()).toMatchObject({ entries: [], unseen: 0 });
     expect(center.open()).toEqual({ status: 'rejected', reason: 'disposed' });
     expect(center.clear()).toEqual({ status: 'rejected', reason: 'disposed' });
+    expect(center.add({ title: 'Late' })).toEqual({ status: 'rejected', reason: 'disposed' });
   });
 });
 
