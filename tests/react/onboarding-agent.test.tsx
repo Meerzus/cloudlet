@@ -135,6 +135,33 @@ describe('useOnboardingAgent', () => {
     expect(JSON.parse(localStorage.getItem('tour') ?? 'null')).toMatchObject({ version: 1, outcome: 'completed' });
   });
 
+  it('leaves the way Done and Skip do: a completed tour opens past the screen, a closed one folds', async () => {
+    const steps = STEPS.filter((item) => !item.advanceOn);
+    const dim = () => document.querySelector('.onboarding-dim')?.getAttribute('d') ?? '';
+    const closing = () => document.querySelector<HTMLElement>('.onboarding')?.dataset.state;
+    // The person's Done, for comparison.
+    const person = render(<Page><Onboarding steps={steps} defaultOpen defaultStep="done" reducedMotion /></Page>);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Done' }));
+    const done = dim();
+    person.unmount();
+
+    const agent = createAgent();
+    render(<Tour agent={agent} steps={steps} />);
+    expect((await run(agent, 'start', ['done'])).ok).toBe(true);
+    await screen.findByRole('dialog');
+    expect((await run(agent, 'next')).ok).toBe(true);
+    expect(closing()).toBe('closing');
+    expect(dim()).toBe(done);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Opened again, a close by the agent folds the tour like Skip.
+    expect((await run(agent, 'start', ['done'])).ok).toBe(true);
+    await screen.findByRole('dialog');
+    expect((await run(agent, 'close')).ok).toBe(true);
+    expect(closing()).toBe('closing');
+    expect(dim()).not.toBe(done);
+  });
+
   it('does not step past a step that waits for the person', async () => {
     const agent = createAgent();
     render(<Tour agent={agent} />);

@@ -59,7 +59,7 @@ export function ProductTour() {
 }
 ```
 
-`onOpenChange(false)` and `onFinish` come when the person closes the tour: Done on the last step finishes it as `completed`, Skip and Esc as `skipped`, and `step` says where they were. When your app closes it through `open={false}`, neither is called: the app already knows. Leave `open` out and give `defaultOpen` for a tour that opens by itself after mount; `step` with `onStepChange` controls the current step the same way, and `defaultStep` picks where an uncontrolled tour starts.
+`onOpenChange(false)` and `onFinish` come when the person closes the tour: Done on the last step finishes it as `completed`, Skip and Esc as `skipped`, and `step` says where they were. When your app closes it through `open={false}`, neither is called: the app already knows. Such a close folds the tour back like Skip; give `exit="complete"` when your app closes it because the person finished, and it opens away like Done. Leave `open` out and give `defaultOpen` for a tour that opens by itself after mount; `step` with `onStepChange` controls the current step the same way, and `defaultStep` picks where an uncontrolled tour starts.
 
 The tour opens out of the element that had focus, usually the button that started it, and Skip folds it back there; Done opens the cutout past the edges of the screen. A step with `advanceOn: "click"` has no Next: it goes on when the person presses its target. The pill sits on the side of the target where it fits, or on the `placement` you give, and stays inside the viewport; the tour follows scrolling and resizing and scrolls a target out of view into the middle of the screen.
 
@@ -142,7 +142,7 @@ export function TourAgent() {
 }
 ```
 
-The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component: 'onboarding'`, `label`, `open`, `step` (the id it shows, `null` while closed) and `steps`, every step as an `OnboardingEntryStep` with `id`, `title`, `body` (`null` without text) and `waitsForPerson`. So an agent can read the steps as a map of your app even while the tour is closed. Its verbs, an `OnboardingAction`, are `start [id?]` while it is closed, and `next`, `back`, `go [id]` and `close` while it is open; all are allowed unless the bridge's `allow` says no, and each answers with `{ open, step }` after it. `next` on the last step finishes the tour as `completed` and `close` as `skipped`, the way Done and Skip do: the `storageKey` record and `onFinish` hear them, then `onOpenChange(false)`.
+The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component: 'onboarding'`, `label`, `open`, `step` (the id it shows, `null` while closed) and `steps`, every step as an `OnboardingEntryStep` with `id`, `title`, `body` (`null` without text) and `waitsForPerson`. So an agent can read the steps as a map of your app even while the tour is closed. Its verbs, an `OnboardingAction`, are `start [id?]` while it is closed, and `next`, `back`, `go [id]` and `close` while it is open; all are allowed unless the bridge's `allow` says no, and each answers with `{ open, step }` after it. `next` on the last step finishes the tour as `completed` and `close` as `skipped`, the way Done and Skip do: the `storageKey` record and `onFinish` hear them, then `onOpenChange(false)`, and the tour leaves as after them — a completed tour opens away past the screen.
 
 - **A step that waits for the person stays theirs.** `waitsForPerson` is true for a step with `advanceOn: "click"` whose target is on the page. No verb moves forward past it: `next` on it, and `go` or `start` to a later step, answer with an error, and the tour goes on when the person presses the target. An agent may still show that step, go back or close the tour.
 - **The answer is what the tour shows.** A step reads the tour after React commits the app's update; an app that does not follow `onOpenChange` or `onStepChange` reads as `The app did not open "Product tour": it is still closed.` Other refusals name the tour and its steps: `There is no step "nope" in "Product tour". Its steps: "new", "search".`, `"Product tour" is closed. Open it with "start" first.`
@@ -170,6 +170,7 @@ The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component:
 | `onFinish` | `(finish: OnboardingFinish) => void` | — | How the person closed the tour: `{ reason: "completed" \| "skipped", step }`. |
 | `storageKey` | `string` | — | The localStorage key of the "show once" record ([Show once](#show-once)). |
 | `overlay` | `"dim" \| "none"` | `"dim"` | `dim` darkens the page around the cutout and catches presses beside the target; `none` rings the target and leaves the page pressable. |
+| `exit` | `"collapse" \| "complete"` | `"collapse"` | How the tour leaves when your app closes it through `open`: `collapse` folds it back into the element it opened from, like Skip; `complete` opens the cutout past the screen, like Done. |
 | `labels` | `Partial<OnboardingLabels>` | `DEFAULT_LABELS` | Button texts and announcements; anything left out keeps its English default. |
 | `reducedMotion` | `boolean` | `false` | Moves without flight, as under the system's reduced motion. |
 | `className` | `string` | — | Added to the tour's layer; set `--onboarding-*` variables through it. |
@@ -189,7 +190,7 @@ The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component:
 
 ### Keyboard and screen readers
 
-Opening moves focus into the pill. → and ← go to the next and the previous step, → on the last step finishes the tour as `completed`, and Esc skips it. The keys are left alone while focus is in a field, an editable region or a widget that takes arrows, or when your page has handled the key; to close the tour from a field, Tab into the pill first. Tab and Shift+Tab go round the pill's buttons and the target. After a step change focus stays on the pressed button or returns to the pill, and however the tour closes, focus goes back to the element that had it when the tour opened.
+Opening moves focus into the pill. → and ← go to the next and the previous step, → on the last step finishes the tour as `completed`, and Esc skips it. The keys are left alone while focus is in a field, an editable region or a widget that takes arrows, or when your page has handled the key; to close the tour from a field, Tab into the pill first. Tab and Shift+Tab go round the pill's buttons and the target,. After a step change focus stays on the pressed button or returns to the pill, and however the tour closes, focus goes back to the element that had it when the tour opened.
 
 The pill is a non-modal `role="dialog"` named by the step's title and described by its text. A live region speaks each step a moment after it shows, "Step 2 of 5. Create a project. Every project starts here.", so quick presses announce only the step where they stop.
 

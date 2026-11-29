@@ -90,6 +90,11 @@ export interface OnboardingProps {
   readonly storageKey?: string;
   /** `dim` (default) darkens the page around a cutout; `none` leaves the page bright with a ring on the target. */
   readonly overlay?: 'dim' | 'none';
+  /**
+   * How the tour leaves when the app closes it through `open`: `collapse` (default) folds it back into
+   * the element it opened from, like Skip; `complete` opens the cutout past the screen, like Done.
+   */
+  readonly exit?: 'collapse' | 'complete';
   readonly labels?: Partial<OnboardingLabels>;
   /** Moves without flight, like the system's reduced motion or a `data-reduced-motion` ancestor of `<body>`. */
   readonly reducedMotion?: boolean;
@@ -758,9 +763,10 @@ const ANNOUNCE_DELAY = 300;
  * it; Tab and Shift+Tab go round the pill's buttons and the target, → and ← go to the next and the
  * previous step, Esc skips — except while focus is in a field, an editable region or a widget that
  * takes arrows. A live region speaks "Step 2 of 5. Title. Text". Closing returns focus to the element
- * that had it when the tour opened. A step with `advanceOn: 'click'` goes on when the target is
- * pressed. With `storageKey` the tour remembers that it was completed or skipped and does not open
- * on its own again.
+ * that had it when the tour opened. The app closing it through `open` folds it back,
+ * or opens it away like Done with `exit="complete"`. A step with `advanceOn: 'click'` goes on when
+ * the target is pressed. With `storageKey` the tour remembers that it was completed or skipped and
+ * does not open on its own again.
  *
  * Renders into `<body>` in the top layer (`popover="manual"`; `position: fixed` where popovers are
  * missing), nothing on the server. Styles: onboarding.css, imported here (`--onboarding-*`).
@@ -776,6 +782,7 @@ export function Onboarding({
   onFinish,
   storageKey,
   overlay = 'dim',
+  exit = 'collapse',
   labels: partial,
   reducedMotion = false,
   className,
@@ -832,8 +839,8 @@ export function Onboarding({
   const closing = useRef<'collapse' | 'complete' | null>(null);
   const shownIndex = useRef<number | null>(null);
   const copy = useRef<HTMLElement | null>(null);
-  const latest = useRef({ steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep });
-  latest.current = { steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep };
+  const latest = useRef({ steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit });
+  latest.current = { steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit };
 
   // The layer's lifetime: attach the stage, lift the layer into the top layer, follow reduced motion live.
   useLayoutEffect(() => {
@@ -879,7 +886,7 @@ export function Onboarding({
     const document = element.ownerDocument;
     if (!showing) {
       if (!present) return;
-      const kind = closing.current ?? 'collapse';
+      const kind = closing.current ?? latest.current.exit;
       closing.current = null;
       shownIndex.current = null;
       // Focus goes back to where it was at the opening when it is in the tour, on its target or lost

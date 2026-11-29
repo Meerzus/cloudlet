@@ -91,6 +91,25 @@ describe('Onboarding', () => {
     expect(onOpenChange).not.toHaveBeenCalled();
   });
 
+  it('leaves as exit says when the app closes it: collapsed by default, past the screen with complete', async () => {
+    const closingPath = async (props: Partial<React.ComponentProps<typeof Onboarding>>, close: (rerender: (ui: React.ReactElement) => void) => void) => {
+      const { rerender, unmount } = render(<Page><Onboarding steps={STEPS} defaultStep="done" reducedMotion {...props} /></Page>);
+      await screen.findByRole('dialog');
+      close(rerender);
+      expect(layer()?.dataset.state).toBe('closing');
+      const path = dimPath();
+      unmount();
+      return path;
+    };
+    const done = await closingPath({ defaultOpen: true }, () => fireEvent.click(button('Done')));
+    const complete = await closingPath({ open: true, exit: 'complete' }, (rerender) => rerender(<Page><Onboarding steps={STEPS} open={false} defaultStep="done" reducedMotion exit="complete" /></Page>));
+    const collapse = await closingPath({ open: true }, (rerender) => rerender(<Page><Onboarding steps={STEPS} open={false} defaultStep="done" reducedMotion /></Page>));
+    expect(complete).toBe(done);
+    // Past every edge: the cutout overhangs the viewport by its 48 px corner.
+    expect(complete).toContain(`M0 -48H${window.innerWidth}A48 48`);
+    expect(collapse).not.toBe(done);
+  });
+
   it('asks a controlled owner to close on Skip and stays until it does', async () => {
     const onOpenChange = vi.fn();
     render(<Page><Onboarding steps={STEPS} open reducedMotion onOpenChange={onOpenChange} /></Page>);

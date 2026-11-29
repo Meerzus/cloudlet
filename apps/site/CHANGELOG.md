@@ -77,6 +77,9 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 - A target sitting right below a sticky header, its centre in view but the cutout's edge under the
   header (or inside the page's `scroll-padding-top`), scrolls into the middle like one out of view;
   a target inside the sticky header itself does not scroll.
+- `exit` says how the tour leaves when the app closes it through `open`: `collapse` (the default)
+  folds it back like Skip, `complete` opens the cutout past the screen like Done. The agent's `next`
+  on the last step now leaves that way too, instead of folding the tour back.
 
 ## 2026-11-25
 

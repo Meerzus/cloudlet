@@ -446,7 +446,8 @@ interface Committed {
  * person to press its target (`advanceOn: 'click'`, target on the page): `next` on it, and `go` or
  * `start` beyond it, answer with an error. `next` on the last step finishes the tour as
  * `completed` and `close` as `skipped`, the way Done and Skip do: the tour's `storageKey` record
- * and `onFinish` hear them, then `onOpenChange(false)`.
+ * and `onFinish` hear them, then `onOpenChange(false)`, and the tour leaves as it would after them
+ * (the hook sets its `exit`): a completed tour opens the cutout past the screen.
  *
  * Each change reaches `agent.subscribe` under the keys `open` and `step` (`null` while closed) with
  * who started it: `user` through the tour, `agent` through a step, `app` when the app changed the
@@ -476,9 +477,13 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
   // on, so the closing pill does not change its text.
   const [restart, setRestart] = useState(false);
   const givenOpen = open ?? ownOpen;
+  // How the agent's last `next` or `close` finished the tour: the tour leaves the way Done or Skip
+  // would, not as an app's close. Cleared when the tour opens again.
+  const [ended, setEnded] = useState<OnboardingFinish['reason'] | null>(null);
   const [seenOpen, setSeenOpen] = useState(givenOpen);
   if (seenOpen !== givenOpen) {
     setSeenOpen(givenOpen);
+    if (givenOpen) setEnded(null);
     if (step === undefined) {
       if (!givenOpen) setRestart(true);
       else if (restart) {
@@ -514,6 +519,7 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
       writeRecord(store, storageKey, markFinished(readRecord(store, storageKey), why, Date.now()));
     }
     reason.current = why;
+    setEnded(why);
     onFinish?.({ reason: why, step: at });
     writeOpen(false);
   };
@@ -687,5 +693,6 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
     onFinish?.(finished);
   };
 
-  return { ...props, open: givenOpen, step: givenStep, onOpenChange: handleOpenChange, onStepChange: handleStepChange, onFinish: handleFinish };
+  const exit = ended === null ? props.exit : ended === 'completed' ? 'complete' : 'collapse';
+  return { ...props, open: givenOpen, step: givenStep, exit, onOpenChange: handleOpenChange, onStepChange: handleStepChange, onFinish: handleFinish };
 }
