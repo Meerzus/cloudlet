@@ -177,6 +177,36 @@ function covered(target: Element, rect: Rect, layer: Element): boolean {
   return top !== undefined && !target.contains(top);
 }
 
+/** Inside an element that stays put while the page scrolls (a fixed or sticky header), itself included. */
+function pinned(element: Element): boolean {
+  const view = element.ownerDocument.defaultView;
+  if (!view) return false;
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    const position = view.getComputedStyle(node).position;
+    if (position === 'fixed' || position === 'sticky') return true;
+  }
+  return false;
+}
+
+/**
+ * The cutout's top or bottom edge, `PADDING` outside the target, would lie under something pinned to
+ * the viewport — a sticky header the target sits right below — or inside the page's
+ * `scroll-padding-top`. A target that is itself pinned scrolls nowhere and does not count.
+ */
+function edgeHidden(target: Element, rect: Rect, layer: Element): boolean {
+  const document = target.ownerDocument;
+  const view = document.defaultView;
+  if (!view || pinned(target)) return false;
+  const inset = parseFloat(view.getComputedStyle(document.documentElement).scrollPaddingTop);
+  if (Number.isFinite(inset) && inset > 0 && rect.y - PADDING < inset) return true;
+  if (typeof document.elementsFromPoint !== 'function') return false;
+  const x = rect.x + rect.width / 2;
+  return [rect.y - PADDING + 1, rect.y + rect.height + PADDING - 1].some((y) => {
+    const top = document.elementsFromPoint(x, y).find((element) => !layer.contains(element));
+    return top !== undefined && !target.contains(top) && !top.contains(target) && pinned(top);
+  });
+}
+
 const sameSize = (a: Rect, b: Rect) => Math.abs(a.width - b.width) < 0.5 && Math.abs(a.height - b.height) < 0.5;
 const px = (value: number) => `${Math.round(value * 100) / 100}px`;
 
@@ -319,9 +349,9 @@ class Stage {
     this.viewport = viewportOf(parts.root);
     if (target) {
       const rect = rectOf(target);
-      // A target out of view, or under a sticky header, scrolls into the middle; the cutout chases it
-      // as it comes (scroll events move it).
-      if ((!inView(rect, this.viewport) || covered(target, rect, parts.root)) && typeof target.scrollIntoView === 'function') {
+      // A target out of view, under a sticky header or with the cutout's edge under one, scrolls into
+      // the middle; the cutout chases it as it comes (scroll events move it).
+      if ((!inView(rect, this.viewport) || covered(target, rect, parts.root) || edgeHidden(target, rect, parts.root)) && typeof target.scrollIntoView === 'function') {
         target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: this.still ? 'instant' : 'smooth' });
       }
     }
@@ -638,6 +668,7 @@ function focusedOutside(root: Element): Element | null {
   if (!active || active === root.ownerDocument.body || active === root.ownerDocument.documentElement || root.contains(active)) return null;
   return active;
 }
+
 
 /** An inert copy of the text for the blur swap: no ids or names, hidden from assistive tech. */
 function snapshot(text: HTMLElement): HTMLElement {

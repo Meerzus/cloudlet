@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { renderToString } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Onboarding, type OnboardingFinish, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
@@ -162,6 +163,58 @@ describe('Onboarding', () => {
     } finally {
       Element.prototype.scrollIntoView = saved.scrollIntoView;
       document.elementsFromPoint = saved.elementsFromPoint;
+      header.remove();
+    }
+  });
+
+  it('scrolls a target whose cutout edge lies under a sticky header or in the scroll padding, but not a pinned target', async () => {
+    const header = document.createElement('header');
+    header.style.position = 'sticky';
+    document.body.append(header);
+    const saved = { scrollIntoView: Element.prototype.scrollIntoView, elementsFromPoint: document.elementsFromPoint };
+    const scrollIntoView = vi.fn();
+    Element.prototype.scrollIntoView = scrollIntoView;
+    // The target's centre is open; only above its top edge (setup puts every element at y 0) lies the header.
+    const edge = { element: header as Element };
+    const target = { selector: '#create' };
+    document.elementsFromPoint = (_x: number, y: number) => [...(layer() ? [layer()!] : []), y < 0 ? edge.element : document.querySelector(target.selector)!];
+    try {
+      const { unmount } = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion /></Page>);
+      await screen.findByRole('dialog');
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView.mock.contexts[0]).toBe(document.querySelector('#create'));
+      unmount();
+
+      // Something static above the edge (the target's neighbour) is no reason to scroll.
+      edge.element = document.body.appendChild(document.createElement('p'));
+      scrollIntoView.mockClear();
+      const plain = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion /></Page>);
+      await screen.findByRole('dialog');
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      plain.unmount();
+
+      // The page's scroll-padding-top marks the band a fixed header covers.
+      document.documentElement.style.scrollPaddingTop = '64px';
+      const padded = render(<Page><Onboarding steps={STEPS} defaultOpen reducedMotion /></Page>);
+      await screen.findByRole('dialog');
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      padded.unmount();
+
+      // A target inside the sticky header itself scrolls nowhere.
+      scrollIntoView.mockClear();
+      target.selector = '#pinned';
+      render(
+        <>
+          {createPortal(<button id="pinned" type="button">Menu</button>, header)}
+          <Onboarding steps={[{ id: 'menu', target: '#pinned', title: 'Menu' }]} defaultOpen reducedMotion />
+        </>,
+      );
+      await screen.findByRole('dialog');
+      expect(scrollIntoView).not.toHaveBeenCalled();
+    } finally {
+      Element.prototype.scrollIntoView = saved.scrollIntoView;
+      document.elementsFromPoint = saved.elementsFromPoint;
+      document.documentElement.style.scrollPaddingTop = '';
       header.remove();
     }
   });
