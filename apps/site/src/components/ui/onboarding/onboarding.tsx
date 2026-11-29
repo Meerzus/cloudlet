@@ -51,6 +51,11 @@ export interface OnboardingStep {
   readonly target?: OnboardingTarget;
   readonly title: string;
   readonly body?: string;
+  /**
+   * The step's short line in a checklist ("Create a project"); without it the checklist shows
+   * `title`. The tour does not read it.
+   */
+  readonly task?: string;
   /** Side of the target for the pill; `auto` (the default) picks the side where it fits. */
   readonly placement?: OnboardingPlacement;
   /**

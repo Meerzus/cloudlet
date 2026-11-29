@@ -166,6 +166,12 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   middle of them: with a real press the next step's `before` ran before the target's own `onClick`,
   so a File button that toggles its menu closed the menu that `before` had just opened, and the next
   step waited out its `timeout` in the centre. The registry item carries the change.
+- Groundwork for a "get started" checklist built from the same steps as the tour: a step takes
+  `task`, a short line for the checklist (the tour does not read it), and the item's `storage.ts`
+  keeps a checklist record of its own (the tasks done, and whether it was completed or dismissed)
+  that is read as strictly as the tour's, ignores ids the current list no longer has, and tells
+  watchers of its key about each write. The tour's record is unchanged. The registry item carries the
+  change.
 
 ## 2026-11-25
 

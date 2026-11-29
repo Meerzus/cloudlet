@@ -1,7 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_REMIND,
+  checklistProgress,
   completedAtOf,
+  isChecklistFinished,
+  markChecklistFinished,
+  markTaskDone,
+  parseChecklistRecord,
+  readChecklistRecord,
+  withDone,
+  writeChecklistRecord,
   isFinished,
   isRemindDue,
   localStore,
@@ -16,6 +24,7 @@ import {
   resolveRemind,
   watchRecord,
   writeRecord,
+  type OnboardingChecklistRecord,
   type OnboardingRecord,
   type RecordStore,
 } from '@/components/ui/onboarding/storage';
@@ -339,5 +348,115 @@ describe('onboarding reminder rule', () => {
   it('reports a due show as a time at or before now', () => {
     const record = shown(T, T);
     expect(nextShowAt(record, schedule, T + 2 * D)).toBe(T + 6 * H);
+  });
+});
+
+describe('onboarding checklist memory', () => {
+  const T = 1_764_000_000_000;
+
+  it('reads an open record and a finished one, dropping repeated ids', () => {
+    expect(parseChecklistRecord('{"version":1,"done":[]}')).toEqual({ version: 1, done: [] });
+    expect(parseChecklistRecord('{"version":1,"done":["a","b","a"],"outcome":"dismissed","finishedAt":5}')).toEqual({
+      version: 1,
+      done: ['a', 'b'],
+      outcome: 'dismissed',
+      finishedAt: 5,
+    });
+  });
+
+  it('reads nothing, broken JSON, a tour record and other shapes as no record', () => {
+    for (const raw of [
+      null,
+      '',
+      'not json',
+      'null',
+      '[]',
+      '{}',
+      '{"version":2,"done":[]}',
+      '{"version":1}',
+      '{"version":1,"done":"a"}',
+      '{"version":1,"done":[1]}',
+      '{"version":1,"done":[],"outcome":"completed"}',
+      '{"version":1,"done":[],"finishedAt":5}',
+      '{"version":1,"done":[],"outcome":"skipped","finishedAt":5}',
+      '{"version":1,"done":[],"outcome":"completed","finishedAt":-1}',
+      // The tour's record under the same key.
+      '{"version":1,"firstShownAt":1000,"outcome":"completed","finishedAt":2000}',
+    ]) {
+      expect(parseChecklistRecord(raw)).toBeNull();
+    }
+  });
+
+  it('writes and reads back through a store; silent without one or when it throws', () => {
+    const store = memoryStore({ tour: '{"version":1,"firstShownAt":1000}' });
+    expect(readChecklistRecord(store, 'tour')).toBeNull();
+    expect(readChecklistRecord(store, 'list')).toBeNull();
+    const record = markTaskDone(null, 'project');
+    expect(writeChecklistRecord(store, 'list', record)).toBe(true);
+    expect(readChecklistRecord(store, 'list')).toEqual({ version: 1, done: ['project'] });
+    expect(store.data.tour).toBe('{"version":1,"firstShownAt":1000}');
+    expect(readChecklistRecord(null, 'list')).toBeNull();
+    expect(writeChecklistRecord(null, 'list', record)).toBe(false);
+    expect(readChecklistRecord(failing, 'list')).toBeNull();
+    expect(writeChecklistRecord(failing, 'list', record)).toBe(false);
+  });
+
+  it('marks a task done once, keeps the order and the outcome', () => {
+    const one = markTaskDone(null, 'a');
+    const two = markTaskDone(one, 'b');
+    expect(two.done).toEqual(['a', 'b']);
+    expect(markTaskDone(two, 'a')).toBe(two);
+    const finished = markChecklistFinished(two, 'dismissed', T);
+    expect(markTaskDone(finished, 'c')).toEqual({ version: 1, done: ['a', 'b', 'c'], outcome: 'dismissed', finishedAt: T });
+    expect(withDone(finished, ['c', 'c', 'a'])).toEqual({ version: 1, done: ['c', 'a'], outcome: 'dismissed', finishedAt: T });
+    expect(withDone(null, [])).toEqual({ version: 1, done: [] });
+  });
+
+  it('records the outcome and its time; the last finish wins and what was done stays', () => {
+    const open: OnboardingChecklistRecord = { version: 1, done: ['a'] };
+    expect(isChecklistFinished(null)).toBe(false);
+    expect(isChecklistFinished(open)).toBe(false);
+    const completed = markChecklistFinished(open, 'completed', T);
+    expect(completed).toEqual({ version: 1, done: ['a'], outcome: 'completed', finishedAt: T });
+    expect(isChecklistFinished(completed)).toBe(true);
+    expect(markChecklistFinished(completed, 'dismissed', T + 1)).toEqual({ version: 1, done: ['a'], outcome: 'dismissed', finishedAt: T + 1 });
+    // A controlled list keeps only the outcome.
+    expect(markChecklistFinished(null, 'dismissed', T)).toEqual({ version: 1, done: [], outcome: 'dismissed', finishedAt: T });
+    expect(parseChecklistRecord(JSON.stringify(completed))).toEqual(completed);
+  });
+
+  it('counts by the current list: unknown ids do not count, new tasks are not done', () => {
+    const tasks = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+    expect(checklistProgress(tasks, [])).toEqual({ done: [], total: 3, all: false });
+    expect(checklistProgress(tasks, ['c', 'gone', 'a'])).toEqual({ done: ['a', 'c'], total: 3, all: false });
+    expect(checklistProgress(tasks, ['b', 'c', 'a'])).toEqual({ done: ['a', 'b', 'c'], total: 3, all: true });
+    // A task added to the list later is not done, and the old ids stay in the record.
+    const record = withDone(null, ['a', 'b', 'c', 'gone']);
+    expect(checklistProgress([...tasks, { id: 'd' }], record.done)).toEqual({ done: ['a', 'b', 'c'], total: 4, all: false });
+    expect(record.done).toContain('gone');
+    // A task taken out of the list: the rest can be all done.
+    expect(checklistProgress([{ id: 'a' }, { id: 'b' }], ['a', 'b', 'c'])).toEqual({ done: ['a', 'b'], total: 2, all: true });
+    expect(checklistProgress([], ['a'])).toEqual({ done: [], total: 0, all: false });
+  });
+
+  it('tells a watcher of the key about each checklist write, as with the tour record', () => {
+    const store = memoryStore();
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    try {
+      const heard = vi.fn();
+      const stop = watchRecord('list', heard);
+      writeChecklistRecord(store, 'list', markTaskDone(null, 'a'));
+      writeChecklistRecord(store, 'other', markTaskDone(null, 'a'));
+      expect(writeChecklistRecord(failing, 'list', markTaskDone(null, 'b'))).toBe(false);
+      expect(heard).toHaveBeenCalledTimes(1);
+      target.dispatchEvent(Object.assign(new Event('storage'), { key: 'list' }));
+      expect(heard).toHaveBeenCalledTimes(2);
+      stop();
+      writeChecklistRecord(store, 'list', markTaskDone(null, 'c'));
+      expect(heard).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

@@ -145,11 +145,11 @@ export function readRecord(store: RecordStore | null, key: string): OnboardingRe
 /** The event a stored record sends on `window` in this tab; its `detail` is the key. */
 const RECORD_EVENT = 'onboarding-record';
 
-/** Stores `record` under `key` and tells `watchRecord` in this tab; `false` without a store or when writing throws (quota, private mode). */
-export function writeRecord(store: RecordStore | null, key: string, record: OnboardingRecord): boolean {
+/** Stores `value` as JSON under `key` and tells `watchRecord` in this tab; `false` without a store or when writing throws. */
+function writeJson(store: RecordStore | null, key: string, value: unknown): boolean {
   if (!store) return false;
   try {
-    store.setItem(key, JSON.stringify(record));
+    store.setItem(key, JSON.stringify(value));
   } catch {
     return false;
   }
@@ -157,9 +157,15 @@ export function writeRecord(store: RecordStore | null, key: string, record: Onbo
   return true;
 }
 
+/** Stores `record` under `key` and tells `watchRecord` in this tab; `false` without a store or when writing throws (quota, private mode). */
+export function writeRecord(store: RecordStore | null, key: string, record: OnboardingRecord): boolean {
+  return writeJson(store, key, record);
+}
+
 /**
- * Calls `listener` after the record under `key` was written: by `writeRecord` in this tab, or in
- * another tab (a `storage` event). Returns the unsubscribe; does nothing on the server.
+ * Calls `listener` after the record under `key` was written: by `writeRecord` or
+ * `writeChecklistRecord` in this tab, or in another tab (a `storage` event). Returns the
+ * unsubscribe; does nothing on the server.
  */
 export function watchRecord(key: string, listener: () => void): () => void {
   if (typeof window === 'undefined') return () => {};
@@ -236,4 +242,109 @@ export function nextShowAt(record: OnboardingRecord | null, schedule: RemindSche
 export function isRemindDue(record: OnboardingRecord | null, schedule: RemindSchedule, now: number): boolean {
   const next = nextShowAt(record, schedule, now);
   return next !== null && next <= now;
+}
+
+/*
+ * The checklist's memory under its own `storageKey` (never the tour's key): one JSON record,
+ *
+ * ```json
+ * { "version": 1, "done": ["project", "invite"], "outcome": "completed", "finishedAt": 1764421650000 }
+ * ```
+ *
+ * `done` lists the ids of the tasks done, in the order they were done; an id the current list
+ * does not have is kept but not counted, and a task added later is not done. `outcome` and
+ * `finishedAt` are written when every task is done or the person dismisses the checklist. A tour
+ * record under the same key, or anything else this version does not know, reads as no record.
+ */
+
+export type OnboardingChecklistOutcome = 'completed' | 'dismissed';
+
+export interface OnboardingChecklistRecord {
+  readonly version: 1;
+  /** Ids of the tasks done, without repeats; unknown ids are kept and not counted. */
+  readonly done: readonly string[];
+  /** How the checklist finished; absent until it has. */
+  readonly outcome?: OnboardingChecklistOutcome;
+  /** When it finished, in ms since the epoch; present with `outcome`. */
+  readonly finishedAt?: number;
+}
+
+/** The checklist record in `raw`, or `null` for nothing, broken JSON, a tour record or a shape this version does not know. */
+export function parseChecklistRecord(raw: string | null): OnboardingChecklistRecord | null {
+  if (raw === null) return null;
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (typeof value !== 'object' || value === null) return null;
+  const { version, done, outcome, finishedAt } = value as Record<string, unknown>;
+  if (version !== 1 || !Array.isArray(done) || !done.every((id) => typeof id === 'string')) return null;
+  const record: OnboardingChecklistRecord = { version: 1, done: [...new Set(done as string[])] };
+  if (outcome === undefined && finishedAt === undefined) return record;
+  if ((outcome !== 'completed' && outcome !== 'dismissed') || !isTime(finishedAt)) return null;
+  return { ...record, outcome, finishedAt };
+}
+
+/** The checklist record under `key`; `null` without a store, without a record, for one it cannot read or when reading throws. */
+export function readChecklistRecord(store: RecordStore | null, key: string): OnboardingChecklistRecord | null {
+  if (!store) return null;
+  try {
+    return parseChecklistRecord(store.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+/** Stores the checklist `record` under `key` and tells `watchRecord` in this tab; `false` without a store or when writing throws. */
+export function writeChecklistRecord(store: RecordStore | null, key: string, record: OnboardingChecklistRecord): boolean {
+  return writeJson(store, key, record);
+}
+
+const EMPTY_CHECKLIST: OnboardingChecklistRecord = { version: 1, done: [] };
+
+/** The record with the task `id` done; the same record when it already was. */
+export function markTaskDone(record: OnboardingChecklistRecord | null, id: string): OnboardingChecklistRecord {
+  const current = record ?? EMPTY_CHECKLIST;
+  return current.done.includes(id) ? current : { ...current, done: [...current.done, id] };
+}
+
+/** The record with `done` in place of what it had (a controlled list kept in step), without repeats; the outcome stays. */
+export function withDone(record: OnboardingChecklistRecord | null, done: readonly string[]): OnboardingChecklistRecord {
+  return { ...(record ?? EMPTY_CHECKLIST), done: [...new Set(done)] };
+}
+
+/** The record once the checklist has finished with `outcome` at `at`; what was done stays. */
+export function markChecklistFinished(
+  record: OnboardingChecklistRecord | null,
+  outcome: OnboardingChecklistOutcome,
+  at: number,
+): OnboardingChecklistRecord {
+  return { ...(record ?? EMPTY_CHECKLIST), outcome, finishedAt: at };
+}
+
+/** Whether a checklist that opens on its own (`defaultOpen`) should stay closed: every task was done or it was dismissed. */
+export function isChecklistFinished(record: OnboardingChecklistRecord | null): boolean {
+  return record?.outcome !== undefined;
+}
+
+export interface OnboardingChecklistProgress {
+  /** Ids of the current tasks that are done, in the list's order. */
+  readonly done: readonly string[];
+  /** How many tasks the current list has. */
+  readonly total: number;
+  /** Every task of a non-empty list is done. */
+  readonly all: boolean;
+}
+
+/**
+ * What of the current `tasks` is done by the ids in `done`: ids the list does not have are not
+ * counted (and are not removed from the record), tasks new to the list are not done. An empty list
+ * is never all done, so it never finishes on its own.
+ */
+export function checklistProgress(tasks: readonly { readonly id: string }[], done: readonly string[]): OnboardingChecklistProgress {
+  const recorded = new Set(done);
+  const ids = tasks.filter((task) => recorded.has(task.id)).map((task) => task.id);
+  return { done: ids, total: tasks.length, all: tasks.length > 0 && ids.length === tasks.length };
 }
