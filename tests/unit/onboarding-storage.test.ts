@@ -14,6 +14,7 @@ import {
   readRecord,
   remindEndsAt,
   resolveRemind,
+  watchRecord,
   writeRecord,
   type OnboardingRecord,
   type RecordStore,
@@ -127,6 +128,32 @@ describe('onboarding storage', () => {
     expect(writeRecord(null, 'tour', markShown(null, 1))).toBe(false);
     expect(readRecord(failing, 'tour')).toBeNull();
     expect(writeRecord(failing, 'tour', markShown(null, 1))).toBe(false);
+  });
+
+  it('tells a watcher of the key about each write in this tab and in another; nothing on the server', () => {
+    // The unit project runs in node: no window, so watching does nothing and writing sends nothing.
+    const store = memoryStore();
+    const off = watchRecord('tour', () => { throw new Error('no window, no call'); });
+    off();
+    expect(writeRecord(store, 'tour', markShown(null, 1))).toBe(true);
+    const target = new EventTarget();
+    vi.stubGlobal('window', target);
+    try {
+      const heard = vi.fn();
+      const stop = watchRecord('tour', heard);
+      writeRecord(store, 'tour', markShown(null, 2));
+      writeRecord(store, 'other', markShown(null, 2));
+      expect(writeRecord(failing, 'tour', markShown(null, 2))).toBe(false);
+      expect(heard).toHaveBeenCalledTimes(1);
+      // Another tab: a storage event for the key, or for a cleared storage.
+      for (const key of ['tour', 'other', null]) target.dispatchEvent(Object.assign(new Event('storage'), { key }));
+      expect(heard).toHaveBeenCalledTimes(3);
+      stop();
+      writeRecord(store, 'tour', markShown(null, 3));
+      expect(heard).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('finds no localStorage on the server or where reaching it throws', () => {

@@ -1,9 +1,9 @@
 import { createAgent, type Agent, type AgentChange } from '@cloudlet/agent';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Onboarding, type OnboardingFinish, type OnboardingProps, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
-import { ONBOARDING_VERBS, useOnboardingAgent, type OnboardingAgentOptions } from '@/components/ui/onboarding/onboarding-agent';
+import { ONBOARDING_VERBS, useOnboardingAgent, type OnboardingAgentOptions, type OnboardingEntryRemind } from '@/components/ui/onboarding/onboarding-agent';
 import { verbsOf } from '../../packages/agent/src/verbs.js';
 
 const STEPS: readonly OnboardingStep[] = [
@@ -85,6 +85,7 @@ describe('useOnboardingAgent', () => {
         { id: 'invite', title: 'Invite your team', body: null, waitsForPerson: true },
         { id: 'done', title: 'You are all set', body: null, waitsForPerson: false },
       ],
+      remind: null,
     }]);
     expect(Object.isFrozen(entry(agent))).toBe(true);
     expect(Object.isFrozen(entry(agent)?.steps)).toBe(true);
@@ -378,5 +379,172 @@ describe('useOnboardingAgent', () => {
     expectDescribed();
     await run(agent, 'start', ['search']);
     expectDescribed();
+  });
+});
+
+describe('useOnboardingAgent with remind', () => {
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  const T0 = Date.UTC(2026, 10, 29, 9);
+  const REMIND = { every: '6h', for: '7d' } as const;
+  const at = (time: number) => new Date(time).toISOString();
+  const remindOf = (agent: Agent) => entry(agent)?.remind as OnboardingEntryRemind | null | undefined;
+  let visibility: DocumentVisibilityState = 'visible';
+  const stored = () => JSON.parse(localStorage.getItem('tour') ?? 'null') as Record<string, unknown> | null;
+  const seed = (record: Record<string, unknown>) => localStorage.setItem('tour', JSON.stringify({ version: 1, ...record }));
+  /** The person leaves the tab and comes back at `time`. */
+  const comeBack = (time: number) => {
+    act(() => {
+      visibility = 'hidden';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    vi.setSystemTime(time);
+    act(() => {
+      visibility = 'visible';
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  };
+  const settled = () => act(async () => {});
+  const closed = () => waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  const optOut = () => within(dialog()).queryByRole('checkbox', { name: "Don't show again" });
+  const RemindTour = ({ agent, ...props }: Partial<OnboardingProps> & { agent: Agent }) => <Tour agent={agent} defaultOpen storageKey="tour" remind={REMIND} {...props} />;
+
+  beforeEach(() => {
+    // Only the clock is faked: the tour's own timers and Testing Library's waits run as usual.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(T0);
+    visibility = 'visible';
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+
+  it('has no remind without remind or without storageKey', () => {
+    const agent = createAgent();
+    const { unmount } = render(<Tour agent={agent} defaultOpen storageKey="tour" />);
+    expect(entry(agent)?.remind).toBeNull();
+    unmount();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<Tour agent={agent} remind={REMIND} />);
+    expect(entry(agent)?.remind).toBeNull();
+    warn.mockRestore();
+  });
+
+  it('opens at mount when a reminder is due, from system, and says when it shows next', async () => {
+    const agent = createAgent();
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    const changes: AgentChange[] = [];
+    const unsubscribe = agent.subscribe((delivered) => { changes.push(...delivered); });
+    render(<RemindTour agent={agent} onOpenChange={onOpenChange} />);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    expect(changes).toEqual([change('open', true, false, 'system'), change('step', 'create', null, 'system')]);
+    expect(onOpenChange).not.toHaveBeenCalled();
+    await waitFor(() => expect(stored()).toEqual({ version: 1, firstShownAt: T0, lastShownAt: T0 }));
+    expect(entry(agent)?.remind).toEqual({ nextAt: at(T0 + 6 * HOUR), endsAt: at(T0 + 7 * DAY), dismissed: false });
+    expect(Object.isFrozen(entry(agent)?.remind)).toBe(true);
+    // Read again only when the record changes.
+    expect(agent.snapshot()[0]).toBe(entry(agent));
+    unsubscribe();
+  });
+
+  it('says the next show before the tour has ever shown, and keeps that time while nothing changes', async () => {
+    const agent = createAgent();
+    render(<RemindTour agent={agent} defaultOpen={false} />);
+    expect(entry(agent)?.remind).toEqual({ nextAt: at(T0), endsAt: null, dismissed: false });
+    vi.setSystemTime(T0 + HOUR);
+    expect(remindOf(agent)?.nextAt).toBe(at(T0));
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('puts an agent\'s close off until every has passed: a return before it stays closed, after it opens from system', async () => {
+    const agent = createAgent();
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    render(<RemindTour agent={agent} onOpenChange={onOpenChange} />);
+    await screen.findByRole('dialog');
+    await run(agent, 'next');
+    await run(agent, 'close');
+    await closed();
+    expect(stored()).toMatchObject({ outcome: 'skipped', lastShownAt: T0 });
+    expect(stored()?.dismissedAt).toBeUndefined();
+    expect(entry(agent)?.remind).toEqual({ nextAt: at(T0 + 6 * HOUR), endsAt: at(T0 + 7 * DAY), dismissed: false });
+    const changes = recorder(agent);
+    comeBack(T0 + 2 * HOUR);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    comeBack(T0 + 6 * HOUR);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    expect(changes).toEqual([change('open', true, false, 'system'), change('step', 'create', null, 'system')]);
+    expect(onOpenChange).toHaveBeenLastCalledWith(true);
+    await waitFor(() => expect(stored()?.lastShownAt).toBe(T0 + 6 * HOUR));
+    expect(remindOf(agent)?.nextAt).toBe(at(T0 + 12 * HOUR));
+  });
+
+  it('marks a completion by the agent\'s next on the last step, so the next show offers Don\'t show again', async () => {
+    const agent = createAgent();
+    render(<RemindTour agent={agent} steps={STEPS.filter((item) => !item.advanceOn)} />);
+    await screen.findByRole('dialog');
+    expect(optOut()).toBeNull();
+    expect((await run(agent, 'go', ['done'])).ok).toBe(true);
+    expect(await run(agent, 'next')).toMatchObject({ ok: true, steps: [{ result: { open: false, step: null } }] });
+    await closed();
+    expect(stored()).toMatchObject({ outcome: 'completed', completedAt: T0 });
+    comeBack(T0 + 6 * HOUR);
+    await screen.findByRole('dialog', { name: 'Create a project' });
+    expect(optOut()).not.toBeNull();
+  });
+
+  it('shows the person\'s Don\'t show again in the next snapshot; no reminder after it', async () => {
+    seed({ firstShownAt: T0 - 7 * HOUR, lastShownAt: T0 - 7 * HOUR, outcome: 'completed', finishedAt: T0 - 7 * HOUR, completedAt: T0 - 7 * HOUR });
+    const agent = createAgent();
+    render(<RemindTour agent={agent} />);
+    await screen.findByRole('dialog');
+    await waitFor(() => expect(entry(agent)?.remind).toEqual({ nextAt: at(T0 + 6 * HOUR), endsAt: at(T0 - 7 * HOUR + 7 * DAY), dismissed: false }));
+    fireEvent.click(optOut()!);
+    expect(entry(agent)?.remind).toEqual({ nextAt: null, endsAt: at(T0 - 7 * HOUR + 7 * DAY), dismissed: true });
+    await run(agent, 'close');
+    await closed();
+    comeBack(T0 + 7 * HOUR);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(remindOf(agent)?.dismissed).toBe(true);
+  });
+
+  it('has no next show once the reminders have ended', async () => {
+    seed({ firstShownAt: T0 - 7 * DAY, lastShownAt: T0 - DAY, outcome: 'skipped', finishedAt: T0 - DAY });
+    const agent = createAgent();
+    render(<RemindTour agent={agent} />);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(entry(agent)?.remind).toEqual({ nextAt: null, endsAt: at(T0), dismissed: false });
+    // start still opens it, as after Skip without remind.
+    expect((await run(agent, 'start')).ok).toBe(true);
+  });
+
+  it('leaves the reminders to the tour without an agent: onOpenChange(true) comes once', async () => {
+    const onOpenChange = vi.fn<(open: boolean) => void>();
+    render(<Tour agent={null} defaultOpen storageKey="tour" remind={REMIND} onOpenChange={onOpenChange} />);
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Skip' }));
+    await closed();
+    comeBack(T0 + 6 * HOUR);
+    expect(await screen.findByRole('dialog', { name: 'Create a project' })).toBeInTheDocument();
+    expect(onOpenChange.mock.calls).toEqual([[false], [true]]);
+  });
+
+  it('leaves a controlled tour to the app: no reminder opens it', async () => {
+    const agent = createAgent();
+    function App() {
+      const [open, setOpen] = useState(false);
+      return <Page><Onboarding {...useOnboardingAgent(agent, { steps: STEPS, reducedMotion: true, open, onOpenChange: setOpen, defaultOpen: true, storageKey: 'tour', remind: REMIND })} /></Page>;
+    }
+    render(<App />);
+    await settled();
+    comeBack(T0 + 6 * HOUR);
+    await settled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    // Never shown: the time it was first read stands.
+    expect(entry(agent)?.remind).toEqual({ nextAt: at(T0), endsAt: null, dismissed: false });
   });
 });

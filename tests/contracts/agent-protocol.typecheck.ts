@@ -107,7 +107,9 @@ export function verifyOnboardingAgent(bridgeEntry: AgentEntry, onboardingRecord:
   // @ts-expect-error A bridge record is not necessarily the tour's.
   const narrowed: onboarding.OnboardingEntry = bridgeEntry;
   const verbs: AgentVerbs = onboarding.ONBOARDING_VERBS;
-  void [connector, onboardingEntry, narrowed, verbs];
+  // The reminders reach the agent as a plain value, as every field of a record does.
+  const remind: AgentValue = onboardingRecord.remind;
+  void [connector, onboardingEntry, narrowed, verbs, remind];
 }
 
 export async function verifyAct(): Promise<string | undefined> {

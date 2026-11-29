@@ -142,15 +142,39 @@ export function readRecord(store: RecordStore | null, key: string): OnboardingRe
   }
 }
 
-/** Stores `record` under `key`; `false` without a store or when writing throws (quota, private mode). */
+/** The event a stored record sends on `window` in this tab; its `detail` is the key. */
+const RECORD_EVENT = 'onboarding-record';
+
+/** Stores `record` under `key` and tells `watchRecord` in this tab; `false` without a store or when writing throws (quota, private mode). */
 export function writeRecord(store: RecordStore | null, key: string, record: OnboardingRecord): boolean {
   if (!store) return false;
   try {
     store.setItem(key, JSON.stringify(record));
-    return true;
   } catch {
     return false;
   }
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent(RECORD_EVENT, { detail: key }));
+  return true;
+}
+
+/**
+ * Calls `listener` after the record under `key` was written: by `writeRecord` in this tab, or in
+ * another tab (a `storage` event). Returns the unsubscribe; does nothing on the server.
+ */
+export function watchRecord(key: string, listener: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const own = (event: Event) => {
+    if ((event as CustomEvent<unknown>).detail === key) listener();
+  };
+  const other = (event: StorageEvent) => {
+    if (event.key === key || event.key === null) listener();
+  };
+  window.addEventListener(RECORD_EVENT, own);
+  window.addEventListener('storage', other);
+  return () => {
+    window.removeEventListener(RECORD_EVENT, own);
+    window.removeEventListener('storage', other);
+  };
 }
 
 /** When the tour was first completed: `completedAt`, or `finishedAt` of a completed record written before that field existed. */

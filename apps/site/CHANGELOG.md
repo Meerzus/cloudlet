@@ -102,6 +102,11 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   later shows, on its own line above the buttons. Checking it stops the reminders at once, however
   that show ends; unchecking it brings them back. It comes first in the pill's Tab order, Space
   toggles it, ← → still step and Esc still skips. Its text is `labels.dontShowAgain`.
+- `useOnboardingAgent` follows `remind`: an uncontrolled tour it holds opens on its own when a
+  reminder is due, as the tour does, and the agent hears that opening from `system`. The record in
+  the snapshot gains `remind` — `nextAt`, `endsAt` and `dismissed` (`null` without `remind` or
+  `storageKey`) — read again whenever the tour's record is written, also from another tab. The
+  agent's `close` puts the tour off until `nextAt`; only the person checks "Don't show again".
 
 ## 2026-11-25
 
