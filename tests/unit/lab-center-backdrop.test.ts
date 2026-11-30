@@ -39,7 +39,7 @@ describe('laboratory center backdrop', () => {
     expect(readBackdropQuery(params)).toEqual(all);
   });
 
-  it('gives the presets of the brief, the bench tones apart from the package', () => {
+  it('gives the package preset and the three bench presets with the bench tones', () => {
     expect(preset('default')).toMatchObject({ layers: 'auto', tuning: { blur: 24, reach: 220, blurTint: 65, tint: 70, layers: 5 } });
     expect(preset('bench')).toMatchObject({ layers: 'progressive', tuning: { blur: 24, reach: 220, blurTint: 30, tint: 45, layers: 5 } });
     expect(preset('lean')).toMatchObject({ layers: 'progressive', tuning: { blur: 16, reach: 160, blurTint: 30, tint: 45, layers: 4 } });
