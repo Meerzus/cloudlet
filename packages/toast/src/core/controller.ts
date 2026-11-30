@@ -1,8 +1,9 @@
 import type { ClearResult, CloudletController, ControllerOptions, FocusTarget } from '../contracts/controller.js';
 import type { ChangeSource, Diagnostic, SemanticEvent } from '../contracts/events.js';
 import type { ActionAttemptToken, ControllerIdentity, Generation, HandleRejection, NotificationHandle, OperationAttemptToken, Unsubscribe } from '../contracts/identity.js';
+import type { NotificationCenterSnapshot } from '../contracts/center.js';
 import type {
-  FocusRequest, FocusRequestToken, ControllerDependencies, FormErrors, HostLease, OperationAnnouncementPhase, PresentationToken,
+  FocusRequest, FocusRequestToken, ControllerDependencies, FormDraft, FormErrors, HostLease, OperationAnnouncementPhase, PresentationToken,
   RendererSnapshot,
 } from '../contracts/internal.js';
 import type { AdmissionResult, CloseReason, FormAction, NotificationContent, NotificationData, NotificationKind, NotificationPatch, NotificationSpec, OperationAdmissionResult, Priority } from '../contracts/notifications.js';
@@ -110,6 +111,25 @@ export interface CenterHook<Slot> {
    * than it keeps, or null.
    */
   readonly excess: () => RecordState<Slot> | null;
+  /**
+   * What the agent adapter reads of the center. The agent port (core/agent-port.ts) reaches the
+   * center only through these, so the agent entry never loads the center's modules.
+   */
+  readonly reader: CenterReader<Slot>;
+}
+
+/** The center as the agent port reads it, through the core. */
+export interface CenterReader<Slot> {
+  /** The center's public object: a center handed to the agent adapter is checked against it. */
+  readonly owner: object;
+  /** The center's snapshot, the same object `getSnapshot()` gives. */
+  readonly snapshot: () => NotificationCenterSnapshot<Slot>;
+  /** One draft per listed record with a form action, as the center's own interface reads them. */
+  readonly forms: () => readonly FormDraft[];
+  /** The entry with this handle arrived while the center was closed, since it was last opened. */
+  readonly unseen: (handle: NotificationHandle) => boolean;
+  /** A `NotificationCenter` panel is mounted for the center. */
+  readonly mounted: () => boolean;
 }
 
 export const ATTENTION_DELAY = 600;

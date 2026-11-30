@@ -133,6 +133,8 @@ export function NotificationCenter(props: NotificationCenterProps): ReactElement
   const [shown, setShown] = useState(false);
   if (snapshot.open && !shown) setShown(true);
   const onClosed = useCallback(() => setShown(false), []);
+  // The core learns that a panel is on screen, for the agent adapter; the server never marks it.
+  useEffect(() => port(center).mountPanel(), [center]);
   // A center already open at the first client render is placed, not animated in.
   const placeOpen = useRef(true);
   useLayoutEffect(() => { if (mounted) placeOpen.current = false; });

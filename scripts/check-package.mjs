@@ -272,6 +272,9 @@ async function checkToast(directory, archive) {
   for (const module of ['dist/core/bridge.js', 'dist/react.js', 'dist/react/renderer.js']) {
     assert.ok(!agentGraph.has(module), `The agent entry reaches ${module}`);
   }
+  // The adapter reads a notification center through the core's hook: an app with the adapter and
+  // no center loads none of the center's modules.
+  for (const module of CENTER_MODULES) assert.ok(!agentGraph.has(module), `The agent entry reaches ${module}`);
   // The center reaches the core through its kernel and builds its cards from the Island's card
   // parts, never through the Toaster's host, the renderer, the bridge or the agent adapter. Its React
   // values pass through their own client facade.
@@ -405,6 +408,15 @@ async function checkToast(directory, archive) {
     assert.deepEqual(centerRead.entries.map((entry) => [entry.content.title, entry.group, entry.toast, typeof entry.time]), [['Kept', 'packed', true, 'number']]);
     assert.equal(centerRead.unseen, 1);
     assert.deepEqual(centerRead.groups.map((group) => [group.key, group.entries.length, group.expanded]), [['packed', 1, false]]);
+    // The adapter reads the center on the server too, through the core: no panel is mounted there.
+    const centerView = adapter.toasterAgent(kept, { center });
+    assert.deepEqual(centerView.snapshot().map((entry) => [entry.ref, entry.component]),
+      [['toaster', 'toaster'], ['toaster:1', 'notification'], ['toaster:2', 'notification'], ['toaster:center', 'center'], ['toaster:group:1', 'center-group']]);
+    assert.equal(centerView.snapshot()[3].mounted, false);
+    assert.equal(centerView.snapshot()[1].center.group, 'toaster:group:1');
+    const stranger = namespace.createCloudlet();
+    assert.throws(() => adapter.toasterAgent(stranger, { center }), TypeError, 'A center of another controller is refused');
+    stranger.dispose();
     assert.deepEqual(center.getServerSnapshot(), { open: false, entries: [], groups: [], unseen: 0 });
     // The panel renders nothing on the server, even for an open center; the hook's button renders closed.
     assert.equal(center.open().status, 'applied');

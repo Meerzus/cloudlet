@@ -7,7 +7,7 @@ import type { ChangeSource, Diagnostic } from '../contracts/events.js';
 import type { InputIssue, OperationAttemptToken } from '../contracts/identity.js';
 import type { CenterCloseReason, CenterPort, FormDraft } from '../contracts/internal.js';
 import type { AdmissionResult, CloseReason, NotificationContent, NotificationSpec } from '../contracts/notifications.js';
-import type { OperationBinding, RecordState } from './controller.js';
+import type { CenterReader, OperationBinding, RecordState } from './controller.js';
 import { APPLIED, UNCHANGED, getControllerKernel, reject, type ControllerKernel } from './controller.js';
 import { invokeAction, setFormValue } from './actions.js';
 import { copyData, validateSpec } from './validation.js';
@@ -223,7 +223,21 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     takes,
     duration: TOAST_DURATION,
     excess: () => k.centerRecords.size > CAPACITY ? oldest() : null,
+    // Called only after this function has returned, so every name below is in place by then.
+    reader: freeze<CenterReader<Slot>>({
+      get owner() { return center; },
+      snapshot: () => getSnapshot(),
+      forms: () => getForms(),
+      unseen(handle) {
+        const record = k.records.get(handle.id) ?? k.centerRecords.get(handle.id);
+        const arrival = record && record.handle === handle ? arrivals.get(record) : undefined;
+        return arrival !== undefined && arrival.order > seen;
+      },
+      mounted: () => panels > 0,
+    }),
   });
+  // Panels of `NotificationCenter` mounted now; each one counts until it unmounts.
+  let panels = 0;
 
   /** The center's oldest record by time; of two with the same time, the one that came first. */
   function oldest(): RecordState<Slot> | null {
@@ -504,6 +518,17 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       return { status: 'cleared', count: closing.length };
     },
     clearAll: () => clear('clear-button', 'user'),
+    mountPanel() {
+      // The mark changes only on the first panel and after the last one, each in a commit of its
+      // own without events, so a reader of the core sees it as a change.
+      if (++panels === 1 && !k.disposed) k.mutate(() => {});
+      let held = true;
+      return () => {
+        if (!held) return;
+        held = false;
+        if (--panels === 0 && !k.disposed) k.mutate(() => {});
+      };
+    },
     reportDiagnostic(report: Diagnostic) {
       if (k.disposed) return reject('disposed');
       if (!report || typeof report.source !== 'string' || typeof report.message !== 'string' || !REPORTABLE.includes(report.code)) {

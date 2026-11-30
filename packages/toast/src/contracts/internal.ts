@@ -238,4 +238,10 @@ export interface CenterPort extends CardActions {
   readonly clearGroup: (key: string) => ClearResult;
   /** Clears the whole center as the person: `closed` with `clear-button` from `user` for each. */
   readonly clearAll: () => ClearResult;
+  /**
+   * Marks a mounted `NotificationCenter` panel until the returned function is called (once; again
+   * does nothing). The center counts as mounted while one mark or more is held; the first mark and
+   * the end of the last each publish a commit without events. Nothing a person sees changes.
+   */
+  readonly mountPanel: () => Unsubscribe;
 }

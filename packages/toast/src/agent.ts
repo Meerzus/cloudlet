@@ -1,11 +1,12 @@
+import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterGroup } from './contracts/center.js';
 import type { CloudletController } from './contracts/controller.js';
 import type { ChangeSource } from './contracts/events.js';
 import type { NotificationHandle } from './contracts/identity.js';
 import type { FormErrors } from './contracts/internal.js';
-import type { CommandAction, FormAction, FormFieldKind, FormInputMode, NotificationKind, Priority } from './contracts/notifications.js';
+import type { CommandAction, FormAction, FormFieldKind, FormInputMode, NotificationContent, NotificationKind, Priority } from './contracts/notifications.js';
 import type { CancellationSignal, OperationStatus } from './contracts/operations.js';
-import type { NotificationLocation, NotificationSnapshot, PauseReason } from './contracts/snapshots.js';
-import { createToasterPort, type FormReading, type PortCommit, type ToasterReading } from './core/agent-port.js';
+import type { ActionSnapshot, NotificationLocation, NotificationSnapshot, PauseReason } from './contracts/snapshots.js';
+import { createToasterPort, type CenterReading, type FormReading, type PortCommit, type ToasterReading } from './core/agent-port.js';
 
 // The Toaster's side of the agent bridge. Its protocol types are declared here structurally:
 // this package never imports the bridge package, not even its types.
@@ -274,6 +275,105 @@ export type NotificationEntry = {
 export type ToasterAgentEntry = ToasterEntry | NotificationEntry;
 
 /**
+ * Where a notification stands in the notification center: in the `center` key of a toast's record
+ * when the adapter is given a center.
+ *
+ * @experimental The protocol may change before the bridge reaches 1.0.
+ */
+export type CenterPlace = {
+  /** `ref` of its group's record; null for a notification that stands alone. */
+  readonly group: string | null;
+  /** When it reached the center, or the `time` given to `add`: ISO 8601 in UTC. */
+  readonly time: string;
+  /** It arrived while the center was closed, since the center was last opened. */
+  readonly unseen: boolean;
+};
+
+/**
+ * The notification center's own record, `<name>:center`.
+ *
+ * @experimental The protocol may change before the bridge reaches 1.0.
+ */
+export type CenterEntry = {
+  readonly ref: string;
+  readonly component: 'center';
+  readonly actions: readonly string[];
+  /** The center is open: notifications that go to it skip the Toaster. */
+  readonly open: boolean;
+  /** A `NotificationCenter` panel is mounted for the center. */
+  readonly mounted: boolean;
+  /** Notifications in the center, live toasts that go to it included. */
+  readonly count: number;
+  /** Notifications that arrived while the center was closed, since it was last opened. */
+  readonly unseen: number;
+};
+
+/**
+ * A group of the notification center, `<name>:group:<n>`: only notifications that share a group
+ * key have one; a notification without a key stands alone.
+ *
+ * @experimental The protocol may change before the bridge reaches 1.0.
+ */
+export type CenterGroupEntry = {
+  readonly ref: string;
+  readonly component: 'center-group';
+  readonly actions: readonly string[];
+  /** The group key as the app gave it. */
+  readonly label: string;
+  readonly count: number;
+  readonly unseen: number;
+  /** The group's stack is expanded; a group of one is never expanded. */
+  readonly expanded: boolean;
+  /** `ref` of its notifications, newest first, live toasts included. */
+  readonly entries: readonly string[];
+};
+
+/**
+ * A notification whose toast has left the Toaster for the notification center. It keeps the `ref`
+ * it had as a toast.
+ *
+ * @experimental The protocol may change before the bridge reaches 1.0.
+ */
+export type CenterNotificationEntry = {
+  readonly ref: string;
+  readonly component: 'center-notification';
+  readonly actions: readonly string[];
+  /** The title. */
+  readonly label: string;
+  /** The description as text; for rich content, its announcement. */
+  readonly text: string | null;
+  readonly kind: NotificationKind;
+  readonly priority: Priority;
+  readonly occurrences: number;
+  readonly progress: { readonly kind: 'indeterminate' | 'determinate'; readonly value: number | null; readonly label: string | null } | null;
+  readonly draft: boolean;
+  readonly operation: OperationEntry | null;
+  readonly action: ActionEntry | null;
+  /** When it reached the center, or the `time` given to `add`: ISO 8601 in UTC. */
+  readonly time: string;
+  /** It arrived while the center was closed, since the center was last opened. */
+  readonly unseen: boolean;
+  /** `ref` of its group's record; null for a notification that stands alone. */
+  readonly group: string | null;
+};
+
+/**
+ * A record of {@link ToasterCenterAgent}: the Toaster's records, each toast with its place in the
+ * center, and the center's own records.
+ *
+ * @experimental The protocol may change before the bridge reaches 1.0.
+ */
+export type ToasterCenterAgentEntry =
+  | ToasterEntry
+  | (NotificationEntry & {
+    /** Where the toast stands in the center; null for one that does not go to the center. */
+    readonly center: CenterPlace | null;
+  })
+  | CenterEntry
+  | CenterGroupEntry
+  | CenterNotificationEntry;
+
+/**
  * What {@link toasterAgent} returns: pass it to the bridge's `connect`.
  *
  * @experimental The protocol may change before the bridge reaches 1.0.
@@ -303,6 +403,34 @@ export interface ToasterAgent extends AgentComponentShape<ToasterAgentEntry> {
    */
   readonly summon: (step: AgentStepCallShape) => AgentSummonOutcomeShape;
   /** What each verb of the `toaster` and `notification` records does, for an agent. */
+  readonly verbs: AgentVerbsShape;
+}
+
+/**
+ * What {@link toasterAgent} returns when given a notification center: the Toaster's component,
+ * with the center in its snapshot.
+ *
+ * @experimental The protocol may change before the bridge reaches 1.0.
+ */
+export interface ToasterCenterAgent extends AgentComponentShape<ToasterCenterAgentEntry> {
+  /**
+   * The same frozen array until the controller or the center changes; empty after `dispose`. The
+   * Toaster's record and its notifications come first, as without a center, each toast with its
+   * place in the center (`center`); then the center's record, and its groups in the order they are
+   * shown: a group's record followed by its notifications that have left the Toaster, and a
+   * notification without a group on its own. A live toast stands only among the Toaster's
+   * notifications; its group lists its `ref`.
+   */
+  snapshot(): readonly ToasterCenterAgentEntry[];
+  /** As {@link ToasterAgent.subscribe}. */
+  subscribe(listener: (changes?: readonly AgentChangeShape[]) => void): () => void;
+  /** As {@link ToasterAgent.check}. */
+  readonly check: (step: AgentStepCallShape) => AgentStepCheckShape;
+  /** As {@link ToasterAgent.run}. */
+  readonly run: (step: AgentStepCallShape, context: AgentRunContextShape) => AgentRunOutcomeShape | PromiseLike<AgentRunOutcomeShape>;
+  /** As {@link ToasterAgent.summon}. */
+  readonly summon: (step: AgentStepCallShape) => AgentSummonOutcomeShape;
+  /** As {@link ToasterAgent.verbs}. */
   readonly verbs: AgentVerbsShape;
 }
 
@@ -337,6 +465,9 @@ const VERBS: AgentVerbsShape = freeze({
   }),
 });
 const STRICTNESS = { allow: 0, confirm: 1, deny: 2 } as const;
+// The furthest a `Date` reaches either way; a center's `add` takes any finite time.
+const FURTHEST = 8.64e15;
+const iso = (time: number): string => new Date(Math.max(-FURTHEST, Math.min(FURTHEST, time))).toISOString();
 const DONE: AgentRunOutcomeShape = freeze({ status: 'done' });
 const GONE: AgentRunOutcomeShape = freeze({ status: 'done', gone: true });
 const STALE: AgentRunOutcomeShape = freeze({ status: 'stale' });
@@ -411,15 +542,35 @@ const outcome = (result: PortResult, done: AgentRunOutcomeShape, words: Readonly
  * using the Toaster. While they use it (hover, focus, a gesture, a draft in the open Island, the
  * agent's own included), `open` and `show` are refused, and so is `close` over a draft.
  *
- * @throws TypeError for a controller that this copy of `@cloudlet/toast` did not create.
+ * Given `center`, the notification center of the same controller, the snapshot shows the center
+ * too: its record (`<name>:center`), a record for each group with a key (`<name>:group:<n>`) and a
+ * `center-notification` record for each notification that has left the Toaster for it; a toast's
+ * record says where it stands in the center (`center`). A notification keeps one `ref` for its
+ * whole life: the toast's record and, once the toast has left, its record in the center. The
+ * center's records offer no steps yet. Neither the notifications' `data` nor a form's values reach
+ * the snapshot.
+ *
+ * @throws TypeError for a controller that this copy of `@cloudlet/toast` did not create, and for a
+ * `center` that is not the notification center of that controller.
  * @experimental The protocol may change before the bridge reaches 1.0.
  */
 export function toasterAgent<Slot, Signal extends CancellationSignal>(
   controller: Omit<CloudletController<Slot, Signal>, 'track'>,
+  options: ToasterAgentOptions & {
+    /** The notification center `createNotificationCenter` connected to `controller`. */
+    readonly center: NotificationCenterController<Slot>;
+  },
+): ToasterCenterAgent;
+export function toasterAgent<Slot, Signal extends CancellationSignal>(
+  controller: Omit<CloudletController<Slot, Signal>, 'track'>,
   options?: ToasterAgentOptions,
-): ToasterAgent {
+): ToasterAgent;
+export function toasterAgent<Slot, Signal extends CancellationSignal>(
+  controller: Omit<CloudletController<Slot, Signal>, 'track'>,
+  options?: ToasterAgentOptions & { readonly center?: NotificationCenterController<Slot> },
+): ToasterAgent | ToasterCenterAgent {
   const name = options?.name ?? 'toaster';
-  const port = createToasterPort<Slot>(controller);
+  const port = createToasterPort<Slot>(controller, options?.center);
   // A number per handle, so a closed notification's ref is never handed to another one.
   const refs = new WeakMap<NotificationHandle, string>();
   let issued = 0;
@@ -441,12 +592,19 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
   let seeded = 0;
   const listeners = new Set<(changes?: readonly AgentChangeShape[]) => void>();
   let stop: (() => void) | undefined;
+  // A number per group key, in the order the snapshot first lists the key; never given to another key.
+  const groupRefs = new Map<string, string>();
+  const groupRefOf = (key: string): string => {
+    let ref = groupRefs.get(key);
+    if (ref === undefined) groupRefs.set(key, ref = `${name}:group:${groupRefs.size + 1}`);
+    return ref;
+  };
   let source: ToasterReading<Slot> | undefined;
-  let entries: readonly ToasterAgentEntry[] = EMPTY;
+  let entries: readonly (ToasterAgentEntry | ToasterCenterAgentEntry)[] = EMPTY;
   // The notifications of the current snapshot by ref, for steps.
   let targets: ReadonlyMap<string, { readonly item: NotificationSnapshot<Slot>; readonly entry: NotificationEntry }> = new Map();
 
-  const snapshot = (): readonly ToasterAgentEntry[] => {
+  const snapshot = (): readonly (ToasterAgentEntry | ToasterCenterAgentEntry)[] => {
     const reading = port.read();
     if (reading === source) return entries;
     source = reading;
@@ -455,13 +613,17 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     const byHandle = new Map(state.notifications.map((item) => [item.handle, item] as const));
     const island = state.island;
     const count = state.stack.length;
+    const center = reading.center;
+    // Group refs are issued in the order the center shows its groups, before any record names one.
+    if (center) for (const group of center.snapshot.groups) if (group.key !== null) groupRefOf(group.key);
+    const places = center ? placesOf(center) : undefined;
     const found = new Map<string, { readonly item: NotificationSnapshot<Slot>; readonly entry: NotificationEntry }>();
     // Refs are issued in presentation order, so the top notification gets the lower number.
     const notifications = state.stack.map((handle) => {
       const item = byHandle.get(handle)!;
-      const entry = notification(item, refOf(handle), island.open && island.current === handle, reading.mounted, reading.forms.get(handle));
-      found.set(entry.ref, { item, entry });
-      return entry;
+      const own = notification(item, refOf(handle), island.open && island.current === handle, reading.mounted, reading.forms.get(handle));
+      found.set(own.ref, { item, entry: own });
+      return places ? freeze({ ...own, center: places.get(handle) ?? null }) : own;
     });
     targets = found;
     const toaster: ToasterEntry = freeze({
@@ -477,8 +639,38 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
       overflow: freeze({ count: state.overflow.count, pending: state.overflow.pending }),
       mounted: reading.mounted,
     });
-    return entries = freeze([toaster, ...notifications]);
+    return entries = freeze([toaster, ...notifications, ...(center ? centerEntries(center, places!) : EMPTY)]);
   };
+
+  /** Where each entry of the center stands, by handle. */
+  const placesOf = (center: CenterReading<Slot>): ReadonlyMap<NotificationHandle, CenterPlace> => new Map(center.snapshot.entries.map((entry) =>
+    [entry.handle, freeze({ group: entry.group === null ? null : groupRefOf(entry.group), time: iso(entry.time), unseen: center.unseen.has(entry.handle) })] as const));
+
+  /** The center's record, then its groups as they are shown, each with its notifications that have left the Toaster. */
+  const centerEntries = (center: CenterReading<Slot>, places: ReadonlyMap<NotificationHandle, CenterPlace>): readonly (CenterEntry | CenterGroupEntry | CenterNotificationEntry)[] => {
+    const { snapshot: state } = center;
+    const records: (CenterEntry | CenterGroupEntry | CenterNotificationEntry)[] = [freeze({
+      ref: `${name}:center`, component: 'center' as const, actions: EMPTY,
+      open: state.open, mounted: center.mounted, count: state.entries.length, unseen: state.unseen,
+    })];
+    const left = (entry: NotificationCenterEntry<Slot>) => {
+      // A live toast stands among the Toaster's notifications; its group lists its ref.
+      if (!entry.toast) records.push(centerNotification(entry, refOf(entry.handle), places.get(entry.handle)!, center));
+    };
+    for (const group of state.groups) {
+      if (group.key !== null) records.push(groupEntry(group, group.key, center));
+      for (const entry of group.entries) left(entry);
+    }
+    return records;
+  };
+
+  const groupEntry = (group: NotificationCenterGroup<Slot>, key: string, center: CenterReading<Slot>): CenterGroupEntry => freeze({
+    ref: groupRefOf(key), component: 'center-group' as const, actions: EMPTY,
+    label: key, count: group.entries.length,
+    unseen: group.entries.filter((entry) => center.unseen.has(entry.handle)).length,
+    expanded: group.expanded,
+    entries: freeze(group.entries.map((entry) => refOf(entry.handle))),
+  });
 
   /** Reads the step against the controller as it is now; `check` and `run` both start here. */
   const plan = (step: AgentStepCallShape): Plan => {
@@ -788,7 +980,8 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     };
   };
 
-  return freeze({ protocol: 1 as const, name, snapshot, subscribe, check, run, summon, verbs: VERBS });
+  // One object for both overloads: with a center its snapshot holds the center's records too.
+  return freeze({ protocol: 1 as const, name, snapshot, subscribe, check, run, summon, verbs: VERBS }) as ToasterAgent | ToasterCenterAgent;
 }
 
 /**
@@ -852,7 +1045,43 @@ function notification<Slot>(item: NotificationSnapshot<Slot>, ref: string, shown
   });
 }
 
-function actionEntry<Slot>(item: NotificationSnapshot<Slot>, form: FormReading | undefined): ActionEntry | null {
+function centerNotification<Slot>(entry: NotificationCenterEntry<Slot>, ref: string, place: CenterPlace, center: CenterReading<Slot>): CenterNotificationEntry {
+  const { content } = entry;
+  const description = content.description;
+  const progress = content.progress;
+  const operation = entry.operation;
+  return freeze({
+    ref, component: 'center-notification' as const,
+    actions: EMPTY,
+    label: content.title,
+    text: description ? description.kind === 'text' ? description.text : description.announcement : null,
+    kind: entry.kind,
+    priority: entry.priority,
+    occurrences: entry.occurrences,
+    progress: progress ? freeze({
+      kind: progress.kind,
+      value: progress.kind === 'determinate' ? progress.value : null,
+      label: progress.label ?? null,
+    }) : null,
+    draft: center.drafts.has(entry.handle),
+    operation: operation ? freeze({
+      status: operation.status, attempt: operation.attempt, canCancel: operation.canCancel,
+      canRetry: operation.canRetry, cancelRequested: operation.cancelRequested,
+    }) : null,
+    action: actionEntry(entry, center.forms.get(entry.handle)),
+    time: place.time,
+    unseen: place.unseen,
+    group: place.group,
+  });
+}
+
+/** What an action entry reads of a toast or of an entry of the center. */
+interface ActionSource<Slot> {
+  readonly content: Readonly<NotificationContent<Slot>>;
+  readonly action: ActionSnapshot;
+}
+
+function actionEntry<Slot>(item: ActionSource<Slot>, form: FormReading | undefined): ActionEntry | null {
   const action = item.content.action;
   if (!action) return null;
   const state = item.action;

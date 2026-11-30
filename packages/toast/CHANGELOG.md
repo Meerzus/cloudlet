@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+- `toasterAgent(controller, { center })` from `@cloudlet/toast/agent` takes the notification center
+  of the same controller (another one, or anything else, throws a `TypeError`) and returns a
+  `ToasterCenterAgent`: its snapshot keeps the Toaster's records and adds the center's. Each toast's
+  record says where it stands in the center (`center: { group, time, unseen }`, or null for one
+  that does not go there); then come the center's record (`<name>:center`, `component: 'center'`,
+  with `open`, `mounted`, `count` and `unseen`), and the groups in the order the center shows them:
+  a record for each group with a key (`<name>:group:<n>`, `component: 'center-group'`, with
+  `label`, `count`, `unseen`, `expanded` and the `entries` refs) followed by its notifications that
+  have left the Toaster (`component: 'center-notification'`, the fields of a toast's record without
+  `location`, `remainingMs` and `pauseReasons`, with `time` in ISO 8601 UTC, `unseen` and `group`).
+  A notification keeps one `ref` for its whole life: a toast that leaves for the center becomes a
+  `center-notification` record under the same ref. The center's records offer no steps yet;
+  neither `data` nor a form's values reach the snapshot. `mounted` says that a `NotificationCenter`
+  panel is mounted. Without `center` the adapter is unchanged, and an app that does not import the
+  center loads none of its code. New types: `ToasterCenterAgent`, `ToasterCenterAgentEntry`,
+  `CenterEntry`, `CenterGroupEntry`, `CenterNotificationEntry` and `CenterPlace`.
 - `createNotificationCenter` takes a `persist` setting, `{ key, storage?, revive? }`: after every
   change of its entries the center writes them to `localStorage` (or the `storage` given: anything
   with `getItem` and `setItem`, such as `sessionStorage` or localforage) under `key`, at most once

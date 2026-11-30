@@ -1,6 +1,7 @@
 import type { ChangeSource } from '../contracts/events.js';
 import type { NotificationHandle } from '../contracts/identity.js';
-import type { FormErrors, RendererSnapshot } from '../contracts/internal.js';
+import type { NotificationCenterSnapshot } from '../contracts/center.js';
+import type { FormDraft, FormErrors, RendererSnapshot } from '../contracts/internal.js';
 import type { CancellationSignal, CancelResult } from '../contracts/operations.js';
 import type { ControllerSnapshot } from '../contracts/snapshots.js';
 import { fillFormValue, invokeAction } from './actions.js';
@@ -31,6 +32,21 @@ export interface ToasterReading<Slot> {
   readonly busy: boolean;
   /** One entry per record with a form action. */
   readonly forms: ReadonlyMap<NotificationHandle, FormReading>;
+  /** The center the port was given, as it is now; null without one. */
+  readonly center: CenterReading<Slot> | null;
+}
+
+/** What a reader may know about a notification center: its snapshot without form values, and its panel. */
+export interface CenterReading<Slot> {
+  readonly snapshot: NotificationCenterSnapshot<Slot>;
+  /** A `NotificationCenter` panel is mounted. */
+  readonly mounted: boolean;
+  /** Entries that arrived while the center was closed, since it was last opened. */
+  readonly unseen: ReadonlySet<NotificationHandle>;
+  /** One entry per listed record with a form action. */
+  readonly forms: ReadonlyMap<NotificationHandle, FormReading>;
+  /** Listed records whose form holds values other than its defaults. */
+  readonly drafts: ReadonlySet<NotificationHandle>;
 }
 
 /** An event as the commit queued it: its type, source and fields, before it is stamped and delivered. */
@@ -107,26 +123,55 @@ export interface ToasterPort<Slot> {
 
 const STRICTNESS = { allow: 0, confirm: 1, deny: 2 } as const;
 
-/** Throws a TypeError for a controller this package instance did not create. */
-export function createToasterPort<Slot>(controller: object): ToasterPort<Slot> {
+/** A form's draft reduced to what a reader may know: never a value. */
+const reduce = (form: FormDraft): FormReading => freeze({
+  filled: new Set(Object.keys(form.values).filter((name) => form.values[name]!.trim() !== '')),
+  authors: new Map(Object.entries(form.authors)),
+  errors: form.errors,
+});
+
+/**
+ * Throws a TypeError for a controller this package instance did not create, and for a `center`
+ * that is not the notification center connected to that controller. The center is read through
+ * the core's hook, so this module never loads the center's own modules.
+ */
+export function createToasterPort<Slot>(controller: object, center?: object): ToasterPort<Slot> {
   const k = getControllerKernel<Slot>(controller);
+  const hook = center === undefined ? null : k.center;
+  if (center !== undefined && hook?.reader.owner !== center) {
+    throw new TypeError('Notification center was not created for this controller by this Cloudlet package instance');
+  }
+  const reader = hook?.reader ?? null;
   let source: RendererSnapshot<Slot> | undefined;
   let mounted = false;
   let reading: ToasterReading<Slot> | undefined;
 
+  const readCenter = (): CenterReading<Slot> | null => {
+    if (!reader) return null;
+    const snapshot = reader.snapshot();
+    const unseen = new Set<NotificationHandle>();
+    for (const entry of snapshot.entries) if (reader.unseen(entry.handle)) unseen.add(entry.handle);
+    const forms = new Map<NotificationHandle, FormReading>();
+    const drafts = new Set<NotificationHandle>();
+    for (const form of reader.forms()) {
+      forms.set(form.handle, reduce(form));
+      const record = k.records.get(form.handle.id) ?? k.centerRecords.get(form.handle.id);
+      if (record?.handle === form.handle && k.dirty(record)) drafts.add(form.handle);
+    }
+    return freeze({ snapshot, mounted: reader.mounted(), unseen, forms, drafts });
+  };
+
   const read = (): ToasterReading<Slot> => {
-    // Every change of the lease or of what `interacting` reads publishes a new renderer snapshot.
+    // Every change of the lease, of what `interacting` reads and of the center (its panel mark
+    // included) publishes a new renderer snapshot.
     const next = k.rendererSnapshot;
     const lease = k.lease !== null;
     if (reading && next === source && lease === mounted) return reading;
     source = next;
     mounted = lease;
     const forms = new Map<NotificationHandle, FormReading>();
-    for (const form of next.forms) {
-      const filled = new Set(Object.keys(form.values).filter((name) => form.values[name]!.trim() !== ''));
-      forms.set(form.handle, freeze({ filled, authors: new Map(Object.entries(form.authors)), errors: form.errors }));
-    }
-    reading = freeze({ controller: next, mounted, busy: k.interacting(), forms });
+    for (const form of next.forms) forms.set(form.handle, reduce(form));
+    reading = freeze({ controller: next, mounted, busy: k.interacting(), forms, center: readCenter() });
     return reading;
   };
 
