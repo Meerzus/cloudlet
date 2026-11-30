@@ -63,6 +63,8 @@ describe('NotificationCenter and useNotificationCenter', () => {
     expect(dialog).not.toHaveAttribute('aria-modal');
     expect(dialog.parentElement).toBe(document.body);
     expect(within(dialog).getByRole('heading', { level: 2, name: 'Notifications' })).toHaveAttribute('tabindex', '-1');
+    // The list's scroller is no Tab stop of its own (Firefox would make it one).
+    expect(dialog.querySelector('.cloudlet-center-scroll')).toHaveAttribute('tabindex', '-1');
 
     await user.click(within(dialog).getByRole('button', { name: 'Close notifications' }));
     expect(center.getSnapshot().open).toBe(false);

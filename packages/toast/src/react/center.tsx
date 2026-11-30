@@ -225,7 +225,9 @@ function Panel(props: PanelProps) {
         <button type="button" data-cloudlet-control="dismiss" className={part('dismiss', 'cloudlet-close cloudlet-center-dismiss')} aria-label={labels.close}
           onClick={() => actions.setOpen(false)}>{glyph('m4.5 4.5 7 7m0-7-7 7')}</button>
       </div>
-      <div className="cloudlet-center-scroll">
+      {/* No Tab stop of its own (Firefox gives every scroller one): every card holds its clear
+          button, so Tab reaches and scrolls the list card by card, right after the close button. */}
+      <div className="cloudlet-center-scroll" tabIndex={-1}>
         <div ref={stackRef} className="cloudlet-center-stack">
           {entries.length
             ? <ul ref={listRef} className={part('list', 'cloudlet-center-list')}>{entries.map((entry, index) => <Card key={entry.handle.id} entry={entry} actions={actions}
