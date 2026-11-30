@@ -226,9 +226,9 @@ const TOAST_RUNTIME = ['CloudletProvider', 'Toaster', 'createCloudlet', 'useClou
 const REACT_PEERS = ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/server'];
 // The adapter and its port: whoever imports only the package root must not load them.
 const AGENT_MODULES = ['dist/agent.js', 'dist/core/agent-port.js'];
-// The notification center's entry, its core module, its client facade and its panel: likewise
-// never loaded by the root.
-const CENTER_MODULES = ['dist/center.js', 'dist/core/center.js', 'dist/center-react.js', 'dist/react/center.js'];
+// The notification center's entry, its core module, its client facade, its panel and the panel's
+// backdrop: likewise never loaded by the root.
+const CENTER_MODULES = ['dist/center.js', 'dist/core/center.js', 'dist/center-react.js', 'dist/react/center.js', 'dist/react/center-backdrop.js'];
 const CENTER_EXPORTS = ['NotificationCenter', 'createNotificationCenter', 'useNotificationCenter'];
 
 async function checkToast(directory, archive) {

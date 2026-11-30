@@ -9,6 +9,7 @@ import { getCenterPort } from '../core/center.js';
 import type { NotificationCenterLabels, NotificationCenterPart, NotificationCenterProps, UseNotificationCenterResult } from '../center-react.js';
 import { content as announcementText, liveRegion } from './announcer.js';
 import { Body, defaultLabels as toasterLabels, glyph, Heading, partClasses, slotRenderer } from './card.js';
+import { BACKDROP_LAYERS, CenterBackdropLayers, resolveBackdrop } from './center-backdrop.js';
 import { attachCenterGestures } from './center-gestures.js';
 import { useTwoStepClear } from './center-clear.js';
 import type { TwoStepClear } from './center-clear.js';
@@ -169,6 +170,7 @@ type PanelProps = NotificationCenterProps & {
 
 function Panel(props: PanelProps) {
   const { center, side, theme, dir, labels: custom, classNames, nonce, open, entries, groups } = props;
+  const backdrop = resolveBackdrop(props.backdrop);
   const actions = port(center);
   const forms = useSyncExternalStore(actions.subscribe, actions.forms, noForms);
   const dark = useSyncExternalStore(subscribeScheme, darkScheme, () => false);
@@ -248,9 +250,9 @@ function Panel(props: PanelProps) {
   return <div ref={rootRef} id={id} className={part('center', 'cloudlet-host cloudlet-center')} role="dialog" aria-labelledby={`${id}-title`}
     aria-hidden={open ? undefined : true}
     data-cloudlet-center="" data-side={sideValue} data-theme={themeValue} data-resolved-theme={themeValue === 'system' ? dark ? 'dark' : 'light' : themeValue}
-    dir={direction} onClickCapture={onClickCapture}>
+    data-backdrop={backdrop} dir={direction} onClickCapture={onClickCapture}>
     <style ref={styleRef} nonce={nonce} data-cloudlet-center-motion="" />
-    <div className="cloudlet-center-tone" aria-hidden="true" />
+    <CenterBackdropLayers backdrop={backdrop} />
     <div className="cloudlet-center-column">
       <div className={part('header', 'cloudlet-center-header')}>
         <h2 ref={headingRef} id={`${id}-title`} tabIndex={-1} className={part('heading', 'cloudlet-center-heading')}>{labels.title}</h2>
@@ -570,8 +572,8 @@ const REST_LOOK = { y: 0, s: 1, c: 0, vy: 0, vs: 0, clipping: false } as const;
 /**
  * The drawer's motion: one position spring (and the reduced-motion fade), the trail of the cards,
  * a card growing in at the top, the copy of a cleared card leaving, the others moving to their new
- * places (FLIP from the layout positions of the previous commit), and the tone following the
- * position. Reduced motion (the system, the prop, `data-reduced-motion` on an ancestor) turns all of
+ * places (FLIP from the layout positions of the previous commit), and the backdrop's layers
+ * following the position. Reduced motion (the system, the prop, `data-reduced-motion` on an ancestor) turns all of
  * it into short opacity changes, live.
  */
 function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | null>) {
@@ -614,6 +616,8 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       put(style, '--cloudlet-center-stack-blur', `${constants.stack.blur}px`);
     };
     const kinds: CardKinds = { grouped: new Set(), edges: new Set(), hidden: new Set() };
+    /** The opacity last written to the backdrop's layers ('' for none). */
+    let backdropFade = '';
     const writeDrawer = () => {
       const p = motion.value('p');
       const sign = latest.current.side === 'left' ? -1 : 1;
@@ -622,8 +626,10 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         const offset = x * (1 + index * constants.lag);
         put(rules.get(`lag${index}`, ` [data-cloudlet-lag="${index}"]`), 'translate', Math.abs(offset) < 0.01 ? '' : `${round(offset)}px 0`);
       }
-      const tone = clamp01(p);
-      put(rules.get('tone', ' > .cloudlet-center-tone'), 'opacity', tone >= 1 ? '' : String(round(tone * 1000) / 1000));
+      // The backdrop's layers fade with the position, each on its own: never its container or the root.
+      const layers = clamp01(p);
+      const fade = layers >= 1 ? '' : String(round(layers * 1000) / 1000);
+      if (fade !== backdropFade) { backdropFade = fade; put(rules.get('backdrop', BACKDROP_LAYERS), 'opacity', fade); }
       // The header appears in the second half of the way.
       const header = clamp01(p * 1.6 - 0.5);
       put(rules.get('header', ' .cloudlet-center-header'), 'opacity', header >= 1 ? '' : String(round(header * 1000) / 1000));

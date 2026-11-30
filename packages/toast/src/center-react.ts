@@ -122,6 +122,14 @@ export interface NotificationCenterProps {
   readonly labels?: Partial<NotificationCenterLabels>;
   /** Extra classes per part, added to the own `cloudlet-*` classes (never replacing them). */
   readonly classNames?: Partial<Record<NotificationCenterPart, string>>;
+  /**
+   * What lies under the panel's column and a band past it, at its edge: `blur` (the default; for
+   * now the tone), `tint` (a tone fading from the edge, `--cloudlet-center-tint` of
+   * `--cloudlet-background`) or `none` (nothing: the panel's header and empty line then stand on
+   * the page, whose contrast is the app's). Any other value is `blur`. The panel's root says which
+   * in `data-backdrop`. Read on every render.
+   */
+  readonly backdrop?: 'blur' | 'tint' | 'none';
   /** Read on every render. */
   readonly motion?: NotificationCenterMotion;
   /**

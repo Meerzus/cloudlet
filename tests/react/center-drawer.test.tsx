@@ -600,7 +600,7 @@ describe('NotificationCenter motion', () => {
     act(() => { center.open(); });
     render(<App center={center} />);
     expect(lead()).toBe('');
-    expect(rules()['> .cloudlet-center-tone']).toBe('');
+    expect(rules()['> .cloudlet-center-backdrop > *'] ?? '').toBe('');
   });
 
   it('grows an arriving card in at the top and lets a cleared one leave as an inert copy while the others move up', async () => {

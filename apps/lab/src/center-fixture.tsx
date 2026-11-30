@@ -21,6 +21,8 @@ type Group = typeof groups[number][0];
 const sides = [['right', 'Right'], ['left', 'Left']] as const;
 const themes = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const;
 const directions = [['ltr', 'LTR'], ['rtl', 'RTL']] as const;
+/** The center's `backdrop`, from the address only (`backdrop=tint` or `none`) until the page gets a switch for it. */
+const backdrops = [['blur', 'Blur'], ['tint', 'Tint'], ['none', 'None']] as const;
 const motions = [['system', 'As the system'], ['reduce', 'Reduce · emulated'], ['full', 'Full · explicit']] as const;
 /** `key`: the spec's group as it comes; `kind`: the app's own `groupBy`, a group per kind of notification. */
 const groupings = [['key', 'key'], ['kind', 'kind']] as const;
@@ -39,8 +41,9 @@ interface Display {
   readonly ancestor: boolean;
   /** `groupBy` of the center; a change builds a new controller and center (a center keeps its first settings). */
   readonly groupBy: Grouping;
+  readonly backdrop: Option<typeof backdrops>;
 }
-const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false, groupBy: 'key' };
+const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false, groupBy: 'key', backdrop: 'blur' };
 const values = <T extends readonly (readonly [string, string])[]>(options: T) => options.map(([value]) => value) as Option<T>[];
 function readDisplay(params: URLSearchParams): Display {
   return {
@@ -51,11 +54,12 @@ function readDisplay(params: URLSearchParams): Display {
     reduced: params.get('reduced') === '1',
     ancestor: params.get('ancestor') === '1',
     groupBy: pick(params.get('groupBy'), values(groupings), defaults.groupBy),
+    backdrop: pick(params.get('backdrop'), values(backdrops), defaults.backdrop),
   };
 }
 function writeDisplay(display: Display) {
   const url = new URL(location.href);
-  for (const key of ['side', 'theme', 'dir', 'motion', 'groupBy'] as const) {
+  for (const key of ['side', 'theme', 'dir', 'motion', 'groupBy', 'backdrop'] as const) {
     if (display[key] === defaults[key]) url.searchParams.delete(key); else url.searchParams.set(key, display[key]);
   }
   for (const key of ['reduced', 'ancestor'] as const) {
@@ -368,7 +372,7 @@ function CenterFixture({ controller, center, preference, regroup }: {
       </section>
     </main>
     <Toaster labels={fixtureLabels} {...motionProps} />
-    <NotificationCenter center={center} side={display.side} motion={motion} {...motionProps} />
+    <NotificationCenter center={center} side={display.side} backdrop={display.backdrop} motion={motion} {...motionProps} />
   </>;
 }
 

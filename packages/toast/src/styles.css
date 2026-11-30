@@ -12,6 +12,15 @@
   --cloudlet-viewport-gutter: 16px;
   /* The notification center's column; it never takes more than the viewport less 12px. */
   --cloudlet-center-width: 392px;
+  /*
+   * The center's backdrop: the band it covers reaches this far past the column into the page; the
+   * strongest blur radius, at the edge; the tone over the blur and the tone without one, each the
+   * share of the background at the edge.
+   */
+  --cloudlet-center-backdrop-reach: 220px;
+  --cloudlet-center-blur: 24px;
+  --cloudlet-center-blur-tint: 30%;
+  --cloudlet-center-tint: 45%;
   --cloudlet-font-family: system-ui, sans-serif;
   --cloudlet-font-size: .875rem;
   /* Light theme; the dark values follow `data-theme` below. Border and neutral controls derive from the foreground. */
@@ -266,18 +275,26 @@
  * The notification center: a column of cards at the left or right edge (`data-side`, physical, also
  * in RTL). Its root carries `.cloudlet-host` for the tokens, the reset, the themes and the card
  * parts, and `.cloudlet-center` for its own place. The column catches the pointer, gaps between cards
- * included; the tone under it does not.
+ * included; the backdrop under it does not.
  */
 .cloudlet-host.cloudlet-center {
   top: 0; bottom: 0; left: auto; right: 0; width: min(var(--cloudlet-center-width), 100vw - 12px);
   max-width: none; max-height: none; margin: 0;
 }
 .cloudlet-host.cloudlet-center[data-side="left"] { left: 0; right: auto; }
-.cloudlet-center .cloudlet-center-tone {
-  position: absolute; top: 0; bottom: 0; right: 0; width: min(calc(100% + 220px), 100vw); pointer-events: none;
-  background: linear-gradient(to left, color-mix(in oklab, var(--cloudlet-background) 45%, transparent), transparent);
+/*
+ * The backdrop (`data-backdrop`): a container at the edge, the column's width and the reach wide,
+ * holding its layers, the tone last. The drawer's position fades each layer, never the container: an
+ * `opacity`, `filter`, `mask`, `clip-path` or `will-change` here or on the root would cut a blur in
+ * it off from the page.
+ */
+.cloudlet-center .cloudlet-center-backdrop {
+  position: absolute; top: 0; bottom: 0; right: 0; width: min(calc(100% + var(--cloudlet-center-backdrop-reach)), 100vw); pointer-events: none;
 }
-.cloudlet-center[data-side="left"] .cloudlet-center-tone { right: auto; left: 0; background: linear-gradient(to right, color-mix(in oklab, var(--cloudlet-background) 45%, transparent), transparent); }
+.cloudlet-center[data-side="left"] .cloudlet-center-backdrop { right: auto; left: 0; }
+.cloudlet-center .cloudlet-center-backdrop > * { position: absolute; inset: 0; }
+.cloudlet-center .cloudlet-center-tone { background: linear-gradient(to left, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-tint), transparent), transparent); }
+.cloudlet-center[data-side="left"] .cloudlet-center-tone { background: linear-gradient(to right, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-tint), transparent), transparent); }
 .cloudlet-center .cloudlet-center-column {
   position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; pointer-events: auto;
   padding-top: var(--cloudlet-safe-top); touch-action: pan-y;
@@ -469,7 +486,7 @@
 }
 /* Without hover a tap on the time never hits the hidden button; there cards clear by swipe. */
 @media (hover: none) { .cloudlet-center .cloudlet-card:not(:focus-within) .cloudlet-card-clear { pointer-events: none; } }
-@media (prefers-reduced-transparency: reduce) { .cloudlet-center .cloudlet-center-tone { display: none; } }
+@media (prefers-reduced-transparency: reduce) { .cloudlet-center .cloudlet-center-backdrop { display: none; } }
 /* Dark theme: forced, or `system` on a dark page. Border and neutral controls follow the foreground. */
 .cloudlet-host[data-theme="dark"] {
   --cloudlet-background: #1c1c1e; --cloudlet-foreground: #f5f5f7; --cloudlet-muted: #a1a1aa; --cloudlet-focus: #93b4ff;
@@ -511,7 +528,9 @@
   .cloudlet-host .cloudlet-field { color: FieldText; background: Field; border-color: CanvasText; }
   .cloudlet-host .cloudlet-field[aria-invalid="true"] { border-width: 2px; }
   .cloudlet-host .cloudlet-action.cloudlet-submit { forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: Highlight; }
-  .cloudlet-center .cloudlet-center-tone { display: none; }
+  /* No backdrop: under a center that has one (`blur`, `tint`) the column is solid. */
+  .cloudlet-center .cloudlet-center-backdrop { display: none; }
+  .cloudlet-center:not([data-backdrop="none"]) .cloudlet-center-column { background: Canvas; }
   .cloudlet-center .cloudlet-card { border-color: CanvasText; box-shadow: none; }
   /* The edges of a stack are their frames. */
   .cloudlet-center .cloudlet-card[data-cloudlet-place="edge"] { background: Canvas; }
