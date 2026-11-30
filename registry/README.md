@@ -1,6 +1,6 @@
 # shadcn registry
 
-Cloudlet has four shadcn-compatible items. `toaster` installs two application-owned files: a thin `"use client"` Provider/Toaster adapter and a CSS theme bridge. The only notification runtime is `@cloudlet/toast`; the item does not copy its controller, renderer, store, or Motion implementation. The npm library has no Tailwind or shadcn dependency. `color-picker` is a whole component with no dependencies; see [Color picker](#color-picker) below. `color-palette` brings the picker as its registry dependency, and `onboarding` is a product tour with no dependencies; see [Onboarding](#onboarding).
+Cloudlet has five shadcn-compatible items. `toaster` installs two application-owned files: a thin `"use client"` Provider/Toaster adapter and a CSS theme bridge. The only notification runtime is `@cloudlet/toast`; the item does not copy its controller, renderer, store, or Motion implementation. The npm library has no Tailwind or shadcn dependency. `color-picker` is a whole component with no dependencies; see [Color picker](#color-picker) below. `color-palette` brings the picker as its registry dependency, and `onboarding` is a product tour with no dependencies; see [Onboarding](#onboarding). `notification-center` is a bell button and a themed panel for the notification center that ships in `@cloudlet/toast` at `@cloudlet/toast/center`; it depends on that package like `toaster` does and leaves the Toaster's files alone; see [Notification center](#notification-center).
 
 The catalog is served from the site at `https://cloudlet.dev/r/toaster.json` (`apps/site/public/r`, copied by `registry:build`) and requests `@cloudlet/toast@1.4.1` from npm. The test below supplies that exact dependency through a temporary loopback npm test registry backed by the actual npm-pack tarball.
 
@@ -101,3 +101,48 @@ export function AccentField() {
 `https://cloudlet.dev/r/onboarding.json` installs the site's product tour as source: `components/ui/onboarding/onboarding.tsx` (the component, `'use client'`, which imports its own `onboarding.css`), `geometry.ts` (the cutout's path and the pill's placement), `spring-channel.ts`, `storage.ts` (the `storageKey` record), `onboarding-agent.ts` (`useOnboardingAgent`, which connects the tour to the Cloudlet agent bridge and costs nothing until you import it) and the same `lib/spring.ts` as the picker. It has no npm or registry dependencies besides React. The tour renders in a portal in `body`, in the top layer where `popover` is supported, so `.dark` and `data-reduced-motion` count on `body` or `html`, not on a wrapper in the app's tree. The pill is dark in both themes and reads `--onboarding-*` variables; the shadcn `--ring` colors the ring when `overlay="none"`. `registry:build` fails if the component imports its adapter, or if any of its files imports `@cloudlet/agent` or the color picker.
 
 `registry-check` installs the item into the same consumer and checks that `package.json` does not change, that the files land under the `ui` and `lib` aliases, and that the consumer typechecks without `@cloudlet/agent` and builds. In Chromium, Firefox and WebKit it opens the tour from its button ([registry/consumer/app/onboarding-demo.tsx](consumer/app/onboarding-demo.tsx)), checks the layer in the top layer, focus in the pill and "1/3", presses Next for "2/3", presses the dimmed page beside the target and sees nothing change, waits for the springs to settle before the screenshot, then presses Escape and checks the `skipped` finish and the focus back on the button. A second tour, mounted in the root layout ([registry/consumer/app/onboarding-pages.tsx](consumer/app/onboarding-pages.tsx)), crosses pages: its second step calls `router.push('/onboarding-pages')` in `before`, and the test presses Next on the home page, sees the address change, the pill on "2/3" and the settled cutout on the new page's target, with no console errors. The component itself never imports `next/*`. On `/bridge` the tour joins the picker and the palette through `useOnboardingAgent`: the test reads its record in the snapshot, runs `start` through `act`, sees the tour open on the page and hears the change with the source `agent`.
+
+## Notification center
+
+`https://cloudlet.dev/r/notification-center.json` installs two of the site's files as source: `components/ui/notification-center.tsx` (`'use client'`) and `components/ui/notification-center.css`. The first gives `NotificationCenter`, the panel of `@cloudlet/toast/center` with every prop as it is and a `center` that may be `null`, and `NotificationCenterButton`, a bell button with a badge of the notifications that arrived while the center was closed (`99+` above 99; the exact count is in the button's accessible name, "Notifications, 3 new"). All of the center's behavior stays in the package. The item requests `@cloudlet/toast` at the same version as `toaster` and has no registry dependencies: with `toaster` installed, `package.json` does not change and `toaster.tsx` and `toaster.css` stay as they are.
+
+Neither file creates the center. Create it in the client component that owns your controller, right after the controller, since notifications admitted before never reach the center; it lives as long as the controller, so disposing the controller is enough. Until the center exists, `NotificationCenter` renders nothing and `NotificationCenterButton` is the same button, disabled, closed and without a count, so the server's HTML and the first client frame agree:
+
+```tsx
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import { createCloudlet, type ReactCloudletController } from "@cloudlet/toast";
+import { createNotificationCenter, type NotificationCenterController } from "@cloudlet/toast/center";
+import { Toaster } from "@/components/ui/toaster";
+import { NotificationCenter, NotificationCenterButton } from "@/components/ui/notification-center";
+
+type Owner = {
+  controller: ReactCloudletController;
+  center: NotificationCenterController<ReactNode>;
+};
+
+export function NotificationOwner({ children }: { children: ReactNode }) {
+  const [owner, setOwner] = useState<Owner | null>(null);
+  useEffect(() => {
+    const controller = createCloudlet();
+    // Right after the controller: notifications admitted before never reach the center.
+    setOwner({ controller, center: createNotificationCenter(controller) });
+    return () => controller.dispose();
+  }, []);
+  const center = owner?.center ?? null;
+  return (
+    <Toaster controller={owner?.controller ?? null}>
+      <NotificationCenterButton center={center} />
+      {children}
+      <NotificationCenter center={center} />
+    </Toaster>
+  );
+}
+```
+
+A toast with a description, an action or an operation moves to the center when its time in the Toaster is up, or straight away while the center is open; `center.add` puts a notification there without a toast, such as one your server kept.
+
+The wrapper imports `@cloudlet/toast/styles.css` followed by `./notification-center.css`; retain that order. For Next Pages Router, move both imports into `pages/_app.tsx` in the same order, as with the Toaster. The bridge maps `--popover`, `--popover-foreground`, `--muted-foreground`, `--border`, `--ring`, `--accent` and `--font-sans` to the panel's tokens; the bell is shadcn's ghost icon button on `--accent`, `--accent-foreground` and `--ring`, and draws itself without Tailwind's preflight. The panel renders in a portal in `body`, so define the tokens on `:root` and your `.dark` root, and pass the matching `theme` to `NotificationCenter` as to the Toaster.
+
+`registry-check` installs the item right after `toaster` and checks that `package.json` and the locked `@cloudlet/toast` do not change, that the Toaster's two files are exactly as before, that the files land under the `ui` alias and import only `@cloudlet/toast/center` and the styles (neither the root entry nor `@cloudlet/agent`), and that the consumer typechecks and builds before `@cloudlet/agent` is installed. The server HTML of [registry/consumer/app/notification-center](consumer/app/notification-center/notification-center-demo.tsx) holds the disabled bell and no panel. In Chromium, Firefox and WebKit the test waits for the bell to enable, adds a notification with `center.add` and reads "Notifications, 1 new" with the badge `1` and no toast, opens the panel from the bell (a dialog named "Notifications" with the focus on its heading, the notification in it, and the count gone), presses Escape and checks the focus back on the bell, then shows a toast with a description and opens the center again: the toast leaves the Toaster for the panel. The page has no console or hydration errors, and the screenshot shows the settled panel. See the [documentation](https://cloudlet.dev/docs/components/notification-center).

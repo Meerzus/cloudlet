@@ -88,7 +88,7 @@ const registryServer = createServer(async (request, response) => {
     response.end(archive.bytes);
     return;
   }
-  if (['/r/toaster.json', '/r/color-picker.json', '/r/color-palette.json', '/r/onboarding.json', '/r/registry.json'].includes(path)) {
+  if (['/r/toaster.json', '/r/color-picker.json', '/r/color-palette.json', '/r/onboarding.json', '/r/notification-center.json', '/r/registry.json'].includes(path)) {
     response.setHeader('Content-Type', 'application/json');
     response.end(await readFile(resolve(root, `registry${path}`)));
     return;
@@ -146,6 +146,25 @@ try {
   report.checks.runtimeInstalledFromExactTarballByShadcn = 'passed';
   report.checks.publicImportsAndClientDirective = 'passed';
   report.checks.aliasesAndCss = 'passed';
+  // The notification center beside the Toaster: two files under the ui alias, the Toaster's files
+  // as they were, and no change to package.json (the toaster item brought @cloudlet/toast at the
+  // version the center asks for).
+  const dependenciesBeforeCenter = (await readJSON(join(consumer, 'package.json'))).dependencies;
+  await assert.rejects(readFile(join(consumer, 'components/ui/notification-center.tsx'), 'utf8'));
+  await run(process.execPath, [resolve(root, 'registry/tooling/node_modules/shadcn/dist/index.js'), 'add', `${origin}/r/notification-center.json`, '--yes', '--overwrite', '--cwd', consumer], consumer, 'shadcn-add-notification-center');
+  assert.deepEqual((await readJSON(join(consumer, 'package.json'))).dependencies, dependenciesBeforeCenter);
+  assert.equal((await readJSON(join(consumer, 'package-lock.json'))).packages['node_modules/@cloudlet/toast'].integrity, integrity);
+  assert.equal(await readFile(join(consumer, 'components/ui/toaster.tsx'), 'utf8'), installedWrapper);
+  assert.equal(await readFile(join(consumer, 'components/ui/toaster.css'), 'utf8'), installedCss);
+  const installedCenter = await readFile(join(consumer, 'components/ui/notification-center.tsx'), 'utf8');
+  const installedCenterCss = await readFile(join(consumer, 'components/ui/notification-center.css'), 'utf8');
+  assert(installedCenter.startsWith("'use client'"));
+  assert(installedCenter.includes("} from '@cloudlet/toast/center';"));
+  assert(installedCenter.includes("import '@cloudlet/toast/styles.css';\nimport './notification-center.css';"));
+  assert(!installedCenter.includes('@cloudlet/agent'));
+  assert(!/from '@cloudlet\/toast'/.test(installedCenter));
+  assert(installedCenterCss.includes('var(--popover') && installedCenterCss.includes('var(--ring'));
+  report.checks.notificationCenterInstalledBesideToaster = 'passed';
   // The color palette, which brings the color picker as its registry dependency `@cloudlet/color-picker`:
   // the consumer points the @cloudlet namespace (in the shadcn directory: cloudlet.dev) at this server.
   const componentsJson = await readJSON(join(consumer, 'components.json'));
@@ -210,6 +229,9 @@ try {
   await assert.rejects(realpath(join(consumer, 'node_modules/@cloudlet/agent')));
   await run('npm', ['run', 'typecheck'], consumer, 'consumer-types-without-bridge');
   report.checks.agentAdaptersWithoutBridgePackage = 'passed';
+  // The notification center's page builds too before the bridge exists: nothing it imports needs it.
+  await run('npm', ['run', 'build'], consumer, 'consumer-build-without-bridge');
+  report.checks.notificationCenterBuildsWithoutBridge = 'passed';
   // Then the app installs the bridge from its archive and adds a route that connects the installed
   // picker and palette to it through their adapters (registry/consumer-bridge, copied over the consumer).
   const requestsBeforeBridge = requests.length;
@@ -247,6 +269,16 @@ try {
   assert(html.includes('Server rendered without a controller singleton.'));
   assert(!html.includes('class="cloudlet-host'));
   assert(html.includes('aria-label="Pick accent"'));
+  // Before its owner creates the center, the bell is the same button, disabled, closed and without a
+  // count, and the panel renders nothing: the first client frame matches this HTML.
+  const centerHtml = await (await fetch(`${baseURL}/notification-center`)).text();
+  const serverBell = centerHtml.match(/<button[^>]*data-slot="notification-center-button"[^>]*>/)?.[0];
+  assert(serverBell, 'the server renders the bell');
+  for (const attribute of ['disabled=""', 'aria-label="Notifications"', 'aria-expanded="false"', 'aria-haspopup="dialog"']) assert(serverBell.includes(attribute), `${attribute} in ${serverBell}`);
+  assert(!serverBell.includes('aria-controls'));
+  assert(centerHtml.includes('class="notification-center-button-icon"'));
+  assert(!centerHtml.includes('notification-center-button-badge'));
+  assert(!centerHtml.includes('cloudlet-center'));
   report.checks.productionSSR = 'passed';
   for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
     const browser = await engine.launch({ headless: true });
@@ -523,7 +555,73 @@ try {
       await page.waitForFunction(() => document.querySelector('.onboarding-checklist').getAnimations({ subtree: true }).every((animation) => animation.playState !== 'running'));
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-checklist.png`) });
-      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter, checklistEntry, checklistStep, checklistChanges }, onboarding: { colors: tourColors, finish: 'skipped notes', acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' }, checklist: { marked: '1/2', afterReload: '1/2' } } });
+      // The installed notification center (registry/consumer/app/notification-center): the bell waits
+      // for the center, a notification added from the backend counts 1 without a toast, the bell opens
+      // the panel and the count goes back to 0, Escape closes it with the focus on the bell, and a live
+      // toast with a description leaves the Toaster for the center when the center opens.
+      await page.goto(`${baseURL}/notification-center`);
+      const bell = page.locator('[data-slot="notification-center-button"]');
+      const bellState = () => bell.evaluate((element) => ({ disabled: element.disabled, label: element.getAttribute('aria-label'), expanded: element.getAttribute('aria-expanded'), badge: element.querySelector('.notification-center-button-count')?.textContent ?? null }));
+      await page.waitForFunction(() => document.querySelector('[data-slot="notification-center-button"]')?.disabled === false);
+      assert.deepEqual(await bellState(), { disabled: false, label: 'Notifications', expanded: 'false', badge: null });
+      await page.getByRole('button', { name: 'Add from your backend', exact: true }).click();
+      await page.getByRole('button', { name: 'Notifications, 1 new', exact: true }).waitFor();
+      const centerAdded = await bellState();
+      assert.deepEqual(centerAdded, { disabled: false, label: 'Notifications, 1 new', expanded: 'false', badge: '1' });
+      assert.equal(await page.locator('.cloudlet-pill[aria-label^="Invoice paid"]').count(), 0);
+      // The panel slides in on a spring: at rest, its first card (or empty line) stands where the
+      // column puts it and holds there for a few frames.
+      // page.evaluate awaits the promise, as for the tour above.
+      const settledCenter = () => page.evaluate(() => new Promise((resolveSettled) => {
+        const shift = () => {
+          const root = document.querySelector('[data-cloudlet-center]');
+          const stack = root?.querySelector('.cloudlet-center-stack');
+          const first = root?.querySelector('.cloudlet-center-list > li, .cloudlet-center-empty');
+          if (!stack || !first) return null;
+          return Math.round(first.getBoundingClientRect().left - stack.getBoundingClientRect().left - parseFloat(getComputedStyle(stack).paddingLeft));
+        };
+        // Where the first card stands on the screen: it holds still once the whole panel is at rest.
+        const place = () => { const box = document.querySelector('[data-cloudlet-center] .cloudlet-center-list > li, [data-cloudlet-center] .cloudlet-center-empty')?.getBoundingClientRect(); return box ? `${box.left}|${box.top}|${box.width}` : null; };
+        const first = place();
+        let frames = 0;
+        const tick = () => { if (shift() !== 0 || place() !== first) { resolveSettled(false); return; } if (++frames >= 10) { resolveSettled(true); return; } requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      }));
+      const settleCenter = async () => {
+        const deadline = Date.now() + 10000;
+        while (!(await settledCenter())) {
+          assert(Date.now() < deadline, 'the notification center did not settle');
+          await page.waitForTimeout(100);
+        }
+      };
+      await bell.click();
+      const centerDialog = page.getByRole('dialog', { name: 'Notifications', exact: true });
+      await centerDialog.waitFor();
+      await page.waitForFunction(() => document.activeElement?.matches('[data-cloudlet-center] h2'));
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Notifications');
+      await centerDialog.getByRole('heading', { name: 'Invoice paid', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('[data-slot="notification-center-button"]')?.getAttribute('aria-label') === 'Notifications');
+      const centerOpened = await bellState();
+      assert.deepEqual(centerOpened, { disabled: false, label: 'Notifications', expanded: 'true', badge: null });
+      assert.equal(await bell.getAttribute('aria-controls'), await page.locator('[data-cloudlet-center]').getAttribute('id'));
+      await page.keyboard.press('Escape');
+      await centerDialog.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.activeElement?.matches('[data-slot="notification-center-button"]'));
+      assert.equal(await bell.getAttribute('aria-expanded'), 'false');
+      await page.getByRole('button', { name: 'Show a toast with a description', exact: true }).click();
+      await page.locator('.cloudlet-pill[aria-label="Export ready"]').waitFor();
+      await bell.click();
+      await centerDialog.getByRole('heading', { name: 'Export ready', exact: true }).waitFor();
+      await centerDialog.getByRole('heading', { name: 'Invoice paid', exact: true }).waitFor();
+      await page.waitForFunction(() => [...document.querySelectorAll('.cloudlet-host:not([data-cloudlet-center])')].every((host) => !host.textContent.includes('Export ready')));
+      // The evidence shows the settled panel with both notifications.
+      await settleCenter();
+      await page.screenshot({ path: resolve(evidencePath, `${name}-notification-center.png`) });
+      await page.keyboard.press('Escape');
+      await centerDialog.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.activeElement?.matches('[data-slot="notification-center-button"]'));
+      assert.deepEqual(errors, []);
+      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter, checklistEntry, checklistStep, checklistChanges }, notificationCenter: { added: centerAdded, opened: centerOpened, toastMovedOnOpen: 'passed', focusBackOnEscape: 'passed' }, onboarding: { colors: tourColors, finish: 'skipped notes', acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' }, checklist: { marked: '1/2', afterReload: '1/2' } } });
       await page.close();
     } finally { await browser.close(); }
   }
@@ -536,6 +634,7 @@ try {
   report.checks.onboardingAdapterOnBridgeInBrowsers = 'passed';
   report.checks.onboardingChecklistInBrowsers = 'passed';
   report.checks.onboardingChecklistAdapterOnBridgeInBrowsers = 'passed';
+  report.checks.notificationCenterInBrowsers = 'passed';
   await cp(join(consumer, 'package-lock.json'), resolve(evidencePath, 'installed-package-lock.json'));
   await cp(join(consumer, 'package.json'), resolve(evidencePath, 'installed-package.json'));
   await cp(join(consumer, 'components'), resolve(evidencePath, 'installed-components'), { recursive: true });
