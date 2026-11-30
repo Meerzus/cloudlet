@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { CENTER_MOTION, resolveCenterMotion } from '../../packages/toast/src/react/center-motion.js';
 // The laboratory's copy of the center's motion values must match the package.
-import { activePreset, benchTuning, centerBaseline, centerConstants, centerOverrides, centerPresets, centerSummary, closeSpring, parseTuning } from '../../apps/lab/src/center-motion.js';
+import { activePreset, activeStackPreset, benchTuning, centerBaseline, centerConstants, centerOverrides, centerPresets, centerSummary, closeSpring, parseTuning, stackPresets } from '../../apps/lab/src/center-motion.js';
 import type { CenterTuning } from '../../apps/lab/src/center-motion.js';
 
 const preset = (id: string) => centerPresets.find(item => item.id === id)!.tuning;
+const stack = (id: string) => ({ ...benchTuning, stack: stackPresets.find(item => item.id === id)!.stack });
 
 describe('laboratory center motion', () => {
   it('matches CENTER_MOTION of the package field by field (a tuning changes both)', () => {
@@ -12,6 +13,7 @@ describe('laboratory center motion', () => {
     expect(centerOverrides(benchTuning)).toEqual({});
     expect(resolveCenterMotion(centerOverrides(benchTuning))).toEqual(CENTER_MOTION);
     expect(activePreset(benchTuning)).toBe('bench');
+    expect(activeStackPreset(benchTuning)).toBe('bench');
   });
 
   it('gives every constant of the center a knob', () => {
@@ -62,5 +64,32 @@ describe('laboratory center motion', () => {
     expect(parseTuning(JSON.stringify({ ...benchTuning, lag: -1 }))).toBeNull();
     expect(parseTuning(JSON.stringify({ ...benchTuning, open: { ...benchTuning.open, mass: 0 } }))).toBeNull();
     expect(parseTuning(JSON.stringify({ ...benchTuning, close: { ...benchTuning.close, linked: 'yes' } }))).toBeNull();
+  });
+
+  it('gives the stack presets of the brief through the package resolver, apart from the drawer', () => {
+    const island = resolveCenterMotion(centerOverrides(stack('island')));
+    expect(island.stack).toEqual({ ...CENTER_MOTION.stack, expand: { stiffness: 900, damping: 60, mass: 2 }, collapse: { stiffness: 900, damping: 45, mass: 1 }, step: 10, shrink: 0.06 });
+    expect(island.open).toEqual(CENTER_MOTION.open);
+    const soft = resolveCenterMotion(centerOverrides(stack('soft')));
+    expect(soft.stack).toEqual({ ...CENTER_MOTION.stack, expand: { stiffness: 300, damping: 35, mass: 1 }, collapse: { stiffness: 300, damping: 35, mass: 1 }, step: 6, shrink: 0.04, cascade: 0.06 });
+    // Only what differs, nested in the shape of motion.overrides.
+    expect(centerOverrides({ ...benchTuning, stack: { ...benchTuning.stack, expand: { ...benchTuning.stack.expand, stiffness: 600 } } }))
+      .toEqual({ stack: { expand: { stiffness: 600, damping: 2 * Math.sqrt(600) } } });
+    // A stack preset leaves the drawer's preset in force, and a drawer preset the stack's.
+    expect(activePreset(stack('soft'))).toBe('bench');
+    expect(activeStackPreset(stack('soft'))).toBe('soft');
+    expect(activeStackPreset({ ...preset('island'), stack: stack('island').stack })).toBe('island');
+    expect(activePreset({ ...preset('island'), stack: stack('island').stack })).toBe('island');
+    const summary = centerSummary(stack('island'), 1);
+    expect(summary).toContain('stack preset: Island');
+    expect(summary).toContain('stack expand: 900 / 60 / mass 2');
+    expect(summary).toContain('stack deck: step 10 px · narrower 6 % per edge');
+    expect(summary).toContain('cascade 0 % per card');
+  });
+
+  it('keeps a drawer tuning stored before the stack had knobs and gives it the bench stack', () => {
+    const { stack: _stack, ...old } = preset('soft');
+    expect(parseTuning(JSON.stringify(old))).toEqual(preset('soft'));
+    expect(parseTuning(JSON.stringify({ ...benchTuning, stack: { ...benchTuning.stack, step: -1 } }))).toBeNull();
   });
 });

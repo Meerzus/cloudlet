@@ -22,6 +22,9 @@ const sides = [['right', 'Right'], ['left', 'Left']] as const;
 const themes = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const;
 const directions = [['ltr', 'LTR'], ['rtl', 'RTL']] as const;
 const motions = [['system', 'As the system'], ['reduce', 'Reduce · emulated'], ['full', 'Full · explicit']] as const;
+/** `key`: the spec's group as it comes; `kind`: the app's own `groupBy`, a group per kind of notification. */
+const groupings = [['key', 'key'], ['kind', 'kind']] as const;
+type Grouping = typeof groupings[number][0];
 type Option<T extends readonly (readonly [string, string])[]> = T[number][0];
 
 /** The display switches live in the address, so a reload or a shared link opens the same page. */
@@ -34,8 +37,10 @@ interface Display {
   readonly reduced: boolean;
   /** `data-reduced-motion` on `<html>`, an ancestor of both portals. */
   readonly ancestor: boolean;
+  /** `groupBy` of the center; a change builds a new controller and center (a center keeps its first settings). */
+  readonly groupBy: Grouping;
 }
-const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false };
+const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false, groupBy: 'key' };
 const values = <T extends readonly (readonly [string, string])[]>(options: T) => options.map(([value]) => value) as Option<T>[];
 function readDisplay(params: URLSearchParams): Display {
   return {
@@ -45,11 +50,12 @@ function readDisplay(params: URLSearchParams): Display {
     motion: pick(params.get('motion'), values(motions), defaults.motion),
     reduced: params.get('reduced') === '1',
     ancestor: params.get('ancestor') === '1',
+    groupBy: pick(params.get('groupBy'), values(groupings), defaults.groupBy),
   };
 }
 function writeDisplay(display: Display) {
   const url = new URL(location.href);
-  for (const key of ['side', 'theme', 'dir', 'motion'] as const) {
+  for (const key of ['side', 'theme', 'dir', 'motion', 'groupBy'] as const) {
     if (display[key] === defaults[key]) url.searchParams.delete(key); else url.searchParams.set(key, display[key]);
   }
   for (const key of ['reduced', 'ancestor'] as const) {
@@ -61,16 +67,20 @@ function writeDisplay(display: Display) {
 /** A record loaded "from the backend" is an hour old, so it sorts below live toasts. */
 const BACKEND_AGE = 60 * 60 * 1000;
 const MINUTE = 60 * 1000;
-/** "Fill 20": a long list over a month, every time format of the cards, a few with an action or a form. */
-const FILL: readonly { readonly title: string; readonly description: string; readonly kind?: 'success' | 'warning' | 'error'; readonly ago: number; readonly act?: 'command' | 'form' }[] = [
+/**
+ * "Fill 20": a long list over a month, every time format of the cards, a few with an action or a
+ * form. "Fill 20 · groups" adds the same records with their `group`: three "Deploys" and two
+ * "mail" stand as stacks of three and of two, the rest alone (or in the Group switch's group).
+ */
+const FILL: readonly { readonly title: string; readonly description: string; readonly kind?: 'success' | 'warning' | 'error'; readonly ago: number; readonly act?: 'command' | 'form'; readonly group?: string }[] = [
   { title: 'Anna replied', description: 'Sounds good, see you at 7.', ago: 1, act: 'form' },
-  { title: 'Build 482 passed', description: 'main · 3 min 12 s', kind: 'success', ago: 4 },
-  { title: 'Message archived', description: 'The thread moved to the archive.', ago: 12, act: 'command' },
-  { title: 'Deploy failed', description: 'staging · health check timed out', kind: 'error', ago: 35 },
+  { title: 'Build 482 passed', description: 'main · 3 min 12 s', kind: 'success', ago: 4, group: 'Deploys' },
+  { title: 'Message archived', description: 'The thread moved to the archive.', ago: 12, act: 'command', group: 'mail' },
+  { title: 'Deploy failed', description: 'staging · health check timed out', kind: 'error', ago: 35, group: 'Deploys' },
   { title: 'Storage almost full', description: '92 % of 50 GB used.', kind: 'warning', ago: 62 },
   { title: 'New sign-in', description: 'Safari on macOS, Berlin', ago: 2 * 60 },
   { title: 'Invoice paid', description: 'November · 3 seats', kind: 'success', ago: 3 * 60 },
-  { title: 'Mark mentioned you', description: 'in “Launch checklist”', ago: 5 * 60, act: 'command' },
+  { title: 'Mark mentioned you', description: 'in “Launch checklist”', ago: 5 * 60, act: 'command', group: 'mail' },
   { title: 'Backup finished', description: '1 284 files', kind: 'success', ago: 8 * 60 },
   { title: 'Review requested', description: 'feat: drawer motion', ago: 24 * 60 },
   { title: 'Calendar', description: 'Design review moved to Friday.', ago: 27 * 60 },
@@ -78,13 +88,20 @@ const FILL: readonly { readonly title: string; readonly description: string; rea
   { title: 'Weekly report', description: '12 tasks done, 3 left.', ago: 3 * 24 * 60 },
   { title: 'Lena shared a file', description: 'brand-assets.zip', ago: 4 * 24 * 60 },
   { title: 'Sync error', description: 'Two files could not be uploaded.', kind: 'error', ago: 6 * 24 * 60 },
-  { title: 'Release 1.4.1', description: 'The changelog is ready.', kind: 'success', ago: 8 * 24 * 60 },
+  { title: 'Release 1.4.1', description: 'The changelog is ready.', kind: 'success', ago: 8 * 24 * 60, group: 'Deploys' },
   { title: 'Team invite accepted', description: 'Oleg joined the workspace.', ago: 10 * 24 * 60 },
   { title: 'Trial ends soon', description: 'Four days left.', kind: 'warning', ago: 14 * 24 * 60 },
   { title: 'Welcome', description: 'Your workspace is ready.', ago: 20 * 24 * 60 },
   { title: 'Account created', description: 'Thanks for signing up.', kind: 'success', ago: 30 * 24 * 60 },
 ];
 const LOG_LIMIT = 12;
+/** "Deploys ×3": three notifications of the group "Deploys", this far apart. */
+const DEPLOY_GAP = 400;
+const DEPLOYS = [
+  { title: 'Deploy started', description: 'production · build 483', kind: 'info' as const },
+  { title: 'Health checks passed', description: 'production · 12 of 12 instances', kind: 'success' as const },
+  { title: 'Deploy finished', description: 'production · build 483 is live', kind: 'success' as const },
+];
 
 const pad = (value: number) => String(value).padStart(2, '0');
 const clock = (time: number) => {
@@ -114,18 +131,51 @@ type Preference = ReturnType<typeof installMotionPreference>;
  * side, theme, direction and reduced motion, and "Center motion": its numbers live, with presets.
  */
 export function createCenterFixture() {
-  const controller = createCloudlet();
-  const center = createNotificationCenter<ReactNode>(controller);
   // The emulated media preference goes in before anything renders: the Toaster reads it on mount.
   const preference = installMotionPreference();
+  // "Group by" builds a new controller and center: a center keeps the settings of its first call.
+  const build = (grouping: Grouping) => {
+    const controller = createCloudlet();
+    const center = createNotificationCenter<ReactNode>(controller, grouping === 'kind' ? { groupBy: entry => entry.kind } : undefined);
+    return { grouping, controller, center };
+  };
+  let session = build(readDisplay(new URLSearchParams(location.search)).groupBy);
+  const listeners = new Set<() => void>();
+  const store = {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    get: () => session,
+    regroup: (grouping: Grouping) => {
+      if (grouping === session.grouping) return;
+      const previous = session;
+      const url = new URL(location.href);
+      if (grouping === defaults.groupBy) url.searchParams.delete('groupBy'); else url.searchParams.set('groupBy', grouping);
+      history.replaceState(history.state, '', url);
+      session = build(grouping);
+      for (const listener of listeners) listener();
+      // The old tree unmounts with this render; its controller goes once it has.
+      setTimeout(() => previous.controller.dispose(), 0);
+    },
+  };
   return {
-    controller,
-    dispose: () => { controller.dispose(); preference.dispose(); },
-    element: <CloudletProvider controller={controller}><CenterFixture controller={controller} center={center} preference={preference} /></CloudletProvider>,
+    dispose: () => { session.controller.dispose(); preference.dispose(); },
+    element: <CenterRoot store={store} preference={preference} />,
   };
 }
 
-function CenterFixture({ controller, center, preference }: { controller: ReactCloudletController; center: Center; preference: Preference }) {
+type Session = { readonly grouping: Grouping; readonly controller: ReactCloudletController; readonly center: Center };
+function CenterRoot({ store, preference }: {
+  store: { subscribe: (listener: () => void) => () => void; get: () => Session; regroup: (grouping: Grouping) => void }; preference: Preference;
+}) {
+  const session = useSyncExternalStore(store.subscribe, store.get, store.get);
+  // A new controller is a new page: its own counters, log and Group switch.
+  return <CloudletProvider key={session.grouping} controller={session.controller}>
+    <CenterFixture controller={session.controller} center={session.center} preference={preference} regroup={store.regroup} />
+  </CloudletProvider>;
+}
+
+function CenterFixture({ controller, center, preference, regroup }: {
+  controller: ReactCloudletController; center: Center; preference: Preference; regroup: (grouping: Grouping) => void;
+}) {
   const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
   const toaster = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
   const [group, setGroup] = useState<Group>('none');
@@ -136,7 +186,8 @@ function CenterFixture({ controller, center, preference }: { controller: ReactCl
   const [log, setLog] = useState<readonly string[]>([]);
   // A tick re-renders the relative times; each render reads the clock itself, so a fresh entry never shows as older.
   const [, setTick] = useState(0);
-  const [counter] = useState(() => ({ next: 1, backend: null as NotificationCenterSpec<ReactNode> | null, operations: new Map<string, OperationHandle<void>>() }));
+  const [counter] = useState(() => ({ next: 1, backend: null as NotificationCenterSpec<ReactNode> | null, operations: new Map<string, OperationHandle<void>>(), timers: new Set<ReturnType<typeof setTimeout>>() }));
+  useEffect(() => () => { for (const timer of counter.timers) clearTimeout(timer); counter.timers.clear(); }, [counter]);
 
   useEffect(() => keepIslandOnLabControls(window), []);
   useEffect(() => { writeDisplay(display); }, [display]);
@@ -204,6 +255,18 @@ function CenterFixture({ controller, center, preference }: { controller: ReactCl
         action: { kind: 'form', label: 'Send', fields: [{ name: 'reply', kind: 'text', label: 'Reply', required: true }], run: () => Promise.resolve() } });
     }],
   ];
+  /** Three notifications of the group "Deploys" (with a description, so they reach the center), a moment apart. */
+  const deploys = () => {
+    DEPLOYS.forEach((item, index) => {
+      const show = () => {
+        const { id } = next('deploy');
+        report(controller.show({ id, title: item.title, description: text(item.description), kind: item.kind, group: 'Deploys' }));
+      };
+      if (index === 0) { show(); return; }
+      const timer = setTimeout(() => { counter.timers.delete(timer); show(); }, index * DEPLOY_GAP);
+      counter.timers.add(timer);
+    });
+  };
   const operation = (succeed: boolean) => {
     const { id, n } = next('upload');
     const handle = controller.track(() => new Promise<void>((resolve, reject) => {
@@ -223,7 +286,7 @@ function CenterFixture({ controller, center, preference }: { controller: ReactCl
     counter.backend = { id, title: `From backend ${n}`, description: text('Loaded with the page.'), time: Date.now() - BACKEND_AGE, ...grouped() };
     report(center.add(counter.backend));
   };
-  const fill = () => {
+  const fill = (withGroups: boolean) => {
     const now = Date.now();
     let added = 0;
     for (const item of FILL) {
@@ -232,7 +295,7 @@ function CenterFixture({ controller, center, preference }: { controller: ReactCl
         : item.act === 'form' ? { action: { kind: 'form' as const, label: 'Send', fields: [{ name: 'reply', kind: 'text' as const, label: 'Reply', required: true }], run: () => Promise.resolve() } }
           : {};
       const created = center.add({ id, title: item.title, description: text(item.description), time: now - item.ago * MINUTE,
-        ...(item.kind ? { kind: item.kind } : {}), ...action, ...grouped() });
+        ...(item.kind ? { kind: item.kind } : {}), ...action, ...(withGroups && item.group ? { group: item.group } : grouped()) });
       if (created.status === 'created') added += 1;
     }
     setResult(`filled ${added} of ${FILL.length}`);
@@ -252,7 +315,8 @@ function CenterFixture({ controller, center, preference }: { controller: ReactCl
           <Bell center={center} />
           <label className="center-toggle"><input type="checkbox" checked={snapshot.open}
             onChange={event => report(event.target.checked ? center.open() : center.close())} />Center open</label>
-          <button type="button" onClick={fill}>Fill {FILL.length}</button>
+          <button type="button" onClick={() => fill(false)}>Fill {FILL.length}</button>
+          <button type="button" onClick={() => fill(true)}>Fill {FILL.length} · groups</button>
           <button type="button" onClick={backend}>From backend</button>
           <button type="button" disabled={!counter.backend} onClick={() => counter.backend && report(center.add(counter.backend))}>Load again</button>
           <button type="button" onClick={() => report(center.clear())}>Clear all</button>
@@ -270,12 +334,13 @@ function CenterFixture({ controller, center, preference }: { controller: ReactCl
           <Choice label="Theme" value={display.theme} onChange={value => setDisplay('theme', value)} options={themes} />
           <Choice label="Direction" value={display.dir} onChange={value => setDisplay('dir', value)} options={directions} />
           <Choice label="Motion" value={display.motion} onChange={value => setDisplay('motion', value)} options={motions} />
+          <Choice label="Group by" value={display.groupBy} onChange={regroup} options={groupings} />
         </div>
         <div className="center-checks">
           <label><input type="checkbox" checked={display.reduced} onChange={event => setDisplay('reduced', event.target.checked)} />reducedMotion prop</label>
           <label><input type="checkbox" checked={display.ancestor} onChange={event => setDisplay('ancestor', event.target.checked)} />data-reduced-motion on &lt;html&gt;</label>
         </div>
-        <p className="note">Theme, direction and reduced motion go to the Toaster and the center alike; the side is physical. Motion emulates the media preference inside this page; the two boxes are the app's own setting, which only adds calm.</p>
+        <p className="note">Theme, direction and reduced motion go to the Toaster and the center alike; the side is physical. Motion emulates the media preference inside this page; the two boxes are the app's own setting, which only adds calm. Group by <code>kind</code> passes <code>groupBy: entry =&gt; entry.kind</code>; a change starts the page over with a new controller and center.</p>
       </section>
       <CenterMotionPanel tuning={tuning} timeScale={timeScale} onChange={setTuning} />
       <section aria-labelledby="center-toasts" data-lab-keep-island="">
@@ -283,6 +348,7 @@ function CenterFixture({ controller, center, preference }: { controller: ReactCl
         <Choice label="Group" value={group} onChange={setGroup} options={groups} />
         <div className="controls">
           {toasts.map(([label, show]) => <button key={label} type="button" onClick={() => report(show())}>{label}</button>)}
+          <button type="button" onClick={deploys}>Deploys ×3</button>
           <button type="button" onClick={() => operation(true)}>Operation · success</button>
           <button type="button" onClick={() => operation(false)}>Operation · error</button>
         </div>

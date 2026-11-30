@@ -43,10 +43,31 @@ export interface CenterTuning {
   readonly swap: number;
   readonly swapBlur: number;
   readonly reduced: number;
+  /** The groups' stack: tuned and preset apart from the drawer. */
+  readonly stack: StackTuning;
+}
+
+/** What the "Stack" knobs edit: `CENTER_MOTION.stack` with its springs as knobs. */
+export interface StackTuning {
+  readonly expand: SpringKnob;
+  readonly collapse: SpringKnob;
+  readonly step: number;
+  /** A share: 0.05 is 5 % narrower per edge. */
+  readonly shrink: number;
+  readonly reveal: number;
+  readonly blur: number;
+  /** A share of the way per card: 0.06 is 6 %. */
+  readonly cascade: number;
 }
 
 const knob = (stiffness: number, damping: number, mass: number, isCritical: boolean): SpringKnob =>
   ({ stiffness, damping: isCritical ? critical(stiffness, mass) : damping, mass, critical: isCritical });
+
+const stackBench: StackTuning = {
+  expand: knob(448, 0, 1, true), collapse: knob(448, 0, 1, true),
+  step: centerBaseline.stack.step, shrink: centerBaseline.stack.shrink, reveal: centerBaseline.stack.reveal,
+  blur: centerBaseline.stack.blur, cascade: centerBaseline.stack.cascade,
+};
 
 const bench: CenterTuning = {
   open: knob(320, 0, 1, true),
@@ -55,6 +76,7 @@ const bench: CenterTuning = {
   travel: centerBaseline.travel, lag: centerBaseline.lag,
   enter: centerBaseline.enter, exit: centerBaseline.exit,
   swap: centerBaseline.swap, swapBlur: centerBaseline.swapBlur, reduced: centerBaseline.reduced,
+  stack: stackBench,
 };
 
 /**
@@ -71,6 +93,21 @@ export const centerPresets = [
   } },
 ] as const satisfies readonly { id: string; label: string; note: string; tuning: CenterTuning }[];
 export type CenterPresetId = typeof centerPresets[number]['id'];
+
+/**
+ * The stack's three variants, apart from the drawer's: the bench's deck (the package's baseline),
+ * the Island's shape springs with a deeper deck and a soft FAQ-like spring with a cascade.
+ */
+export const stackPresets = [
+  { id: 'bench', label: 'Bench', note: '448 critical, step 8, narrower 5 %, cascade 0', stack: stackBench },
+  { id: 'island', label: 'Island', note: 'expand 900/60/2, collapse 900/45/1, step 10, narrower 6 %', stack: {
+    ...stackBench, expand: knob(900, 60, 2, false), collapse: knob(900, 45, 1, false), step: 10, shrink: 0.06,
+  } },
+  { id: 'soft', label: 'Soft', note: '300/35/1, step 6, narrower 4 %, cascade 6 %', stack: {
+    ...stackBench, expand: knob(300, 35, 1, false), collapse: knob(300, 35, 1, false), step: 6, shrink: 0.04, cascade: 0.06,
+  } },
+] as const satisfies readonly { id: string; label: string; note: string; stack: StackTuning }[];
+export type StackPresetId = typeof stackPresets[number]['id'];
 
 const springOf = (value: SpringKnob) =>
   ({ stiffness: value.stiffness, damping: value.critical ? critical(value.stiffness, value.mass) : value.damping, mass: value.mass });
@@ -89,8 +126,11 @@ export function centerConstants(tuning: CenterTuning): NotificationCenterMotionC
     open: springOf(tuning.open), close: closeSpring(tuning), reflow: springOf(tuning.reflow),
     travel: tuning.travel, lag: tuning.lag, enter: { ...tuning.enter }, exit: { ...tuning.exit },
     swap: tuning.swap, swapBlur: tuning.swapBlur, reduced: tuning.reduced,
-    // No knobs for the stack yet: the baseline's numbers.
-    stack: { ...centerBaseline.stack },
+    stack: {
+      expand: springOf(tuning.stack.expand), collapse: springOf(tuning.stack.collapse),
+      step: tuning.stack.step, shrink: tuning.stack.shrink, reveal: tuning.stack.reveal,
+      blur: tuning.stack.blur, cascade: tuning.stack.cascade,
+    },
   };
 }
 
@@ -114,10 +154,20 @@ export function centerOverrides(tuning: CenterTuning): NotificationCenterMotionO
   return diff(centerConstants(tuning) as unknown as Tree, centerBaseline as unknown as Tree) as NotificationCenterMotionOverrides;
 }
 
-/** The preset whose constants the tuning gives, or null for numbers of one's own. */
+/** The drawer's constants alone: its presets leave the stack as it is. */
+const drawerOf = (tuning: CenterTuning) => JSON.stringify(round({ ...centerConstants(tuning), stack: null }));
+const stackOf = (tuning: CenterTuning) => JSON.stringify(round(centerConstants(tuning).stack));
+
+/** The drawer preset whose constants the tuning gives, or null for numbers of one's own. */
 export function activePreset(tuning: CenterTuning): CenterPresetId | null {
-  const values = JSON.stringify(round(centerConstants(tuning)));
-  return centerPresets.find(preset => JSON.stringify(round(centerConstants(preset.tuning))) === values)?.id ?? null;
+  const values = drawerOf(tuning);
+  return centerPresets.find(preset => drawerOf(preset.tuning) === values)?.id ?? null;
+}
+
+/** The stack preset whose numbers the tuning's stack gives, or null. */
+export function activeStackPreset(tuning: CenterTuning): StackPresetId | null {
+  const values = stackOf(tuning);
+  return stackPresets.find(preset => stackOf({ ...tuning, stack: preset.stack }) === values)?.id ?? null;
 }
 function round(value: unknown): unknown {
   if (typeof value === 'number') return Math.round(value * 1e6) / 1e6;
@@ -134,6 +184,8 @@ export function centerSummary(tuning: CenterTuning, timeScale: number): string {
   const values = centerConstants(tuning);
   const preset = activePreset(tuning);
   const closeCritical = tuning.close.linked ? tuning.open.critical : tuning.close.critical;
+  const stackPreset = activeStackPreset(tuning);
+  const { stack } = values;
   return [
     `preset: ${preset ? centerPresets.find(item => item.id === preset)!.label : 'own numbers'} · timeScale ${timeScale}`,
     `open: ${spring(values.open, tuning.open.critical)}`,
@@ -143,14 +195,21 @@ export function centerSummary(tuning: CenterTuning, timeScale: number): string {
     `enter: ${fixed(values.enter.duration)} ms · bounce ${fixed(values.enter.bounce)} · scale ${fixed(values.enter.scale)} · fade ${fixed(values.enter.fade)} ms`,
     `exit: ${fixed(values.exit.duration)} ms · bounce ${fixed(values.exit.bounce)}`,
     `time ↔ clear: ${fixed(values.swap)} ms · blur ${fixed(values.swapBlur)} px · reduced fade ${fixed(values.reduced)} ms`,
+    `stack preset: ${stackPreset ? stackPresets.find(item => item.id === stackPreset)!.label : 'own numbers'}`,
+    `stack expand: ${spring(stack.expand, tuning.stack.expand.critical)}`,
+    `stack collapse: ${spring(stack.collapse, tuning.stack.collapse.critical)}`,
+    `stack deck: step ${fixed(stack.step)} px · narrower ${fixed(stack.shrink * 100)} % per edge`,
+    `stack reveal: ${fixed(stack.reveal)} ms · blur ${fixed(stack.blur)} px · cascade ${fixed(stack.cascade * 100)} % per card`,
   ].join('\n');
 }
 
 export const benchTuning = bench;
+export const benchStack = stackBench;
 
 /**
  * A stored tuning back from sessionStorage: every field of the bench's shape must be there with the
- * same type, finite and not negative (stiffness and mass above zero), or the bench comes back.
+ * same type, finite and not negative (stiffness and mass above zero), or the bench comes back. A
+ * tuning stored before the stack had knobs keeps its drawer and gets the bench's stack.
  */
 export function parseTuning(text: string | null): CenterTuning | null {
   if (!text) return null;
@@ -164,5 +223,6 @@ export function parseTuning(text: string | null): CenterTuning | null {
     if (!shape || typeof shape !== 'object' || !candidate || typeof candidate !== 'object') return false;
     return Object.entries(shape).every(([field, entry]) => valid(entry, (candidate as Record<string, unknown>)[field], field));
   };
+  if (value && typeof value === 'object' && !('stack' in value)) value = { ...value, stack: stackBench };
   return valid(bench, value) ? value as CenterTuning : null;
 }

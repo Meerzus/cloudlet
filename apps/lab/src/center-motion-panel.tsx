@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
-import { activePreset, benchTuning, centerOverrides, centerPresets, centerSummary, closeSpring, parseTuning } from './center-motion.js';
-import type { CenterTuning, SpringKnob } from './center-motion.js';
+import { activePreset, activeStackPreset, benchStack, benchTuning, centerOverrides, centerPresets, centerSummary, closeSpring, parseTuning, stackPresets } from './center-motion.js';
+import type { CenterTuning, SpringKnob, StackTuning } from './center-motion.js';
 
 const STORAGE_KEY = 'cloudlet-lab-center-motion';
 export const centerTimeScales = [1, 0.5, 0.25, 0.1] as const;
@@ -34,16 +34,19 @@ export function CenterMotionPanel({ tuning, timeScale, onChange }: {
 }) {
   const id = useId();
   const preset = activePreset(tuning);
+  const stackPreset = activeStackPreset(tuning);
   const set = (next: CenterTuning) => onChange({ tuning: next, timeScale });
+  const setStack = (stack: StackTuning) => set({ ...tuning, stack });
   const overrides = centerOverrides(tuning);
   const derived = closeSpring(tuning);
 
-  return <section className="center-motion" aria-labelledby={`${id}-title`} data-lab-keep-island="" data-testid="center-motion" data-preset={preset ?? 'own'}>
+  return <section className="center-motion" aria-labelledby={`${id}-title`} data-lab-keep-island="" data-testid="center-motion" data-preset={preset ?? 'own'} data-stack-preset={stackPreset ?? 'own'}>
     <h2 id={`${id}-title`}>Center motion</h2>
-    <p className="note">Numbers → <code>NotificationCenter motion.overrides</code>. A change applies to the next opening, closing or card move; one already running finishes on the old numbers. Kept in this tab.</p>
+    <p className="note">Numbers → <code>NotificationCenter motion.overrides</code>. A change applies to the next opening, closing, card move or stack expanding and collapsing; one already running finishes on the old numbers. Kept in this tab.</p>
     <div className="center-motion-presets" role="group" aria-label="Presets">
+      {/* A drawer preset leaves the stack's numbers as they are. */}
       {centerPresets.map(item => <button key={item.id} type="button" aria-pressed={preset === item.id} data-preset={item.id}
-        onClick={() => set(item.tuning)}><strong>{item.label}</strong><small>{item.note}</small></button>)}
+        onClick={() => set({ ...item.tuning, stack: tuning.stack })}><strong>{item.label}</strong><small>{item.note}</small></button>)}
     </div>
     <div className="center-motion-speed" role="group" aria-label="Center speed">
       <span>timeScale</span>{centerTimeScales.map(value => <button key={value} type="button" aria-pressed={timeScale === value}
@@ -101,6 +104,36 @@ export function CenterMotionPanel({ tuning, timeScale, onChange }: {
       <Group title="Reduced motion" note="Opacity only, opening, closing and the list">
         <NumberField label="fade" unit="ms" step={10} min={0} value={tuning.reduced} base={benchTuning.reduced}
           onCommit={reduced => set({ ...tuning, reduced })} />
+      </Group>
+    </div>
+    <h3 id={`${id}-stack`}>Stack</h3>
+    <p className="note">A group's stack: <code>motion.overrides.stack</code>. A change applies to the next expanding or collapsing; the presets here leave the drawer as it is.</p>
+    <div className="center-motion-presets" role="group" aria-labelledby={`${id}-stack`} data-testid="center-stack-presets">
+      {stackPresets.map(item => <button key={item.id} type="button" aria-pressed={stackPreset === item.id} data-stack-preset={item.id}
+        onClick={() => setStack(item.stack)}><strong>{item.label}</strong><small>{item.note}</small></button>)}
+    </div>
+    <div className="center-motion-grid center-motion-stack">
+      <Group title="Stack · expand" note="Each card of the group from its place in the stack to its place in the list">
+        <Spring value={tuning.stack.expand} base={benchStack.expand} onChange={expand => setStack({ ...tuning.stack, expand })} />
+      </Group>
+      <Group title="Stack · collapse" note="Each card back from the list to the stack">
+        <Spring value={tuning.stack.collapse} base={benchStack.collapse} onChange={collapse => setStack({ ...tuning.stack, collapse })} />
+      </Group>
+      <Group title="Deck" note="Each edge under the top card, against the one above it">
+        <NumberField label="step down" unit="px" step={1} min={0} value={tuning.stack.step} base={benchStack.step}
+          onCommit={step => setStack({ ...tuning.stack, step })} />
+        <NumberField label="narrower" unit="%" step={1} min={0} value={Math.round(tuning.stack.shrink * 1e6) / 1e4} base={benchStack.shrink * 100}
+          onCommit={value => setStack({ ...tuning.stack, shrink: value / 100 })} />
+      </Group>
+      <Group title="Reveal" note="An edge's content, the heading row and the button under the stack: opacity with a blur">
+        <NumberField label="duration" unit="ms" step={10} min={0} value={tuning.stack.reveal} base={benchStack.reveal}
+          onCommit={reveal => setStack({ ...tuning.stack, reveal })} />
+        <NumberField label="blur" unit="px" step={1} min={0} value={tuning.stack.blur} base={benchStack.blur}
+          onCommit={blur => setStack({ ...tuning.stack, blur })} />
+      </Group>
+      <Group title="Cascade" note="Each next card starts once the group's first card has covered this share more of its way; 0 moves them together">
+        <NumberField label="cascade" unit="% per card" step={1} min={0} value={Math.round(tuning.stack.cascade * 1e6) / 1e4} base={benchStack.cascade * 100}
+          onCommit={value => setStack({ ...tuning.stack, cascade: value / 100 })} />
       </Group>
     </div>
     <h3 id={`${id}-numbers`}>Numbers in force</h3>
