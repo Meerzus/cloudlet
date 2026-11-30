@@ -63,8 +63,16 @@ export interface NotificationCenterSnapshot<Slot = never> {
 
 /**
  * Where a center keeps its entries: `localStorage`, `sessionStorage` and storages shaped like
- * localforage fit as they are. Values are strings. Each method may return a promise; what a
- * promise of `setItem` or `removeItem` fulfils with is ignored.
+ * localforage fit as they are. Values are strings: the center gives `setItem` a string and reads
+ * only a string (or null) back.
+ *
+ * Each method may return a promise, such as a storage over IndexedDB or a server. The center
+ * brings its entries back when the promise of `getItem` fulfils, keeping whatever it admitted
+ * meanwhile, and writes nothing until then. Writes go one at a time: while the promise of a
+ * `setItem` or `removeItem` is pending, the next write waits, and a newer one takes the place of
+ * the one waiting, so the storage always receives the center's latest entries last. What such a
+ * promise fulfils with is ignored; a rejection is reported as a failed read or write. A promise
+ * that never settles holds back the reading, or every write after it.
  */
 export interface NotificationCenterStorage {
   getItem(key: string): string | null | PromiseLike<string | null>;
@@ -121,7 +129,10 @@ export interface NotificationCenterRevived<Slot = never> {
  * stored document (not JSON, another shape, another version) leaves the center empty and reports one
  * `invalid-input` diagnostic from `center.persist`; an entry that is not valid is left out, with one
  * such diagnostic for all of them. `clear()` before the entries are back drops them and removes the
- * key; after `dispose()` nothing comes back and nothing is written.
+ * key; after `dispose()` nothing comes back and nothing is written. With a storage that answers
+ * with a promise, the entries come back when it fulfils. A `getItem` that throws or rejects brings
+ * nothing back and reports one `callback-error` diagnostic from `center.storage`; the storage is
+ * then taken to hold nothing, so the center writes from its first change and not before.
  *
  * After every change of its entries the center writes them under `key` (once per microtask, and
  * only when the written text would differ) as `{"version":1,"entries":[…]}`, newest first; an

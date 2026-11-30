@@ -19,7 +19,11 @@
   id of the app wins over the stored one; text that is not a stored document leaves the center
   empty with one `invalid-input` diagnostic from `center.persist`, and a `revive` that throws or
   gives invalid content reports one diagnostic from `center.revive`. Nothing is written until the
-  entries are back; `clear()` before then drops them and removes the key. The types
+  entries are back; `clear()` before then drops them and removes the key. A storage may answer
+  with promises (over IndexedDB or a server): the entries come back when `getItem` fulfils, keeping
+  what the center admitted meanwhile, and writes go one at a time, a newer one taking the place of
+  the one waiting, so the storage receives the latest entries last; a rejection is reported once,
+  never left unhandled. The types
   `NotificationCenterPersist`, `NotificationCenterStorage`, `NotificationCenterStoredEntry` and
   `NotificationCenterRevived` come from `@cloudlet/toast/center`.
 - `show`, `track` and the center's `add` take an optional `data` field: the app's own JSON data

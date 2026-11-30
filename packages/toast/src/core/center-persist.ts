@@ -205,13 +205,29 @@ export function revivedSpec(spec: Record<string, unknown>, revived: unknown): Re
   return result;
 }
 
+/** A value with a `then` function; a `then` getter that throws makes it none. */
+function thenable(value: unknown): value is PromiseLike<unknown> {
+  if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false;
+  try {
+    return typeof (value as PromiseLike<unknown>).then === 'function';
+  } catch {
+    return false;
+  }
+}
+
+/** What reading the storage gave: the stored value (null without one), or undefined when nothing could be read. */
+export type StorageRead = { readonly value: unknown } | undefined;
+
 export interface StorageLink {
   /**
-   * Reads the stored value: a string, null without one, or `undefined` when nothing could be read
-   * (no storage, or reading threw, which is reported once). The value read is what the storage is
-   * known to hold, so writing the same text again writes nothing.
+   * Reads the stored value and gives it to `done`: a string, null without one, or `undefined`
+   * when nothing could be read (no storage, or reading threw or rejected, which is reported once).
+   * A storage that answers at once is given to `done` before `read` returns; one that answers with
+   * a promise, when the promise settles. The value read is what the storage is known to hold, so
+   * writing the same text again writes nothing; when nothing could be read, the storage is taken to
+   * hold what an empty center would leave, so a page where nothing happens writes nothing.
    */
-  readonly read: () => { readonly value: unknown } | undefined;
+  readonly read: (done: (read: StorageRead) => void) => void;
   /**
    * Writes the document `read` gives at the end of the current task. A later call before then
    * replaces it; the text is read once, then, and written only when it differs from the last one
@@ -223,16 +239,23 @@ export interface StorageLink {
 /**
  * Reads and writes a center's document under `key`. The storage is resolved at the first use: the
  * one given, else `globalThis.localStorage`; none there, nothing is read or written; reading it
- * throws, nothing is and `report` hears it once. A read or write that throws, or a write whose
- * promise rejects, goes to `report` once until a write succeeds again. Callers create it only where
- * there is a `document`.
+ * throws, nothing is and `report` hears it once. A read or write that throws, or whose promise
+ * rejects, goes to `report` once until a write succeeds again. Writes go one at a time: while the
+ * promise of one is unsettled, the next waits, and a newer one takes the place of the one waiting,
+ * so the last text the storage receives is the center's latest. Callers create it only where there
+ * is a `document`.
  */
 export function createStorageLink(key: string, given: NotificationCenterStorage | undefined, report: (error: unknown) => void): StorageLink {
   let storage: NotificationCenterStorage | null | undefined = given;
-  // The text the storage holds as far as the center knows: the last write that did not fail.
+  // The text the storage holds as far as the center knows: the last write that did not fail, or
+  // null when it is not known.
   let written: string | null = null;
   let failed = false;
+  // The document to write at the end of the task.
   let pending: (() => string) | null = null;
+  // A write's promise is unsettled; `waiting` is the newest text to write after it.
+  let busy = false;
+  let waiting: string | undefined;
 
   const fail = (error: unknown) => {
     if (failed) return;
@@ -253,55 +276,75 @@ export function createStorageLink(key: string, given: NotificationCenterStorage 
     return storage;
   };
 
-  function flush(): void {
-    const read = pending;
-    pending = null;
-    if (!read) return;
-    const target = resolve();
-    if (!target) return;
-    const text = read();
+  function send(target: NotificationCenterStorage, text: string): void {
+    if (busy) {
+      waiting = text;
+      return;
+    }
     if (text === written) return;
     let result: unknown;
     try {
       result = text === EMPTY && typeof target.removeItem === 'function' ? target.removeItem(key) : target.setItem(key, text);
     } catch (error) {
+      // What the storage held before stays written.
       fail(error);
       return;
     }
-    written = text;
-    if (result !== null && (typeof result === 'object' || typeof result === 'function')) {
-      // Not awaited: the next write does not wait for this one. A rejection is reported, not left unhandled.
-      Promise.resolve(result).then(() => { if (written === text) failed = false; }, (error: unknown) => {
-        if (written === text) written = null;
-        fail(error);
-      });
-    } else {
+    if (!thenable(result)) {
+      written = text;
       failed = false;
+      return;
     }
+    busy = true;
+    // A rejection is reported, never left unhandled; the text it refused is written again with the next change.
+    Promise.resolve(result).then(() => {
+      written = text;
+      failed = false;
+    }, (error: unknown) => {
+      written = null;
+      fail(error);
+    }).then(() => {
+      busy = false;
+      const next = waiting;
+      waiting = undefined;
+      if (next !== undefined) send(target, next);
+    });
+  }
+
+  function flush(): void {
+    const read = pending;
+    pending = null;
+    if (!read) return;
+    const target = resolve();
+    if (target) send(target, read());
+  }
+
+  /** Takes what the storage answered as what it holds. */
+  function took(value: unknown): StorageRead {
+    // Without a value the storage holds what an empty center would leave; anything but a string
+    // is not a document, and the next write replaces it.
+    written = typeof value === 'string' ? value : value === null || value === undefined ? EMPTY : null;
+    return { value: value ?? null };
+  }
+  /** Nothing could be read: reported once, and the storage is taken to hold nothing. */
+  function lost(error: unknown): StorageRead {
+    written = EMPTY;
+    fail(error);
+    return undefined;
   }
 
   return freeze({
-    read() {
+    read(done: (read: StorageRead) => void) {
       const target = resolve();
-      if (!target) return undefined;
+      if (!target) return done(undefined);
       let value: unknown;
       try {
         value = target.getItem(key);
       } catch (error) {
-        fail(error);
-        return undefined;
+        return done(lost(error));
       }
-      if (value !== null && (typeof value === 'object' || typeof value === 'function') && typeof (value as PromiseLike<unknown>).then === 'function') {
-        // A storage that answers with a promise is not read yet: the center starts empty and the
-        // storage is taken to hold nothing, so a page where nothing happens writes nothing.
-        Promise.resolve(value).then(undefined, () => {});
-        written = EMPTY;
-        return undefined;
-      }
-      // Without a value the storage holds what an empty center would leave; anything but a string
-      // is not a document, and the next write replaces it.
-      written = typeof value === 'string' ? value : value === null || value === undefined ? EMPTY : null;
-      return { value: value ?? null };
+      if (!thenable(value)) return done(took(value));
+      Promise.resolve(value).then(took, lost).then(done);
     },
     schedule(read: () => string) {
       if (!pending) void Promise.resolve().then(flush);

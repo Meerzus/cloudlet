@@ -13,6 +13,7 @@ import { invokeAction, setFormValue } from './actions.js';
 import { copyData, validateSpec } from './validation.js';
 import {
   checkPersist, createStorageLink, decodeStored, encodeStored, givenByController, inPage, revivedSpec, storedEntry, storedSpec,
+  type StorageRead,
 } from './center-persist.js';
 
 // The notification center's side of a controller. Only the `center` entry imports this module, so
@@ -47,7 +48,9 @@ import {
 // and a group forgets it was expanded in the commit that shrank it.
 //
 // With `persist`, the center brings back the entries its storage holds, in a microtask after it
-// connects, and then writes its entries there after every commit that changed them
+// connects (or when the promise of an asynchronous storage settles, keeping what it admitted
+// meanwhile), and then writes its entries there after every commit that changed them, one write at
+// a time
 // (`center-persist.ts` holds the format, the reading and the writing). Each stored entry comes back
 // the way `add` admits one, with its own time, its id and the system as the source, after the app's
 // `revive` gave it what the storage could not keep. A live notification with the app's id wins over
@@ -588,7 +591,8 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
   }
 
   if (persist && inPage()) {
-    const link = createStorageLink(persist.key, persist.storage, (error) => k.failure('callback-error', 'center.storage', error));
+    // After `dispose()` nobody hears a diagnostic: a late promise of the storage reports nothing.
+    const link = createStorageLink(persist.key, persist.storage, (error) => { if (!k.disposed) k.failure('callback-error', 'center.storage', error); });
     let reading = true;
     let dropped = false;
     dropStored = () => { if (reading) dropped = true; };
@@ -606,16 +610,22 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       if (reading || k.disposed || (next.entries === written.entries && next.unseen === written.unseen)) return;
       store();
     });
-    // Never inside this call or a render: the first snapshot a page reads is the empty one.
-    void Promise.resolve().then(() => {
+    // The reading is over: what was read comes back unless `clear()` came first, then the center
+    // writes once. After `dispose()` a late answer of the storage does nothing.
+    const done = (read: StorageRead) => {
       if (k.disposed) return;
-      if (!dropped) {
-        const read = link.read();
-        if (read && read.value !== null) bringBack(read.value, persist.revive, () => dropped || k.disposed);
-      }
+      if (!dropped && read && read.value !== null) bringBack(read.value, persist.revive, () => dropped || k.disposed);
       reading = false;
       dropStored = () => {};
       if (!k.disposed) store();
+    };
+    // Never inside this call or a render: the first snapshot a page reads is the empty one. A
+    // storage that answers at once brings its entries back in this microtask; one that answers with
+    // a promise, when it settles, and whatever the center admitted meanwhile stays.
+    void Promise.resolve().then(() => {
+      if (k.disposed) return;
+      if (dropped) done(undefined);
+      else link.read(done);
     });
   }
   return center;
