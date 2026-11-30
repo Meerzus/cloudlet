@@ -9,13 +9,23 @@ import { getCenterPort } from '../core/center.js';
 import type { NotificationCenterLabels, NotificationCenterPart, NotificationCenterProps, UseNotificationCenterResult } from '../center-react.js';
 import { content as announcementText, liveRegion } from './announcer.js';
 import { Body, defaultLabels as toasterLabels, glyph, Heading, partClasses, slotRenderer } from './card.js';
+import { createCenterMotion, LAG_CARDS, resolveCenterMotion } from './center-motion.js';
+import type { CenterMotion } from './center-motion.js';
 import { focusIfVisible } from './focus.js';
+import { watchReducedMotion } from './reduced.js';
 import type { PartClass } from './card.js';
 
 // The notification center's panel and the hook for the app's button. The panel is a non-modal
 // dialog portalled into `document.body`, beside the Toaster's host and on the same layer; its
 // cards are the Island's card parts acting through the center's own port, always as the person.
-// A closed center renders nothing, and so do the server and the first client render.
+// A closed center renders nothing once its drawer has left, and so do the server and the first
+// client render.
+//
+// The drawer slides in from its edge and out on one interruptible position spring, the cards
+// trailing each other; a card arriving in the open center grows in at the top, a cleared one leaves
+// as an inert copy while the others move to their places. Every frame is written through the
+// panel's own CSSOM rules, never a style attribute. A closing panel is inert and hidden from
+// assistive technology at once; it leaves the document when its drawer has left.
 //
 // While it is open the panel owns Escape (focus in it, on the hook's button or on the body) and a
 // primary press outside it and the button closes it, letting the press through to the page. Focus
@@ -102,8 +112,15 @@ export function NotificationCenter(props: NotificationCenterProps): ReactElement
   port(center);
   const mounted = useSyncExternalStore(subscribeMount, clientMounted, serverMounted);
   const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
-  if (!mounted || !snapshot.open) return null;
-  return createPortal(<Panel {...props} entries={snapshot.entries} />, document.body);
+  // The panel stays while its drawer leaves; it goes when the closing spring has settled.
+  const [shown, setShown] = useState(false);
+  if (snapshot.open && !shown) setShown(true);
+  const onClosed = useCallback(() => setShown(false), []);
+  // A center already open at the first client render is placed, not animated in.
+  const placeOpen = useRef(true);
+  useLayoutEffect(() => { if (mounted) placeOpen.current = false; });
+  if (!mounted || !(shown || snapshot.open)) return null;
+  return createPortal(<Panel {...props} open={snapshot.open} instant={placeOpen.current} onClosed={onClosed} entries={snapshot.entries} />, document.body);
 }
 
 const NO_FORMS: readonly FormDraft[] = Object.freeze([]);
@@ -121,7 +138,18 @@ function subscribeScheme(listener: () => void) {
 }
 const darkScheme = () => globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
 
-function Panel({ center, side, theme, dir, labels: custom, classNames, entries }: NotificationCenterProps & { entries: readonly NotificationCenterEntry<ReactNode>[] }) {
+
+type PanelProps = NotificationCenterProps & {
+  readonly open: boolean;
+  /** Place the drawer open without motion when the panel mounts. */
+  readonly instant: boolean;
+  /** The closing spring settled: the panel can leave the document. */
+  readonly onClosed: () => void;
+  readonly entries: readonly NotificationCenterEntry<ReactNode>[];
+};
+
+function Panel(props: PanelProps) {
+  const { center, side, theme, dir, labels: custom, classNames, nonce, open, entries } = props;
   const actions = port(center);
   const forms = useSyncExternalStore(actions.subscribe, actions.forms, noForms);
   const dark = useSyncExternalStore(subscribeScheme, darkScheme, () => false);
@@ -129,9 +157,11 @@ function Panel({ center, side, theme, dir, labels: custom, classNames, entries }
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
+    if (!open) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), TICK);
     return () => clearInterval(timer);
-  }, []);
+  }, [open]);
   // Formatter failures are reported after the render that met them, once per formatter.
   const failures = useRef<unknown[]>([]);
   useEffect(() => {
@@ -139,9 +169,10 @@ function Panel({ center, side, theme, dir, labels: custom, classNames, entries }
   });
 
   const doc = document;
-  useCenterBehaviour(center, actions, rootRef, headingRef);
+  const { styleRef, stackRef, listRef, exitsRef, leave } = useDrawerMotion(props, rootRef);
+  useCenterBehaviour(open, center, actions, rootRef, headingRef);
   const lostFocus = useRefocus(entries, rootRef, headingRef);
-  useArrivals(center, entries, rootRef);
+  useArrivals(open, center, entries, rootRef);
   const lang = doc.documentElement.lang;
   const labels: NotificationCenterLabels = { ...defaultCenterLabels, time: relative(lang), ...custom };
   function format<Args extends readonly unknown[]>(formatter: (...args: Args) => string, fallback: (...args: Args) => string, ...args: Args): string {
@@ -177,9 +208,12 @@ function Panel({ center, side, theme, dir, labels: custom, classNames, entries }
     }
   };
 
+  // A closing panel is gone for assistive technology at once (and inert, set with its drawer).
   return <div ref={rootRef} id={id} className={part('center', 'cloudlet-host cloudlet-center')} role="dialog" aria-labelledby={`${id}-title`}
+    aria-hidden={open ? undefined : true}
     data-cloudlet-center="" data-side={sideValue} data-theme={themeValue} data-resolved-theme={themeValue === 'system' ? dark ? 'dark' : 'light' : themeValue}
     dir={direction} onClickCapture={onClickCapture}>
+    <style ref={styleRef} nonce={nonce} data-cloudlet-center-motion="" />
     <div className="cloudlet-center-tone" aria-hidden="true" />
     <div className="cloudlet-center-column">
       <div className={part('header', 'cloudlet-center-header')}>
@@ -188,12 +222,16 @@ function Panel({ center, side, theme, dir, labels: custom, classNames, entries }
           onClick={() => actions.setOpen(false)}>{glyph('m4.5 4.5 7 7m0-7-7 7')}</button>
       </div>
       <div className="cloudlet-center-scroll">
-        {entries.length
-          ? <ul className={part('list', 'cloudlet-center-list')}>{entries.map(entry => <Card key={entry.handle.id} entry={entry} actions={actions}
-            form={forms.find(form => form.handle === entry.handle)} part={part} rejectFocus={rejectFocus} lostFocus={lostFocus}
-            kind={format(labels.kind, defaultCenterLabels.kind, entry.kind)}
-            time={format(labels.time, relative(lang), entry.time, now)} labels={labels} />)}</ul>
-          : <p className={part('empty', 'cloudlet-center-empty')}>{labels.empty}</p>}
+        <div ref={stackRef} className="cloudlet-center-stack">
+          {entries.length
+            ? <ul ref={listRef} className={part('list', 'cloudlet-center-list')}>{entries.map((entry, index) => <Card key={entry.handle.id} entry={entry} actions={actions}
+              form={forms.find(form => form.handle === entry.handle)} part={part} rejectFocus={rejectFocus} lostFocus={lostFocus} leave={leave}
+              lag={Math.min(index, LAG_CARDS)} kind={format(labels.kind, defaultCenterLabels.kind, entry.kind)}
+              time={format(labels.time, relative(lang), entry.time, now)} labels={labels} />)}</ul>
+            : <p className={part('empty', 'cloudlet-center-empty')} data-cloudlet-lag="0">{labels.empty}</p>}
+          {/* Cleared cards leave from here as inert copies, outside the list and its order. */}
+          <div ref={exitsRef} className="cloudlet-center-exits" aria-hidden="true" />
+        </div>
       </div>
     </div>
   </div>;
@@ -205,20 +243,33 @@ function isoTime(time: number): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-function Card({ entry, actions, form, part, rejectFocus, lostFocus, kind, time, labels }: {
+// A card's motion key names its CSSOM rule; handle ids are the app's own strings, these never need escaping.
+const motionKeys = new WeakMap<NotificationHandle, string>();
+let nextMotionKey = 0;
+function motionKey(handle: NotificationHandle): string {
+  let key = motionKeys.get(handle);
+  if (key === undefined) motionKeys.set(handle, key = String(++nextMotionKey));
+  return key;
+}
+
+function Card({ entry, actions, form, part, rejectFocus, lostFocus, leave, lag, kind, time, labels }: {
   entry: NotificationCenterEntry<ReactNode>; actions: CenterPort; form: FormDraft | undefined; part: PartClass<NotificationCenterPart>;
-  rejectFocus: (previous: EventTarget | null) => void; lostFocus: RefObject<NotificationHandle | null>; kind: string; time: string; labels: NotificationCenterLabels;
+  rejectFocus: (previous: EventTarget | null) => void; lostFocus: RefObject<NotificationHandle | null>;
+  leave: (key: string, item: HTMLLIElement) => void; lag: number; kind: string; time: string; labels: NotificationCenterLabels;
 }) {
   const titleId = `${useId()}-title`;
   const slot = slotRenderer(actions, entry.handle, rejectFocus, 'NotificationCenter.slot');
   const itemRef = useRef<HTMLLIElement>(null);
   const { handle } = entry;
-  // A layout cleanup runs before the item leaves the document: it can still see focus inside it.
+  const key = motionKey(handle);
+  // A layout cleanup runs before the item leaves the document: it can still see focus inside it,
+  // and its look, for the copy that leaves in its place.
   useLayoutEffect(() => () => {
     const item = itemRef.current;
     if (item?.contains(item.ownerDocument.activeElement)) lostFocus.current = handle;
-  }, [handle, lostFocus]);
-  return <li ref={itemRef} className={part('card', 'cloudlet-card')} data-kind={entry.kind}>
+    if (item) leave(key, item);
+  }, [handle, key, lostFocus, leave]);
+  return <li ref={itemRef} className={part('card', 'cloudlet-card')} data-kind={entry.kind} data-cloudlet-motion-key={key} data-cloudlet-lag={lag}>
     <div className="cloudlet-card-head">
       {kind && <span className="cloudlet-live">{kind}</span>}
       <Heading notification={entry} slot={slot} part={part} titleId={titleId} level="h3" ring="static" />
@@ -233,18 +284,252 @@ function Card({ entry, actions, form, part, rejectFocus, lostFocus, kind, time, 
   </li>;
 }
 
+/** Scoped CSSOM rules of the panel's own `<style>`: the only place its motion is written. */
+function ruleSet(sheet: CSSStyleSheet | null | undefined, scope: string) {
+  const rules = new Map<string, CSSStyleDeclaration>();
+  return {
+    get(name: string, selector: string): CSSStyleDeclaration | null {
+      let style = rules.get(name);
+      if (!style && sheet) {
+        const index = sheet.insertRule(`${scope}${selector} {}`, sheet.cssRules.length);
+        rules.set(name, style = (sheet.cssRules[index] as CSSStyleRule).style);
+      }
+      return style ?? null;
+    },
+    drop(name: string) {
+      const style = rules.get(name);
+      if (!style || !sheet) return;
+      rules.delete(name);
+      for (let index = 0; index < sheet.cssRules.length; index++) {
+        if ((sheet.cssRules[index] as CSSStyleRule).style === style) { sheet.deleteRule(index); return; }
+      }
+    },
+    clear() {
+      rules.clear();
+      if (sheet) while (sheet.cssRules.length) sheet.deleteRule(0);
+    },
+  };
+}
+type Rules = ReturnType<typeof ruleSet>;
+/** Writes `value`, or removes the property for its resting value (`''`). */
+function put(style: CSSStyleDeclaration | null, property: string, value: string) {
+  if (!style) return;
+  if (value) style.setProperty(property, value); else style.removeProperty(property);
+}
+const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
+const round = (value: number) => Math.round(value * 100) / 100;
+
+/** What a leaving card's copy needs, captured while the card is still in the document. */
+interface Leaving { readonly key: string; readonly item: HTMLLIElement; readonly copy: HTMLElement; readonly top: number; readonly left: number; readonly width: number }
+
 /**
- * Escape, a press outside and focus in and out of the panel. Focus goes to the heading when the
- * panel mounts (each opening) and, when it unmounts while focus is inside it or on the body, back
- * to the hook's button or else to what had focus before it opened, if a person can reach it.
+ * The drawer's motion: one position spring (and the reduced-motion fade), the trail of the cards,
+ * a card growing in at the top, the copy of a cleared card leaving, the others moving to their new
+ * places (FLIP from the layout positions of the previous commit), and the tone following the
+ * position. Reduced motion (the system, the prop, `data-reduced-motion` on an ancestor) turns all of
+ * it into short opacity changes, live.
  */
-function useCenterBehaviour(center: Center, actions: CenterPort, rootRef: RefObject<HTMLDivElement | null>, headingRef: RefObject<HTMLHeadingElement | null>) {
+function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | null>) {
+  const styleRef = useRef<HTMLStyleElement>(null);
+  const stackRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const exitsRef = useRef<HTMLDivElement>(null);
+  const latest = useRef(props);
+  const motionRef = useRef<CenterMotion | null>(null);
+  const live = useRef<{ rules: Rules; positions: Map<string, number>; measured: boolean; leaving: Leaving[]; sync: () => void } | null>(null);
+  useLayoutEffect(() => { latest.current = props; });
+
   useLayoutEffect(() => {
     const root = rootRef.current!;
     const doc = root.ownerDocument;
     const view = doc.defaultView!;
+    const rules = ruleSet(styleRef.current?.sheet, `#${root.id}`);
+    let width = root.offsetWidth || root.getBoundingClientRect().width;
+    let overrides = latest.current.motion?.overrides;
+    let constants = resolveCenterMotion(overrides);
+    const writeConstants = () => {
+      const style = rules.get('root', '');
+      put(style, '--cloudlet-center-swap', `${constants.swap}ms`);
+      put(style, '--cloudlet-center-swap-blur', `${constants.swapBlur}px`);
+      put(style, '--cloudlet-center-reduced', `${constants.reduced}ms`);
+    };
+    const writeDrawer = () => {
+      const p = motion.value('p');
+      const sign = latest.current.side === 'left' ? -1 : 1;
+      const x = (1 - p) * (width + constants.travel) * sign;
+      for (let index = 0; index <= LAG_CARDS; index++) {
+        const offset = x * (1 + index * constants.lag);
+        put(rules.get(`lag${index}`, ` [data-cloudlet-lag="${index}"]`), 'translate', Math.abs(offset) < 0.01 ? '' : `${round(offset)}px 0`);
+      }
+      const tone = clamp01(p);
+      put(rules.get('tone', ' > .cloudlet-center-tone'), 'opacity', tone >= 1 ? '' : String(round(tone * 1000) / 1000));
+      // The header appears in the second half of the way.
+      const header = clamp01(p * 1.6 - 0.5);
+      put(rules.get('header', ' .cloudlet-center-header'), 'opacity', header >= 1 ? '' : String(round(header * 1000) / 1000));
+    };
+    const writeCard = (key: string) => {
+      const y = motion.value(`y:${key}`);
+      const scale = motion.value(`s:${key}`);
+      const opacity = motion.value(`o:${key}`);
+      const style = rules.get(`card${key}`, ` [data-cloudlet-motion-key="${key}"]`);
+      put(style, 'transform', Math.abs(y) < 0.01 && scale === 1 ? '' : `translateY(${round(y)}px) scale(${Math.round(scale * 10000) / 10000})`);
+      put(style, 'opacity', opacity >= 1 ? '' : String(Math.round(opacity * 1000) / 1000));
+      // A card growing in at the top stays over the cards still moving down out of its way.
+      put(style, 'z-index', scale !== 1 && !key.startsWith('x') ? '1' : '');
+    };
+    const write = (changed: ReadonlySet<string>) => {
+      const cards = new Set<string>();
+      for (const key of changed) {
+        if (key === 'p') writeDrawer();
+        else if (key === 'fade') {
+          const fade = motion.value('fade');
+          put(rules.get('root', ''), 'opacity', fade >= 1 ? '' : String(Math.round(fade * 1000) / 1000));
+        } else cards.add(key.slice(2));
+      }
+      for (const key of cards) writeCard(key);
+    };
+    const calm = watchReducedMotion(root, () => latest.current.reducedMotion === true, next => {
+      root.dataset.reducedMotion = String(next);
+      motion.setReducedMotion(next);
+    });
+    root.dataset.reducedMotion = String(calm.reduced);
+    const motion = createCenterMotion({
+      now: () => view.performance.now(),
+      requestFrame: callback => view.requestAnimationFrame ? view.requestAnimationFrame(callback) : view.setTimeout(() => callback(view.performance.now()), 16),
+      cancelFrame: frame => view.cancelAnimationFrame ? view.cancelAnimationFrame(frame) : view.clearTimeout(frame),
+      write, reducedMotion: calm.reduced, timeScale: latest.current.motion?.timeScale, constants,
+    });
+    motionRef.current = motion;
+    writeConstants();
+    if (latest.current.instant) motion.place(true);
+    // The first frame: the drawer at its starting place, before anything paints (under reduced
+    // motion it stays in place and fades instead).
+    if (!calm.reduced) writeDrawer();
+    const state = {
+      rules, positions: new Map<string, number>(), measured: false, leaving: [] as Leaving[],
+      sync: () => {
+        const next = latest.current.motion?.overrides;
+        if (next !== overrides) { overrides = next; constants = resolveCenterMotion(next); motion.setConstants(constants); writeConstants(); }
+        motion.setTimeScale(latest.current.motion?.timeScale);
+        calm.sync();
+      },
+    };
+    live.current = state;
+    // The column's width sets the travel; the list's size changes outside a commit refresh the places.
+    const observer = view.ResizeObserver ? new view.ResizeObserver(() => {
+      const measuredWidth = root.offsetWidth;
+      if (measuredWidth && measuredWidth !== width) { width = measuredWidth; writeDrawer(); }
+      state.positions = places(listRef.current);
+    }) : null;
+    observer?.observe(root);
+    if (stackRef.current) observer?.observe(stackRef.current);
+    return () => {
+      observer?.disconnect();
+      calm.dispose();
+      motion.dispose();
+      motionRef.current = null;
+      live.current = null;
+      rules.clear();
+      exitsRef.current?.replaceChildren();
+      delete root.dataset.reducedMotion;
+    };
+  }, [rootRef]);
+
+  // Opening and closing retarget the one spring from where the drawer is and how fast it moves.
+  const { open, onClosed } = props;
+  useLayoutEffect(() => {
+    rootRef.current?.toggleAttribute('inert', !open);
+    motionRef.current?.setOpen(open, open ? undefined : onClosed);
+  }, [open, onClosed, rootRef]);
+
+  // Every commit: props that tune the motion, the copies of the cards that left, the new places.
+  useLayoutEffect(() => {
+    const state = live.current;
+    const motion = motionRef.current;
+    if (!state || !motion) return;
+    state.sync();
+    const exits = exitsRef.current;
+    for (const leaving of state.leaving.splice(0)) {
+      // Still in the document: StrictMode's simulated unmount, not a card that left.
+      if (leaving.item.isConnected || !exits) continue;
+      const key = `x${leaving.key}`;
+      const from = { y: motion.value(`y:${leaving.key}`), scale: motion.value(`s:${leaving.key}`), opacity: motion.value(`o:${leaving.key}`) };
+      motion.forget(leaving.key);
+      state.rules.drop(`card${leaving.key}`);
+      leaving.copy.setAttribute('data-cloudlet-motion-key', key);
+      const style = state.rules.get(`card${key}`, ` [data-cloudlet-motion-key="${key}"]`);
+      put(style, 'top', `${leaving.top}px`);
+      put(style, 'left', `${leaving.left}px`);
+      put(style, 'width', `${leaving.width}px`);
+      exits.append(leaving.copy);
+      motion.exit(key, from, () => {
+        leaving.copy.remove();
+        motion.forget(key);
+        state.rules.drop(`card${key}`);
+      });
+    }
+    const next = places(listRef.current);
+    if (state.measured) {
+      for (const [key, top] of next) {
+        const before = state.positions.get(key);
+        if (before === undefined) { if (latest.current.open) motion.enter(key); }
+        else if (before !== top) motion.shift(key, before - top);
+      }
+    }
+    state.positions = next;
+    state.measured = true;
+  });
+
+  /** From a card's layout cleanup: copy it while it is still in the document. */
+  const leave = useCallback((key: string, item: HTMLLIElement) => {
+    const state = live.current;
+    if (!state || !motionRef.current) return;
+    const copy = item.cloneNode(true) as HTMLElement;
+    // The clear button stays in place of the time on the copy if it was showing.
+    if (item.matches(':hover, :focus-within')) copy.setAttribute('data-cloudlet-swapped', '');
+    inertCopy(copy);
+    state.leaving.push({ key, item, copy, top: item.offsetTop, left: item.offsetLeft, width: item.offsetWidth });
+  }, []);
+
+  return { styleRef, stackRef, listRef, exitsRef, leave, motionRef };
+}
+
+/** The layout place (offsetTop, untouched by transforms) of each card in the list, by motion key. */
+function places(list: HTMLUListElement | null): Map<string, number> {
+  const result = new Map<string, number>();
+  if (!list) return result;
+  for (const item of list.children) {
+    const key = (item as HTMLElement).dataset.cloudletMotionKey;
+    if (key) result.set(key, (item as HTMLElement).offsetTop);
+  }
+  return result;
+}
+
+/** A copy that only looks: no ids, roles, tab stops or ARIA, inert. */
+function inertCopy(copy: HTMLElement) {
+  for (const element of [copy, ...copy.querySelectorAll('*')]) {
+    for (const name of [...element.getAttributeNames()]) {
+      if (name === 'id' || name === 'role' || name === 'tabindex' || name === 'for' || name === 'name' || name.startsWith('aria-')) element.removeAttribute(name);
+    }
+  }
+  copy.setAttribute('inert', '');
+}
+
+/**
+ * Escape, a press outside and focus in and out of the panel while it is open. Focus goes to the
+ * heading at each opening and, when the center closes while focus is inside the panel or on the
+ * body, back to the hook's button or else to what had focus before it opened, if a person can
+ * reach it. A closing panel (its drawer still leaving) hears nothing.
+ */
+function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, rootRef: RefObject<HTMLDivElement | null>, headingRef: RefObject<HTMLHeadingElement | null>) {
+  const restored = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const root = rootRef.current!;
+    const doc = root.ownerDocument;
+    const view = doc.defaultView!;
     const active = doc.activeElement;
-    const previous = active instanceof view.HTMLElement && active !== doc.body ? active : null;
+    const previous = active instanceof view.HTMLElement && active !== doc.body && !root.contains(active) ? active : null;
     headingRef.current?.focus({ preventScroll: true });
     const owned = (target: EventTarget | null) => {
       const trigger = centerTrigger(center);
@@ -271,12 +556,21 @@ function useCenterBehaviour(center: Center, actions: CenterPort, rootRef: RefObj
     return () => {
       doc.removeEventListener('keydown', onKeyDown, true);
       doc.removeEventListener('pointerdown', onPointerDown, true);
-      // A layout cleanup runs while the panel is still in the document.
+      // A layout cleanup runs while the panel is still in the document (closing or unmounting).
       const focused = doc.activeElement;
       if (focused && focused !== doc.body && !root.contains(focused)) return;
-      if (!focusIfVisible(centerTrigger(center))) focusIfVisible(previous);
+      const trigger = centerTrigger(center);
+      restored.current = focusIfVisible(trigger) ? trigger : focusIfVisible(previous) ? previous : null;
     };
-  }, [center, actions, rootRef, headingRef]);
+  }, [open, center, actions, rootRef, headingRef]);
+  // React puts focus back where it was before a commit when that element is still in the document:
+  // the closing panel stays for its drawer to leave, so the restored focus is re-applied after it.
+  useLayoutEffect(() => {
+    const target = restored.current;
+    restored.current = null;
+    if (open || !target) return;
+    if (rootRef.current?.contains(target.ownerDocument.activeElement)) focusIfVisible(target);
+  }, [open, rootRef]);
 }
 
 /**
@@ -306,16 +600,20 @@ function useRefocus(entries: readonly NotificationCenterEntry<ReactNode>[], root
 }
 
 /**
- * Speaks the notifications that arrive while the panel is open, after a quiet window, in a polite
- * region inserted with the panel and again on the next frame (VoiceOver in Safari ignores a region
- * changed right after its only insertion). What was listed when the panel opened stays silent, and
- * a closed center has no region at all.
+ * Speaks the notifications that arrive while the center is open, after a quiet window, in a polite
+ * region inserted at each opening and again on the next frame (VoiceOver in Safari ignores a region
+ * changed right after its only insertion). What was listed when it opened stays silent, and a
+ * closed center (its drawer still leaving, too) has no region at all.
  */
-function useArrivals(center: Center, entries: readonly NotificationCenterEntry<ReactNode>[], rootRef: RefObject<HTMLDivElement | null>) {
-  const [heard] = useState(() => new Set(entries.map(entry => entry.handle)));
+function useArrivals(open: boolean, center: Center, entries: readonly NotificationCenterEntry<ReactNode>[], rootRef: RefObject<HTMLDivElement | null>) {
+  const heard = useRef(new Set<NotificationHandle>());
+  const listed = useRef(entries);
   const waiting = useRef<NotificationHandle[]>([]);
   const flushRef = useRef<() => void>(() => {});
+  useLayoutEffect(() => { listed.current = entries; });
   useEffect(() => {
+    if (!open) return;
+    heard.current = new Set(listed.current.map(entry => entry.handle));
     const root = rootRef.current!;
     const doc = root.ownerDocument;
     const view = doc.defaultView!;
@@ -330,8 +628,8 @@ function useArrivals(center: Center, entries: readonly NotificationCenterEntry<R
         timer = undefined;
         const handles = waiting.current.splice(0);
         if (doc.visibilityState === 'hidden') return;
-        const listed = center.getSnapshot().entries;
-        const lines = handles.map(handle => listed.find(entry => entry.handle === handle))
+        const current = center.getSnapshot().entries;
+        const lines = handles.map(handle => current.find(entry => entry.handle === handle))
           .filter(entry => entry !== undefined).map(entry => announcementText(entry)).filter(Boolean);
         if (!lines.length) return;
         let text = lines.join('. ');
@@ -342,20 +640,22 @@ function useArrivals(center: Center, entries: readonly NotificationCenterEntry<R
     };
     return () => {
       flushRef.current = () => {};
+      waiting.current = [];
       view.clearTimeout(timer);
       if (frame !== undefined) view.cancelAnimationFrame(frame);
       region.remove();
     };
-  }, [center, rootRef]);
+  }, [open, center, rootRef]);
   useEffect(() => {
+    if (!open) return;
     let arrived = false;
     for (const entry of entries) {
-      if (heard.has(entry.handle)) continue;
-      heard.add(entry.handle);
+      if (heard.current.has(entry.handle)) continue;
+      heard.current.add(entry.handle);
       if (entry.content.announcementPriority === 'off') continue;
       waiting.current.push(entry.handle);
       arrived = true;
     }
     if (arrived) flushRef.current();
-  }, [entries, heard]);
+  }, [open, entries]);
 }

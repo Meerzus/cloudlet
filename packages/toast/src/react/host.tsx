@@ -10,6 +10,7 @@ import { focusIfVisible } from './focus.js';
 import { createSwipe, decideRelease, rubberBand } from './gestures.js';
 import type { SwipeCandidate, SwipeSession } from './gestures.js';
 import { createShellMotion, MOTION, resolveMotion } from './motion.js';
+import { watchReducedMotion } from './reduced.js';
 import type { Fling, ShapeMode, ShellFrame, ShellMotion, SwapLayer } from './motion.js';
 import { createRoundedRectPath } from './shape.js';
 import { emptyView, planShell, shellView } from './plan.js';
@@ -709,36 +710,21 @@ function createHostRuntime(owner: Host) {
     for (const container of [exitRef.current, slideOutRef.current, chromeOutRef.current]) container?.setAttribute('inert', '');
     announcer.mount(root);
     swipe = createSwipe(root, { begin: beginSwipe, claimsWheel, now: () => view.performance.now() });
-    const media = view.matchMedia?.('(prefers-reduced-motion: reduce)');
-    // The app's setting can only add calm: the system, the prop or `data-reduced-motion` on any
-    // ancestor (by presence, as the registry components read it). The search starts at the parent,
-    // so the host's own output attribute never feeds back.
-    let fromAncestor = !!root.parentElement?.closest('[data-reduced-motion]');
-    const resolveReduced = () => (media?.matches ?? false) || owner.props.options.reducedMotion === true || fromAncestor;
-    reduced = resolveReduced();
+    // The system, the prop or `data-reduced-motion` on an ancestor, live (shared with the center).
+    const calm = watchReducedMotion(root, () => owner.props.options.reducedMotion === true, next => {
+      reduced = next;
+      root.dataset.reducedMotion = String(reduced);
+      if (reduced) swipe?.cancel();
+      motion?.setReducedMotion(reduced);
+    });
+    reduced = calm.reduced;
     root.dataset.reducedMotion = String(reduced);
     motion = createShellMotion({
       now: () => view.performance.now(), requestFrame: callback => view.requestAnimationFrame(callback),
       cancelFrame: id => view.cancelAnimationFrame(id), write, reducedMotion: reduced,
       timeScale: owner.props.options.motion?.timeScale, constants,
     });
-    const preference = () => {
-      const next = resolveReduced();
-      if (next === reduced) return;
-      reduced = next;
-      root.dataset.reducedMotion = String(reduced);
-      if (reduced) swipe?.cancel();
-      motion?.setReducedMotion(reduced);
-    };
-    syncReduced = preference;
-    // Only the ancestor chain, only this attribute: the host's own attribute is not observed.
-    const ancestors = view.MutationObserver ? new view.MutationObserver(() => {
-      fromAncestor = !!root.parentElement?.closest('[data-reduced-motion]');
-      preference();
-    }) : null;
-    for (let node = root.parentElement; node && ancestors; node = node.parentElement) {
-      ancestors.observe(node, { attributes: true, attributeFilter: ['data-reduced-motion'] });
-    }
+    syncReduced = calm.sync;
     // `auto` follows the same breakpoint as the stylesheet: re-render when it flips.
     const wide = view.matchMedia?.('(min-width: 48rem)');
     // `data-resolved-theme` follows the system scheme while the theme is `system`.
@@ -766,14 +752,13 @@ function createHostRuntime(owner: Host) {
       [view, 'blur', () => pause('window-blur', true)],
       [view, 'resize', relayout],
     ];
-    if (media) listeners.push([media, 'change', preference]);
     if (wide) listeners.push([wide, 'change', placement]);
     if (scheme) listeners.push([scheme, 'change', followScheme]);
     if (view.visualViewport) listeners.push([view.visualViewport, 'resize', relayout], [view.visualViewport, 'scroll', measureViewport]);
     for (const [target, type, listener, capture] of listeners) target.addEventListener(type, listener, capture);
     cleanup = () => {
       for (const [target, type, listener, capture] of listeners) target.removeEventListener(type, listener, capture);
-      ancestors?.disconnect();
+      calm.dispose();
       syncReduced = null;
     };
     // Measure HTML only: the clip's layout box never depends on animated values.

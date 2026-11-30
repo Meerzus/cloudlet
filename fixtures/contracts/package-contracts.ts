@@ -71,6 +71,7 @@ void agentView.snapshot();
 import {
   NotificationCenter, createNotificationCenter, useNotificationCenter,
   type NotificationCenterComponent, type NotificationCenterController, type NotificationCenterLabels, type NotificationCenterPart,
+  type NotificationCenterMotionConstants, type NotificationCenterMotionOverrides,
   type NotificationCenterProps, type NotificationCenterSpec, type UseNotificationCenter, type UseNotificationCenterResult,
 } from '@cloudlet/toast/center';
 const center: NotificationCenterController<ReactNode> = createNotificationCenter(createCloudlet());
@@ -89,7 +90,11 @@ const drawer: NotificationCenterProps = {
   center, side: 'left', theme: 'dark', dir: 'rtl',
   labels: { title: 'Inbox', kind: (kind) => kind, time: (time, now) => `${Math.round((now - time) / 1000)}s` },
   classNames: { center: 'app-center', card: 'app-card', 'field-error': 'app-error' },
+  motion: { timeScale: 0.5, overrides: { open: { stiffness: 900 }, lag: 0.08 } }, reducedMotion: true, nonce: 'n0nce',
 };
+const centerMotion: NotificationCenterMotionConstants['open'] = { stiffness: 320, damping: 36, mass: 1 };
+// @ts-expect-error An override takes the center's own constants only.
+const wrongMotion: NotificationCenterMotionOverrides = { shapeOpen: { stiffness: 900 } };
 const drawerComponent: NotificationCenterComponent = NotificationCenter;
 const drawerHook: UseNotificationCenter = useNotificationCenter;
 const part: NotificationCenterPart = 'clear';
@@ -99,7 +104,7 @@ function Bell(): ReactNode {
   const unseen: number = state.unseen;
   return createElement('button', { type: 'button', ...state.triggerProps }, `Bell ${unseen}`);
 }
-void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComponent, drawerHook, part, labels];
+void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComponent, drawerHook, part, labels, centerMotion, wrongMotion];
 // @ts-expect-error The drawer needs its center.
 void createElement(NotificationCenter, {});
 // @ts-expect-error The side is physical: left or right.

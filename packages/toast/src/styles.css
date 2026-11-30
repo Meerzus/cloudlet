@@ -293,11 +293,16 @@
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: clip; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
   padding-block: 4px calc(12px + var(--cloudlet-safe-bottom)); padding-inline: 12px;
 }
+/* The list's places are measured from this box; copies of cleared cards leave over it, outside the list. */
+.cloudlet-center .cloudlet-center-stack { position: relative; }
 .cloudlet-center .cloudlet-center-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.cloudlet-center .cloudlet-center-exits { position: absolute; inset: 0; pointer-events: none; }
+.cloudlet-center .cloudlet-center-exits > .cloudlet-card { position: absolute; margin: 0; }
 .cloudlet-center .cloudlet-center-empty { padding: 28px 16px; text-align: center; color: var(--cloudlet-muted); }
 /* A card is the Island's card: the same parts, a CSS surface in place of the morphing SVG. */
+/* The drawer moves a card with `translate` (its trail); arrival, reflow and leaving use `transform` from the top. */
 .cloudlet-center .cloudlet-card {
-  position: relative; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere;
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; transform-origin: 50% 0;
   border: 1px solid var(--cloudlet-border); border-radius: var(--cloudlet-island-radius);
   background: var(--cloudlet-background); box-shadow: var(--cloudlet-shadow);
 }
@@ -307,17 +312,29 @@
   margin: 0; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
 }
 .cloudlet-host.cloudlet-center .cloudlet-body { max-height: none; overflow: visible; touch-action: pan-y; }
-/* The time, and the clear button in its place on hover and while focus is in the card. */
+/*
+ * The time, and the clear button in its place on hover and while focus is in the card: they swap
+ * with a blur (`--cloudlet-center-swap*`, written from the motion constants), the shown one without
+ * a filter. A leaving copy keeps the side it showed, still.
+ */
 .cloudlet-center .cloudlet-when { position: relative; display: grid; place-items: center; flex: none; min-width: 32px; height: 32px; margin-block-start: 8px; margin-inline-end: 8px; }
 .cloudlet-center .cloudlet-when > * { grid-area: 1 / 1; }
 .cloudlet-center .cloudlet-time { color: var(--cloudlet-muted); font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.cloudlet-center .cloudlet-card-clear { opacity: 0; }
-.cloudlet-center .cloudlet-card:focus-within .cloudlet-card-clear { opacity: 1; }
-.cloudlet-center .cloudlet-card:focus-within .cloudlet-time { opacity: 0; }
+.cloudlet-center .cloudlet-card-clear { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
+.cloudlet-center .cloudlet-card:is(:focus-within, [data-cloudlet-swapped]) .cloudlet-card-clear { opacity: 1; filter: none; }
+.cloudlet-center .cloudlet-card:is(:focus-within, [data-cloudlet-swapped]) .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
 @media (hover: hover) {
-  .cloudlet-center .cloudlet-card:hover .cloudlet-card-clear { opacity: 1; }
-  .cloudlet-center .cloudlet-card:hover .cloudlet-time { opacity: 0; }
+  .cloudlet-center .cloudlet-card:hover .cloudlet-card-clear { opacity: 1; filter: none; }
+  .cloudlet-center .cloudlet-card:hover .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .cloudlet-center:not([data-reduced-motion="true"]) :is(.cloudlet-time, .cloudlet-card-clear) {
+    transition: opacity var(--cloudlet-center-swap, 180ms), filter var(--cloudlet-center-swap, 180ms), background-color .15s;
+  }
+}
+/* Reduced motion: the same swap as a short fade, no blur. */
+.cloudlet-center[data-reduced-motion="true"] .cloudlet-card :is(.cloudlet-time, .cloudlet-card-clear) { filter: none; transition: opacity var(--cloudlet-center-reduced, 80ms); }
+.cloudlet-center .cloudlet-center-exits :is(.cloudlet-time, .cloudlet-card-clear) { transition: none; }
 /* Without hover a tap on the time never hits the hidden button; there cards clear by swipe. */
 @media (hover: none) { .cloudlet-center .cloudlet-card:not(:focus-within) .cloudlet-card-clear { pointer-events: none; } }
 @media (prefers-reduced-transparency: reduce) { .cloudlet-center .cloudlet-center-tone { display: none; } }

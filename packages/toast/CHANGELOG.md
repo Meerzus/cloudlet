@@ -85,6 +85,20 @@
   is spoken in the center's own polite live region ("title. description", 300 ms after it is
   shown); what was listed when it opened stays silent, `announcementPriority: 'off'` is respected,
   and a closed center says nothing. The Toaster's announcements do not change.
+- The notification center moves. Its drawer slides in from its edge and out again on one
+  critically damped spring of its position, the cards trailing one another (each next card 12 % of
+  the way behind, up to the eighth), the header appearing in the second half of the way and the
+  tone behind it following the position; pressing the button again in the middle turns the drawer
+  from where it is with the speed it has. A closing panel is inert and hidden from assistive
+  technology at once and leaves the document when its drawer has left. A card that arrives in the
+  open center grows in at the top like the Toaster's first pill, a cleared card leaves like the
+  Toaster's dismissed pill while the others move up into place, and the time and the clear button
+  in its place swap with a 4 px blur. A center already open at the first client render is placed
+  without motion. New props: `motion` (`timeScale` and `overrides`, the same debugging channel as
+  the Toaster's), `reducedMotion` (as the Toaster's: the system and `data-reduced-motion` on an
+  ancestor still win) and `nonce` for the panel's own `<style>`, whose CSSOM rules carry every
+  frame (no style attribute). Under reduced motion, set live by any of the three, the drawer and the
+  list do not move: the panel and the cards fade for 80 ms and the progress spinner stands still.
 
 ## 1.4.1 — 2026-11-29
 

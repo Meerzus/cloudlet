@@ -18,6 +18,9 @@ export { NotificationCenter, useNotificationCenter } from './center-react.js';
 export type {
   NotificationCenterComponent,
   NotificationCenterLabels,
+  NotificationCenterMotion,
+  NotificationCenterMotionConstants,
+  NotificationCenterMotionOverrides,
   NotificationCenterPart,
   NotificationCenterProps,
   NotificationCenterTriggerProps,

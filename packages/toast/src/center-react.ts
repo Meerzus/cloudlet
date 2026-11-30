@@ -3,7 +3,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import type { NotificationCenterController } from './contracts/center.js';
 import type { NotificationKind } from './contracts/notifications.js';
-import type { CloudletLabels } from './react.js';
+import type { CloudletLabels, CloudletSpring, CloudletTimedSpring } from './react.js';
 
 // The notification center's React interface. `center.ts` re-exports it, as the root entry does
 // `react.ts`, so the subpath stays readable on the server while these values are client code.
@@ -30,6 +30,52 @@ export interface NotificationCenterLabels {
 export type NotificationCenterPart = 'center' | 'header' | 'heading' | 'dismiss' | 'list' | 'card' | 'time' | 'clear' | 'empty'
   | 'icon' | 'title' | 'body' | 'description' | 'actions' | 'action' | 'form' | 'field' | 'field-error';
 
+/**
+ * The notification center's motion constants: durations in ms at `timeScale: 1`, offsets and blur
+ * in CSS px. Reported by the laboratory's tuning panel; see `NotificationCenterMotion.overrides`.
+ */
+export interface NotificationCenterMotionConstants {
+  /** The drawer's position spring opening. */
+  readonly open: CloudletSpring;
+  /** The drawer's position spring closing. */
+  readonly close: CloudletSpring;
+  /** How far past the column's width a closed card lies, in px. */
+  readonly travel: number;
+  /** The share of the way each next card trails the previous one by (0.12 = 12 %), up to the eighth card. */
+  readonly lag: number;
+  /** A card arriving in the open center: scale from `scale` on the spring, opacity over `fade` ms. */
+  readonly enter: CloudletTimedSpring & { readonly scale: number; readonly fade: number };
+  /** A cleared card leaving. */
+  readonly exit: CloudletTimedSpring;
+  /** The other cards moving to their new places. */
+  readonly reflow: CloudletSpring;
+  /** The time and the clear button in its place: swap duration and blur radius in px. */
+  readonly swap: number;
+  readonly swapBlur: number;
+  /** Reduced motion: opening, closing and the list change opacity only, for this long. */
+  readonly reduced: number;
+}
+
+/** Partial `NotificationCenterMotionConstants`; nested springs may be partial too. */
+export type NotificationCenterMotionOverrides = {
+  readonly [K in keyof NotificationCenterMotionConstants]?: NotificationCenterMotionConstants[K] extends number
+    ? number : Partial<NotificationCenterMotionConstants[K]>;
+};
+
+export interface NotificationCenterMotion {
+  /**
+   * Debugging and laboratory aid: slows every transition (0.5 = twice as slow).
+   * Default 1; a non-finite or nonpositive value falls back to 1. Not recommended in production.
+   */
+  readonly timeScale?: number;
+  /**
+   * Debugging and laboratory channel: replaces the motion constants live, for transitions started
+   * after the change. A field that is not a finite number in range (stiffness and mass > 0, the rest
+   * ≥ 0) keeps its default. Not a styling API: the values may change between releases.
+   */
+  readonly overrides?: NotificationCenterMotionOverrides;
+}
+
 export interface NotificationCenterProps {
   /** The center from `createNotificationCenter(controller)`. */
   readonly center: NotificationCenterController<ReactNode>;
@@ -40,6 +86,17 @@ export interface NotificationCenterProps {
   readonly labels?: Partial<NotificationCenterLabels>;
   /** Extra classes per part, added to the own `cloudlet-*` classes (never replacing them). */
   readonly classNames?: Partial<Record<NotificationCenterPart, string>>;
+  /** Read on every render. */
+  readonly motion?: NotificationCenterMotion;
+  /**
+   * The app's own reduced-motion setting. `true` removes motion whatever the system says; `false`
+   * and omitting it follow the system and `data-reduced-motion` on an ancestor of the panel (it is
+   * portalled into the body, so on `<body>` or `<html>`; the attribute counts by presence). An app
+   * cannot turn motion on against the system's `prefers-reduced-motion: reduce`. Read on every render.
+   */
+  readonly reducedMotion?: boolean;
+  /** The nonce of the panel's own `<style>`, whose CSSOM rules carry its motion under a strict CSP. Read when the panel opens. */
+  readonly nonce?: string;
 }
 
 /** Spread on the app's own button: it opens and closes the center as the person. */

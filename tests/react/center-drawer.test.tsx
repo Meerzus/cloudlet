@@ -483,6 +483,206 @@ describe('NotificationCenter closing, focus and announcements', () => {
     expect(region()).toBeNull();
     act(() => { controller.show({ id: 'later', title: 'Later', center: true }); });
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(document.querySelector('[aria-live]')).toBeNull();
+    // The closing drawer leaves the document once its spring has settled.
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(document.querySelector('[data-cloudlet-center]')).toBeNull();
     expect(document.body).not.toHaveTextContent('Later');
   });
 });
+
+describe('NotificationCenter motion', () => {
+  const root = () => document.querySelector<HTMLElement>('[data-cloudlet-center]');
+  /** The panel's own CSSOM rules as `selector → declarations`, scope stripped. */
+  function rules(): Record<string, string> {
+    const sheet = document.querySelector<HTMLStyleElement>('style[data-cloudlet-center-motion]')?.sheet;
+    const result: Record<string, string> = {};
+    for (const rule of sheet?.cssRules ?? []) {
+      const style = rule as CSSStyleRule;
+      result[style.selectorText.replace(/^#cloudlet-center-\d+\s*/u, '') || ':root'] = style.style.cssText;
+    }
+    return result;
+  }
+  const lead = () => rules()['[data-cloudlet-lag="0"]'] ?? '';
+  const offset = () => Number(/translate: (-?[\d.]+)px/u.exec(lead())?.[1] ?? 0);
+  const step = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  /** Every spatial write (translate, transform) the panel makes, as `property: value`. */
+  function spatialWrites() {
+    const writes: string[] = [];
+    const setProperty = CSSStyleDeclaration.prototype.setProperty;
+    vi.spyOn(CSSStyleDeclaration.prototype, 'setProperty').mockImplementation(function (this: CSSStyleDeclaration, property: string, value: string | null, priority?: string) {
+      if (property === 'translate' || property === 'transform') writes.push(`${property}: ${value}`);
+      return setProperty.call(this, property, value, priority);
+    });
+    return writes;
+  }
+  function stubReducedMotion(matches: boolean) {
+    const listeners = new Set<() => void>();
+    const view = document.defaultView!;
+    const query = (media: string) => ({
+      media, get matches() { return media.includes('prefers-reduced-motion') ? state.matches : false; },
+      addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+      removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+    });
+    const state = { matches };
+    Object.defineProperty(view, 'matchMedia', { configurable: true, writable: true, value: query });
+    return { set(next: boolean) { state.matches = next; listeners.forEach((listener) => listener()); }, restore() { delete (view as { matchMedia?: unknown }).matchMedia; } };
+  }
+
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }); });
+
+  it('slides the drawer in from its edge on the position spring, the cards trailing, and writes only CSSOM rules', async () => {
+    const { controller, center } = setup();
+    act(() => {
+      controller.show({ id: 'a', title: 'First', description: text('One') });
+      controller.show({ id: 'b', title: 'Second', description: text('Two') });
+    });
+    render(<App center={center} nonce="abc" />);
+    act(() => { center.open(); });
+    expect(document.querySelector('style[data-cloudlet-center-motion]')).toHaveAttribute('nonce', 'abc');
+    // Closed on the first frame: 352 px of column (the stubbed box) plus the travel, at the right.
+    expect(offset()).toBe(408);
+    await step(48);
+    const first = offset();
+    expect(first).toBeGreaterThan(0);
+    expect(first).toBeLessThan(408);
+    // The second card trails the first by 12 % of the way.
+    expect(Number(/translate: (-?[\d.]+)px/u.exec(rules()['[data-cloudlet-lag="1"]']!)?.[1])).toBeCloseTo(first * 1.12, 1);
+    expect(cards().map((card) => card.getAttribute('data-cloudlet-lag'))).toEqual(['0', '1']);
+    await step(1000);
+    expect(lead()).toBe('');
+    expect(root()!.querySelectorAll('[style]')).toHaveLength(0);
+    expect(root()).not.toHaveAttribute('style');
+  });
+
+  it('turns back without a jerk when the button is pressed again mid-way, and leaves the document only once closed', async () => {
+    const { controller, center } = setup();
+    act(() => { controller.show({ id: 'a', title: 'First', description: text('One') }); });
+    render(<App center={center} />);
+    act(() => { center.open(); });
+    await step(1000);
+    fireEvent.click(bell());
+    expect(center.getSnapshot().open).toBe(false);
+    // Closing: still in the document, inert and hidden from assistive technology, listening to nothing.
+    expect(root()).toHaveAttribute('inert');
+    expect(root()).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await step(48);
+    const midway = offset();
+    expect(midway).toBeGreaterThan(0);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(center.getSnapshot().open).toBe(false);
+    fireEvent.click(bell());
+    expect(center.getSnapshot().open).toBe(true);
+    expect(root()).not.toHaveAttribute('inert');
+    // From where it is: the turn samples the same curve, no jump back to open or to closed.
+    const path = [midway, offset()];
+    for (let frame = 0; frame < 30; frame++) { await step(16); path.push(offset()); }
+    // The closing speed carries it a little further out before it turns, then it comes in for good.
+    const turn = path.indexOf(Math.max(...path));
+    expect(turn).toBeGreaterThan(0);
+    for (let index = 1; index < path.length; index++) {
+      if (index <= turn) expect(path[index]).toBeGreaterThanOrEqual(path[index - 1]!);
+      else expect(path[index]).toBeLessThanOrEqual(path[index - 1]!);
+      expect(Math.abs(path[index]! - path[index - 1]!)).toBeLessThan(40);
+    }
+    await step(1000);
+    expect(offset()).toBe(0);
+    fireEvent.click(bell());
+    await step(1000);
+    expect(root()).toBeNull();
+  });
+
+  it('places a center already open at the first client render without motion', () => {
+    const { center } = setup();
+    act(() => { center.open(); });
+    render(<App center={center} />);
+    expect(lead()).toBe('');
+    expect(rules()['> .cloudlet-center-tone']).toBe('');
+  });
+
+  it('grows an arriving card in at the top and lets a cleared one leave as an inert copy while the others move up', async () => {
+    const { controller, center } = setup();
+    act(() => {
+      controller.show({ id: 'a', title: 'First', description: text('One') });
+      controller.show({ id: 'b', title: 'Second', description: text('Two') });
+    });
+    render(<App center={center} />);
+    act(() => { center.open(); });
+    await step(1000);
+    act(() => { controller.show({ id: 'c', title: 'Third', description: text('Three') }); });
+    const key = cards()[0]!.getAttribute('data-cloudlet-motion-key');
+    const arriving = rules()[`[data-cloudlet-motion-key="${key}"]`];
+    expect(arriving).toContain('scale(0.25)');
+    expect(arriving).toContain('opacity: 0');
+    await step(1000);
+    expect(rules()[`[data-cloudlet-motion-key="${key}"]`]).toBe('');
+
+    fireEvent.click(within(cards()[1]!).getByRole('button', { name: 'Clear notification' }));
+    expect(titles()).toEqual(['Third', 'First']);
+    const exits = root()!.querySelector('.cloudlet-center-exits')!;
+    expect(exits).toHaveAttribute('aria-hidden', 'true');
+    const copy = exits.firstElementChild!;
+    expect(copy).toHaveAttribute('inert');
+    expect(copy).toHaveTextContent('Second');
+    expect(copy.querySelectorAll('[id], [role], [tabindex], [aria-describedby], [aria-label]')).toHaveLength(0);
+    await step(1000);
+    expect(exits.children).toHaveLength(0);
+  });
+
+  it.each([
+    ['the prop', () => ({ reducedMotion: true }), () => {}],
+    ['an ancestor\'s data-reduced-motion', () => { document.body.setAttribute('data-reduced-motion', ''); return {}; }, () => document.body.removeAttribute('data-reduced-motion')],
+    ['the system', () => { stubbed = stubReducedMotion(true); return {}; }, () => stubbed?.restore()],
+  ] as const)('under reduced motion from %s opens and closes without moving, fading the panel, with the same list', async (_name, arrange, restore) => {
+    const props = arrange();
+    try {
+      const writes = spatialWrites();
+      const { controller, center } = setup();
+      act(() => {
+        controller.show({ id: 'a', title: 'First', description: text('One') });
+        controller.show({ id: 'b', title: 'Second', description: text('Two') });
+      });
+      render(<App center={center} {...props} />);
+      act(() => { center.open(); });
+      expect(root()).toHaveAttribute('data-reduced-motion', 'true');
+      expect(rules()[':root']).toContain('opacity: 0');
+      expect(titles()).toEqual(['Second', 'First']);
+      await step(100);
+      expect(rules()[':root']).not.toContain('opacity');
+      act(() => { controller.show({ id: 'c', title: 'Third', description: text('Three') }); });
+      await step(100);
+      fireEvent.click(within(cards()[1]!).getByRole('button', { name: 'Clear notification' }));
+      await step(100);
+      expect(titles()).toEqual(['Third', 'First']);
+      fireEvent.click(bell());
+      await step(40);
+      expect(root()).not.toBeNull();
+      expect(rules()[':root']).toMatch(/opacity: 0\.\d/u);
+      await step(100);
+      expect(root()).toBeNull();
+      expect(writes.filter((write) => !/: (none)?$/u.test(write))).toEqual([]);
+    } finally {
+      restore();
+    }
+  });
+
+  it('turns calm on the fly when the system preference changes', async () => {
+    const system = stubReducedMotion(false);
+    try {
+      const { controller, center } = setup();
+      act(() => { controller.show({ id: 'a', title: 'First', description: text('One') }); });
+      render(<App center={center} />);
+      act(() => { center.open(); });
+      await step(48);
+      expect(offset()).toBeGreaterThan(0);
+      expect(root()).toHaveAttribute('data-reduced-motion', 'false');
+      act(() => system.set(true));
+      expect(root()).toHaveAttribute('data-reduced-motion', 'true');
+      expect(offset()).toBe(0);
+    } finally {
+      system.restore();
+    }
+  });
+});
+let stubbed: { restore(): void } | undefined;

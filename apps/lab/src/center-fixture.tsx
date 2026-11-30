@@ -177,7 +177,7 @@ function CenterFixture({ controller, center }: { controller: ReactCloudletContro
       </section>
     </main>
     <Toaster labels={fixtureLabels} {...(nonce() ? { nonce: nonce()! } : {})} />
-    <NotificationCenter center={center} side={side} />
+    <NotificationCenter center={center} side={side} {...(nonce() ? { nonce: nonce()! } : {})} />
   </>;
 }
 
