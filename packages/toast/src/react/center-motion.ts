@@ -28,6 +28,8 @@ export const CENTER_MOTION: NotificationCenterMotionConstants = {
   swap: 180, swapBlur: 4,
   /** Reduced motion: opening, closing and the list change opacity only, for this long. */
   reduced: 80,
+  /** A collapsed stack: each edge under its top card lies `step` px lower and `shrink` narrower than the one above. */
+  stack: { step: 8, shrink: 0.05 },
 };
 
 /** Cards after the eighth trail like the eighth. */

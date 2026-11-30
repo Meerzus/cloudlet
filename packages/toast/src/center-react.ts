@@ -23,10 +23,19 @@ export interface NotificationCenterLabels {
   readonly time: (time: number, now: number) => string;
   readonly retry: CloudletLabels['retry'];
   readonly cancel: CloudletLabels['cancel'];
+  /** A group's name from its key (the entries' `group`): the key as it is by default. */
+  readonly group: (key: string) => string;
+  /** The button under a collapsed stack that expands it: "Deploys · 2 more" by default; `count` is the notifications under the top one. */
+  readonly more: (label: string, count: number) => string;
+  /** The accessible name of a group of `count` notifications: "Deploys, 3 notifications" by default. */
+  readonly stack: (label: string, count: number) => string;
+  /** The button that collapses an expanded group, beside its name. */
+  readonly showLess: string;
 }
 
 /** Styling hooks of the notification center; see `NotificationCenterProps.classNames`. */
 export type NotificationCenterPart = 'center' | 'header' | 'heading' | 'dismiss' | 'list' | 'card' | 'time' | 'clear' | 'empty'
+  | 'group' | 'group-header' | 'group-title' | 'show-less' | 'group-list' | 'edge' | 'more'
   | 'icon' | 'title' | 'body' | 'description' | 'actions' | 'action' | 'form' | 'field' | 'field-error';
 
 /**
@@ -53,6 +62,11 @@ export interface NotificationCenterMotionConstants {
   readonly swapBlur: number;
   /** Reduced motion: opening, closing and the list change opacity only, for this long. */
   readonly reduced: number;
+  /**
+   * A collapsed stack: up to two edges under its top card, each `step` px lower than the one above
+   * and narrower by `shrink` of the card's width (0.05 = 5 %, so 0.95 and 0.90).
+   */
+  readonly stack: { readonly step: number; readonly shrink: number };
 }
 
 /** Partial `NotificationCenterMotionConstants`; nested springs may be partial too. */

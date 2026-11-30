@@ -34,6 +34,7 @@ test.afterEach(async ({ page }, info) => finishAudit(page, info, 'center-audit')
 
 test('a toast with a description leaves the Toaster after 8 s and stays in the list as the same record', async ({ page }) => {
   await open(page, { clock: true });
+  await page.getByRole('radio', { name: 'mail', exact: true }).check();
   await button(page, 'With description').click();
   await expect(entry(page, 'comment-1')).toHaveAttribute('data-place', 'toast');
   await expect(entry(page, 'comment-1')).toContainText('New comment 1 · mail');
@@ -95,6 +96,7 @@ test('a pressed action removes the record from the list', async ({ page }) => {
 
 test('From backend adds a record without a toast at its own time; loading it again is an id conflict', async ({ page }) => {
   await open(page);
+  await page.getByRole('radio', { name: 'mail', exact: true }).check();
   await button(page, 'With description').click();
   await button(page, 'From backend').click();
   await expect(result(page)).toHaveText('Last result: created backend-2');

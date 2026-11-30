@@ -33,7 +33,8 @@ const towards = { negative: false, positive: true } as const;
  * outwards past open); let go past the threshold it closes as the person with the release speed,
  * short of it it springs back open with that speed. Away from the edge on a card, the card follows
  * and fades; past the threshold it is cleared as the person (`swipe`) and its copy flies on with the
- * release speed. Away from the edge elsewhere nothing happens. A sideways trackpad stream over the
+ * release speed; a card of an expanded group swipes on its own. Away from the edge elsewhere, a
+ * collapsed stack included, nothing happens. A sideways trackpad stream over the
  * panel never reaches the browser's back and forward swipe, and the rest of a committed stream is
  * swallowed until it goes idle, even once the closing panel is inert. Reduced motion turns the
  * swipes off; the buttons stay.
@@ -101,7 +102,8 @@ export function attachCenterGestures(root: HTMLElement, options: CenterGestureOp
 
   function begin(target: Element): SwipeCandidate | null {
     if (motion.reduced || !options.open() || !column()?.contains(target)) return null;
-    const card = target.closest<HTMLElement>('.cloudlet-center-list > [data-cloudlet-motion-key]');
+    // A card of the list or of an expanded group; a collapsed stack is no card (it hides others).
+    const card = target.closest<HTMLElement>('.cloudlet-center-list .cloudlet-card[data-cloudlet-motion-key]:not([data-cloudlet-place])');
     return {
       x: true, y: false,
       start: (_axis, direction) => direction === options.edge() ? drawerSession() : card ? cardSession(card) : null,

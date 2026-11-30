@@ -17,6 +17,7 @@ export const centerBaseline: NotificationCenterMotionConstants = {
   reflow: { stiffness: 448, damping: critical(448), mass: 1 },
   swap: 180, swapBlur: 4,
   reduced: 80,
+  stack: { step: 8, shrink: 0.05 },
 };
 
 /** A spring as the panel edits it: "critical" derives the damping from stiffness and mass. */
@@ -84,6 +85,8 @@ export function centerConstants(tuning: CenterTuning): NotificationCenterMotionC
     open: springOf(tuning.open), close: closeSpring(tuning), reflow: springOf(tuning.reflow),
     travel: tuning.travel, lag: tuning.lag, enter: { ...tuning.enter }, exit: { ...tuning.exit },
     swap: tuning.swap, swapBlur: tuning.swapBlur, reduced: tuning.reduced,
+    // No knobs for the stack yet: the baseline's numbers.
+    stack: { ...centerBaseline.stack },
   };
 }
 

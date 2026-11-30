@@ -150,8 +150,8 @@ export function Heading({ notification, slot, part, titleId, level: Title = 'h2'
   notification: CardNotification; slot: (value: ReactNode) => ReactNode; part: PartClass<CardPart>;
   /** Omitted for the inert neighbour preview: no id, focus target, data hook or live progress. */
   titleId?: string;
-  /** The title's heading element: `h2` in the Island, `h3` under the center's own heading. */
-  level?: 'h2' | 'h3';
+  /** The title's heading element: `h2` in the Island, `h3` under the center's own heading, `h4` in an expanded group of the center. */
+  level?: 'h2' | 'h3' | 'h4';
   ring?: RingMode | undefined;
 }) {
   const title = part('title', 'cloudlet-title');

@@ -128,6 +128,21 @@
   is not a function throw a `TypeError`; a second call on the same controller returns the same
   center and keeps the first call's settings. New types: `NotificationCenterGroup` and
   `NotificationCenterOptions`.
+- The notification center's panel draws its groups. A group of two notifications or more is a
+  stack: its newest card in full, up to two edges of the cards under it, and a button below,
+  "Deploys · 2 more", that expands it, as a click anywhere on the stack does. The top card's
+  actions and fields are inert and its clear button is not there; its title and description read,
+  and the stack is one Tab stop, the button. Expanded, the group shows all its cards under a row
+  with its name and count, which collapses it, and "Show less". A notification without a group and
+  a group of one are cards as before. The group is a `role="group"` named "Deploys, 3
+  notifications", the button under a collapsed stack has `aria-expanded="false"` and the name of an
+  expanded one `aria-expanded="true"`; its cards' titles are `h4`. When the pressed button leaves
+  with the change, focus goes to the name after expanding and to the button after collapsing; a
+  swipe away from the edge over a collapsed stack does nothing, and a card of an expanded group
+  swipes on its own. Expanding and collapsing are instant for now. New labels `group`, `more`,
+  `stack` and `showLess`, new parts `group`, `group-header`, `group-title`, `show-less`,
+  `group-list`, `edge` and `more`, and a new motion constant `stack` (`step` 8 px, `shrink` 0.05)
+  that `motion.overrides` takes.
 
 ## 1.4.1 — 2026-11-29
 

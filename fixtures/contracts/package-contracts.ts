@@ -112,12 +112,25 @@ const drawerComponent: NotificationCenterComponent = NotificationCenter;
 const drawerHook: UseNotificationCenter = useNotificationCenter;
 const part: NotificationCenterPart = 'clear';
 const labels: Partial<NotificationCenterLabels> = { empty: 'Nothing here' };
+// Groups: a stack's labels, its parts and its motion numbers.
+const stackLabels: Partial<NotificationCenterLabels> = {
+  group: (key: string) => key.toUpperCase(), more: (label: string, count: number) => `${count} more in ${label}`,
+  stack: (label: string, count: number) => `${label}: ${count}`, showLess: 'Fewer',
+};
+const stackParts: readonly NotificationCenterPart[] = ['group', 'group-header', 'group-title', 'show-less', 'group-list', 'edge', 'more'];
+const stackMotion: NotificationCenterMotionOverrides = { stack: { step: 10 } };
+const stackStep: number = ({} as NotificationCenterMotionConstants).stack.step;
+// @ts-expect-error The count of `more` is a number.
+const wrongMore: Partial<NotificationCenterLabels> = { more: (label: string, count: string) => label + count };
+// @ts-expect-error No such part.
+const wrongPart: NotificationCenterPart = 'stack';
 function Bell(): ReactNode {
   const state: UseNotificationCenterResult = useNotificationCenter(center);
   const unseen: number = state.unseen;
   return createElement('button', { type: 'button', ...state.triggerProps }, `Bell ${unseen}`);
 }
-void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComponent, drawerHook, part, labels, centerMotion, wrongMotion];
+void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComponent, drawerHook, part, labels, centerMotion, wrongMotion,
+  stackLabels, stackParts, stackMotion, stackStep, wrongMore, wrongPart];
 // @ts-expect-error The drawer needs its center.
 void createElement(NotificationCenter, {});
 // @ts-expect-error The side is physical: left or right.

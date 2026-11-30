@@ -15,7 +15,8 @@ import { keepIslandOnLabControls } from './pilot.js';
 type Center = NotificationCenterController<ReactNode>;
 type Entry = NotificationCenterEntry<ReactNode>;
 
-const groups = [['none', 'None'], ['mail', 'mail'], ['builds', 'builds'], ['chat', 'chat']] as const;
+// No group by default: the drawer's end-to-end tests read a flat list; the others stack.
+const groups = [['none', 'None'], ['Deploys', 'Deploys'], ['mail', 'mail'], ['builds', 'builds'], ['chat', 'chat']] as const;
 type Group = typeof groups[number][0];
 const sides = [['right', 'Right'], ['left', 'Left']] as const;
 const themes = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const;
@@ -127,7 +128,7 @@ export function createCenterFixture() {
 function CenterFixture({ controller, center, preference }: { controller: ReactCloudletController; center: Center; preference: Preference }) {
   const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
   const toaster = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
-  const [group, setGroup] = useState<Group>('mail');
+  const [group, setGroup] = useState<Group>('none');
   const [display, setDisplayState] = useState(() => readDisplay(new URLSearchParams(location.search)));
   const setDisplay = <K extends keyof Display>(key: K, value: Display[K]) => setDisplayState(current => ({ ...current, [key]: value }));
   const [{ tuning, timeScale }, setTuning] = useCenterTuning();
