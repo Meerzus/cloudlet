@@ -26,6 +26,15 @@ interface CenterGestureOptions {
 const towards = { negative: false, positive: true } as const;
 
 /**
+ * The most speed (px/ms) a release short of its threshold springs back with. The release speed is
+ * the last step of the stream over its time, so events delivered in a burst (after a stall, over a
+ * remote connection) would hand the spring hundreds of px/ms and send the drawer past closed and
+ * back; a finger lets go of a swipe this short far slower.
+ */
+const RETURN_SPEED = 2;
+const returnSpeed = (velocity: number) => Number.isFinite(velocity) ? Math.max(-RETURN_SPEED, Math.min(RETURN_SPEED, velocity)) : 0;
+
+/**
  * The notification center's swipes, on the Toaster's `createSwipe` and its thresholds
  * (`MOTION.swipe`): sideways only, vertical stays the list's native scrolling.
  *
@@ -61,12 +70,12 @@ export function attachCenterGestures(root: HTMLElement, options: CenterGestureOp
       end(offset, velocity) {
         if (!options.open()) return;
         // px/ms towards the edge → the position's speed in p per second.
-        const speed = -velocity * sign * 1000 / range();
+        const speed = (value: number) => -value * sign * 1000 / range();
         if (commits(offset, velocity)) {
-          motion.fling(speed);
+          motion.fling(speed(velocity));
           if (port.setOpen(false).status === 'applied') return;
         }
-        motion.release(speed);
+        motion.release(speed(returnSpeed(velocity)));
       },
       cancel() { if (options.open()) motion.release(0); },
     };
@@ -94,7 +103,7 @@ export function attachCenterGestures(root: HTMLElement, options: CenterGestureOp
           if (port.dismiss(handle, 'swipe').status === 'applied') return;
           options.fling(key, null);
         }
-        motion.releaseCard(key, velocity * 1000);
+        motion.releaseCard(key, returnSpeed(velocity) * 1000);
       },
       cancel() { if (live()) motion.releaseCard(key, 0); },
     };

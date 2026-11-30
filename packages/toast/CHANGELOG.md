@@ -102,10 +102,11 @@
 - The notification center follows the fingers. Two fingers on a trackpad, or a finger, moving
   towards the drawer's edge anywhere on its column drag the drawer with them (it resists outwards
   past open); let go past 30 % of the column's width, or with a flick, it closes as the person and
-  keeps the speed it was let go with, short of that it springs back open with that speed. Moving
-  away from the edge on a card drags the card, which fades as it goes; past the same threshold it is
-  cleared as the person with reason `swipe` and flies on while the others move up, short of it the
-  card springs back. The thresholds, the 140 ms pause that ends a trackpad swipe and the 400 ms lock
+  keeps the speed it was let go with, short of that it springs back open with that speed, at most
+  2 px a millisecond, so a stream whose events arrive in a burst does not throw it past closed.
+  Moving away from the edge on a card drags the card, which fades as it goes; past the same
+  threshold it is cleared as the person with reason `swipe` and flies on while the others move up,
+  short of it the card springs back at the same speed at most. The thresholds, the 140 ms pause that ends a trackpad swipe and the 400 ms lock
   on its momentum are the Toaster's. The list and the page outside the panel scroll vertically as
   before; a sideways trackpad stream over the panel never reaches the browser's back and forward
   swipe, and the momentum of a swipe that closed or cleared is swallowed to its end. Buttons and

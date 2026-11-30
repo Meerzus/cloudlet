@@ -749,10 +749,10 @@ describe('NotificationCenter gestures', () => {
   const cardX = (key: string) => Number(/translate\((-?[\d.]+)px/u.exec(cardRule(key))?.[1] ?? 0);
   const step = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   let stamp = 0;
-  /** One trackpad wheel event, 16 ms after the previous one. Fingers moving right send negative deltaX. */
-  function wheel(target: Element, deltaX: number, deltaY = 0) {
+  /** One trackpad wheel event, `gap` ms (16) after the previous one. Fingers moving right send negative deltaX. */
+  function wheel(target: Element, deltaX: number, deltaY = 0, gap = 16) {
     const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX, deltaY });
-    Object.defineProperty(event, 'timeStamp', { value: stamp += 16 });
+    Object.defineProperty(event, 'timeStamp', { value: stamp += gap });
     act(() => { target.dispatchEvent(event); });
     return event;
   }
@@ -827,6 +827,38 @@ describe('NotificationCenter gestures', () => {
     expect(center.getSnapshot().open).toBe(false);
     // Once that stream is over, the page's own wheel events are its own again.
     expect(wheel(document.body, -30).defaultPrevented).toBe(false);
+  });
+
+  it('springs back from a short swipe whose events came in a burst without flying past where a swipe would close', async () => {
+    const { center } = opened();
+    await step(1000);
+    // Four events a hundredth of a millisecond apart (a stream delivered at once, as after a stall
+    // or over a remote connection): 20 px, short of the 24 px a flick needs, at a speed no finger has.
+    for (let index = 0; index < 4; index++) wheel(heading(), -5, 0, 0.01);
+    expect(offset()).toBe(20);
+    const card = cards()[0]!;
+    const key = keyOf(card);
+    let furthest = 0;
+    for (let frame = 0; frame < 75; frame++) {
+      await step(16);
+      furthest = Math.max(furthest, offset());
+    }
+    expect(center.getSnapshot().open).toBe(true);
+    expect(offset()).toBe(0);
+    // The return keeps well short of the 30 % threshold (122 px of the 408 px way).
+    expect(furthest).toBeLessThan(122);
+
+    // A card's short burst away from the edge springs back the same way.
+    for (let index = 0; index < 4; index++) wheel(within(card).getByText('Two'), 5, 0, 0.01);
+    expect(cardX(key)).toBe(-20);
+    let farthest = 0;
+    for (let frame = 0; frame < 75; frame++) {
+      await step(16);
+      farthest = Math.max(farthest, Math.abs(cardX(key)));
+    }
+    expect(titles()).toEqual(['Second', 'First']);
+    expect(cardX(key)).toBe(0);
+    expect(farthest).toBeLessThan(0.3 * 392);
   });
 
   it('clears a card swiped away from the edge: it follows and fades, then flies on while the others move up', async () => {
