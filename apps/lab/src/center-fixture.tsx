@@ -4,6 +4,9 @@ import { CloudletProvider, Toaster, createCloudlet } from '@cloudlet/toast';
 import type { AdmissionResult, ClearResult, MutationResult, OperationHandle, ReactCloudletController } from '@cloudlet/toast';
 import { NotificationCenter, createNotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
 import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterSpec } from '@cloudlet/toast/center';
+import { BACKDROP_TOKENS_CLASS, BackdropTokens, CenterBackdropPanel, useBackdropTuning } from './center-backdrop-panel.js';
+import { backdropOverrides, backdropQueryDefaults, readBackdropQuery, writeBackdropQuery } from './center-backdrop.js';
+import type { BackdropQuery } from './center-backdrop.js';
 import { CenterMotionPanel, useCenterTuning } from './center-motion-panel.js';
 import { centerOverrides } from './center-motion.js';
 import { Choice } from './choice.js';
@@ -21,15 +24,6 @@ type Group = typeof groups[number][0];
 const sides = [['right', 'Right'], ['left', 'Left']] as const;
 const themes = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const;
 const directions = [['ltr', 'LTR'], ['rtl', 'RTL']] as const;
-/** The center's `backdrop`, from the address only (`backdrop=tint` or `none`) until the page gets a switch for it. */
-const backdrops = [['blur', 'Blur'], ['tint', 'Tint'], ['none', 'None']] as const;
-/**
- * The blur's layers, from the address only (`layers=progressive` or `single`): `auto` leaves them to
- * the center (five, one in an Apple engine); the others set `motion.overrides.backdrop.layers`, also
- * in an Apple engine.
- */
-const layerChoices = [['auto', 'Auto'], ['progressive', 'Progressive'], ['single', 'Single']] as const;
-const layerCounts = { auto: undefined, progressive: 5, single: 1 } as const;
 const motions = [['system', 'As the system'], ['reduce', 'Reduce · emulated'], ['full', 'Full · explicit']] as const;
 /** `key`: the spec's group as it comes; `kind`: the app's own `groupBy`, a group per kind of notification. */
 const groupings = [['key', 'key'], ['kind', 'kind']] as const;
@@ -48,12 +42,10 @@ interface Display {
   readonly ancestor: boolean;
   /** `groupBy` of the center; a change builds a new controller and center (a center keeps its first settings). */
   readonly groupBy: Grouping;
-  readonly backdrop: Option<typeof backdrops>;
-  readonly layers: Option<typeof layerChoices>;
-  /** `scrollTint=1`, from the address only until the page gets a switch for it: `motion.overrides.backdrop.scrollTint`. */
-  readonly scrollTint: boolean;
+  /** The "Backdrop" section's switches. */
+  readonly backdrop: BackdropQuery;
 }
-const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false, groupBy: 'key', backdrop: 'blur', layers: 'auto', scrollTint: false };
+const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false, groupBy: 'key', backdrop: backdropQueryDefaults };
 const values = <T extends readonly (readonly [string, string])[]>(options: T) => options.map(([value]) => value) as Option<T>[];
 function readDisplay(params: URLSearchParams): Display {
   return {
@@ -64,19 +56,18 @@ function readDisplay(params: URLSearchParams): Display {
     reduced: params.get('reduced') === '1',
     ancestor: params.get('ancestor') === '1',
     groupBy: pick(params.get('groupBy'), values(groupings), defaults.groupBy),
-    backdrop: pick(params.get('backdrop'), values(backdrops), defaults.backdrop),
-    layers: pick(params.get('layers'), values(layerChoices), defaults.layers),
-    scrollTint: params.get('scrollTint') === '1',
+    backdrop: readBackdropQuery(params),
   };
 }
 function writeDisplay(display: Display) {
   const url = new URL(location.href);
-  for (const key of ['side', 'theme', 'dir', 'motion', 'groupBy', 'backdrop', 'layers'] as const) {
+  for (const key of ['side', 'theme', 'dir', 'motion', 'groupBy'] as const) {
     if (display[key] === defaults[key]) url.searchParams.delete(key); else url.searchParams.set(key, display[key]);
   }
-  for (const key of ['reduced', 'ancestor', 'scrollTint'] as const) {
+  for (const key of ['reduced', 'ancestor'] as const) {
     if (display[key]) url.searchParams.set(key, '1'); else url.searchParams.delete(key);
   }
+  writeBackdropQuery(url.searchParams, display.backdrop);
   if (url.href !== location.href) history.replaceState(history.state, '', url);
 }
 
@@ -198,6 +189,7 @@ function CenterFixture({ controller, center, preference, regroup }: {
   const [display, setDisplayState] = useState(() => readDisplay(new URLSearchParams(location.search)));
   const setDisplay = <K extends keyof Display>(key: K, value: Display[K]) => setDisplayState(current => ({ ...current, [key]: value }));
   const [{ tuning, timeScale }, setTuning] = useCenterTuning();
+  const [backdropTuning, setBackdropTuning] = useBackdropTuning();
   const [result, setResult] = useState('—');
   const [log, setLog] = useState<readonly string[]>([]);
   // A tick re-renders the relative times; each render reads the clock itself, so a fresh entry never shows as older.
@@ -218,6 +210,17 @@ function CenterFixture({ controller, center, preference, regroup }: {
     document.documentElement.setAttribute('data-reduced-motion', '');
     return () => document.documentElement.removeAttribute('data-reduced-motion');
   }, [display.ancestor]);
+  // The busy page lies under the whole document: <body> becomes its containing block.
+  useEffect(() => {
+    if (display.backdrop.page !== 'busy') return;
+    document.documentElement.dataset.centerBusy = '';
+    return () => { delete document.documentElement.dataset.centerBusy; };
+  }, [display.backdrop.page]);
+  useEffect(() => {
+    if (!display.backdrop.transparency) return;
+    document.documentElement.setAttribute('data-reduced-transparency', '');
+    return () => document.documentElement.removeAttribute('data-reduced-transparency');
+  }, [display.backdrop.transparency]);
   useEffect(() => {
     const timer = setInterval(() => setTick(tick => tick + 1), 1000);
     return () => clearInterval(timer);
@@ -316,14 +319,14 @@ function CenterFixture({ controller, center, preference, regroup }: {
     }
     setResult(`filled ${added} of ${FILL.length}`);
   };
-  const layers = layerCounts[display.layers];
-  const backdrop = { ...layers === undefined ? {} : { layers }, ...display.scrollTint ? { scrollTint: true } : {} };
+  const backdrop = backdropOverrides(backdropTuning, display.backdrop);
   const motion = { timeScale, overrides: { ...centerOverrides(tuning), ...Object.keys(backdrop).length ? { backdrop } : {} } };
   const motionProps = { theme: display.theme, dir: display.dir, reducedMotion: display.reduced, ...(nonce() ? { nonce: nonce()! } : {}) };
 
   const now = Date.now();
   return <>
-    <main className="center-fixture" data-side={display.side}>
+    {display.backdrop.page === 'busy' && <BusyPage />}
+    <main className="center-fixture" data-side={display.side} data-page={display.backdrop.page}>
       <p className="eyebrow">Notification center</p>
       <h1>Center memory</h1>
       <p>Toasts that go to the center leave the Toaster after 8 s and stay in the list below. Saved without a description and <code>center: false</code> never reach it.</p>
@@ -358,8 +361,9 @@ function CenterFixture({ controller, center, preference, regroup }: {
           <label><input type="checkbox" checked={display.reduced} onChange={event => setDisplay('reduced', event.target.checked)} />reducedMotion prop</label>
           <label><input type="checkbox" checked={display.ancestor} onChange={event => setDisplay('ancestor', event.target.checked)} />data-reduced-motion on &lt;html&gt;</label>
         </div>
-        <p className="note">Theme, direction and reduced motion go to the Toaster and the center alike; the side is physical. Motion emulates the media preference inside this page; the two boxes are the app's own setting, which only adds calm. Group by <code>kind</code> passes <code>groupBy: entry =&gt; entry.kind</code>; a change starts the page over with a new controller and center.</p>
+        <p className="note">Theme, direction and reduced motion go to the Toaster and the center alike; the side is physical. Motion emulates the media preference inside this page; the two boxes are the app's own setting, which only adds calm. Group by <code>kind</code> passes <code>groupBy: entry =&gt; entry.kind</code>; a change starts the page over with a new controller and center. Backdrop below: Blur, Tint or None, the blur's layers, the tone while the page scrolls, <code>data-reduced-transparency</code> and a busy page (<code>backdrop</code>, <code>layers</code>, <code>scrollTint=1</code>, <code>transparency=1</code>, <code>page=busy</code> in the address), with the tokens as knobs.</p>
       </section>
+      <CenterBackdropPanel query={display.backdrop} onQuery={value => setDisplay('backdrop', value)} tuning={backdropTuning} onTuning={setBackdropTuning} />
       <CenterMotionPanel tuning={tuning} timeScale={timeScale} onChange={setTuning} />
       <section aria-labelledby="center-toasts" data-lab-keep-island="">
         <h2 id="center-toasts">Toasts</h2>
@@ -386,8 +390,27 @@ function CenterFixture({ controller, center, preference, regroup }: {
       </section>
     </main>
     <Toaster labels={fixtureLabels} {...motionProps} />
-    <NotificationCenter center={center} side={display.side} backdrop={display.backdrop} motion={motion} {...motionProps} />
+    <BackdropTokens tuning={backdropTuning} nonce={nonce()} />
+    <NotificationCenter center={center} side={display.side} backdrop={display.backdrop.backdrop} motion={motion}
+      classNames={{ center: BACKDROP_TOKENS_CLASS }} {...motionProps} />
   </>;
+}
+
+const BUSY_LINE = 'Deploy 4821 finished on production — the quick brown fox jumps over the lazy dog, twice. '.repeat(3);
+const BUSY_HEADING = 'Release notes — November · '.repeat(3);
+const BUSY_LINES = Array.from({ length: 260 }, (_, index) => index);
+const BUSY_HEADINGS = Array.from({ length: 40 }, (_, index) => index);
+/**
+ * `page=busy`: stripes, diagonals and spots in gradients under lines of text and 64 px headings, at
+ * least four screens long and following the page's theme, to judge the blur, its steps and the
+ * center's contrast on. Its colours are the ones the center's contrast was measured over; keep them
+ * at least as loud. Decoration only: hidden from assistive technology.
+ */
+function BusyPage() {
+  return <div className="center-busy" aria-hidden="true" data-testid="center-busy">
+    <div className="center-busy-lines">{BUSY_LINES.map(index => <p key={index}>{BUSY_LINE}</p>)}</div>
+    <div className="center-busy-headings">{BUSY_HEADINGS.map(index => <p key={index}>{BUSY_HEADING}</p>)}</div>
+  </div>;
 }
 
 /** The app's own bell on the center's hook: it opens and closes the drawer and shows the unseen count. */

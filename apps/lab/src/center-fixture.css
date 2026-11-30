@@ -81,3 +81,49 @@ main.center-fixture .center-motion h3 { margin: 1.25rem 0 0.25rem; font-size: 1r
 main.center-fixture .center-motion-summary { margin: 0; padding: 0.75rem 1rem; border-radius: 0.75rem; background: var(--page-soft); white-space: pre-wrap; font: 0.8125rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; user-select: all; }
 main.center-fixture .center-motion-json pre { overflow: auto; margin: 0.5rem 0 0; font: 0.75rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 main.center-fixture .center-motion-json summary { cursor: pointer; margin-block-start: 0.75rem; }
+
+/* "Backdrop": the presets reuse "Center motion"'s look; a knob is a slider with its value. */
+main.center-fixture .center-backdrop-knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0.25rem 1.5rem; margin-block: 1rem; }
+main.center-fixture .center-backdrop-knob { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem; align-items: center; gap: 0 0.75rem; font-size: 0.875rem; }
+main.center-fixture .center-backdrop-knob > span { grid-column: 1 / -1; }
+main.center-fixture .center-backdrop-knob small { color: var(--page-muted); font: 0.75rem ui-monospace, SFMono-Regular, Menlo, monospace; }
+main.center-fixture .center-backdrop-knob[data-changed="true"] > span { font-weight: 650; color: var(--page-accent); }
+main.center-fixture .center-backdrop-knob input { width: 100%; min-height: 36px; margin: 0; accent-color: var(--page-accent); }
+main.center-fixture .center-backdrop-knob output { margin: 0; font: 0.8125rem ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; text-align: end; }
+main.center-fixture .center-backdrop .controls { align-items: center; margin-block-start: 0.75rem; }
+main.center-fixture .center-backdrop .controls .note { margin: 0; }
+
+/*
+ * `page=busy`: the contrast of the center's text was measured over these colours (stripes #0a84ff,
+ * #ff9f0a and #5e5ce6, diagonals #af52de / #bf5af2, spots #ff3b30, #ffcc00 and #34c759, lines of text,
+ * 64 px headings on #fff / #0b0b0d); keep the page at least as loud. Text and spots reach both edges,
+ * under a center on either side. It lies under the whole document, four screens or more, and scrolls
+ * with it; the laboratory's own column stays on a plain background.
+ */
+:root[data-center-page] { --busy-bg: #ffffff; --busy-ink: #111113; --busy-soft: #55555c; --busy-violet: #af52de; }
+:root[data-center-page="dark"] { --busy-bg: #0b0b0d; --busy-ink: #f5f5f7; --busy-soft: #a1a1aa; --busy-violet: #bf5af2; }
+@media (prefers-color-scheme: dark) {
+  :root[data-center-page="system"] { --busy-bg: #0b0b0d; --busy-ink: #f5f5f7; --busy-soft: #a1a1aa; --busy-violet: #bf5af2; }
+}
+:root[data-center-busy] body { display: flow-root; position: relative; min-height: 400vh; margin: 0; }
+.center-busy {
+  position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  background-color: var(--busy-bg);
+  background-image:
+    radial-gradient(circle at 74% 140px, #ff3b30 0 70px, transparent 71px),
+    radial-gradient(circle at 93% 300px, #ffcc00 0 110px, transparent 111px),
+    radial-gradient(circle at 84% 520px, #34c759 0 90px, transparent 91px),
+    radial-gradient(circle at 18% 660px, #ff3b30 0 80px, transparent 81px),
+    radial-gradient(circle at 7% 380px, #ffcc00 0 110px, transparent 111px),
+    radial-gradient(circle at 24% 160px, #34c759 0 90px, transparent 91px),
+    repeating-linear-gradient(135deg, transparent 0 40px, var(--busy-violet) 40px 52px, transparent 52px 90px),
+    repeating-linear-gradient(0deg, transparent 0 0, #0a84ff 0 26px, transparent 26px 60px, #ff9f0a 60px 84px, transparent 84px 120px, #5e5ce6 120px 140px, transparent 140px 170px);
+  background-size: 100% 760px, 100% 760px, 100% 760px, 100% 760px, 100% 760px, 100% 760px, auto, auto;
+  background-repeat: repeat-y, repeat-y, repeat-y, repeat-y, repeat-y, repeat-y, repeat, repeat;
+}
+.center-busy-lines, .center-busy-headings { position: absolute; inset: 0; }
+.center-busy p { margin: 0; white-space: nowrap; }
+.center-busy-lines p { box-sizing: border-box; height: 31px; padding: 8px 0 0 1rem; font: 400 16px/1.4 system-ui, sans-serif; color: var(--busy-soft); }
+.center-busy-lines p:nth-child(3n) { color: var(--busy-ink); font-weight: 600; }
+.center-busy-headings p { box-sizing: border-box; height: 200px; padding: 30px 0 0 5%; font: 800 64px/1 system-ui, sans-serif; letter-spacing: -0.02em; color: var(--busy-ink); }
+main.center-fixture[data-page="busy"] { border-radius: 1rem; background: var(--page-bg); }
