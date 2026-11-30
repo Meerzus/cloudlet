@@ -112,6 +112,22 @@
   fields start no swipe, the click after a drag is suppressed, sides count from the physical edge
   (also in RTL), and reduced motion turns the swipes off while the buttons stay. The Toaster's
   swipes do not change.
+- The notification center gathers its entries into groups. Its snapshot has `groups`: the entries
+  with the same `group` together, newest first, each group standing where its newest entry stands,
+  so a new notification of a group brings the group to the top; an entry without a group is a
+  group of its own with `key: null`. Each group carries `expanded`, which only a group of two
+  entries or more can be: it is changed by the person through the center's own interface, never by
+  an app method, every group is collapsed again when the center opens, and a group that shrinks to
+  one entry forgets it. Groups and their arrays stay the same objects until they change, and the
+  server snapshot has `groups: []`. `createNotificationCenter(controller, { groupBy })` takes a
+  function that gives an entry's group key in place of the spec's `group` (the entry it receives
+  carries the spec's): `null`, `undefined` or anything but a nonempty string lets the entry stand
+  alone, it is asked again only when the entry changes, and when it throws the spec's `group`
+  stands and one `callback-error` diagnostic comes from `center.groupBy`; `entry.group` is the key
+  the entry stands in. Settings that are not a plain object, an unknown field or a `groupBy` that
+  is not a function throw a `TypeError`; a second call on the same controller returns the same
+  center and keeps the first call's settings. New types: `NotificationCenterGroup` and
+  `NotificationCenterOptions`.
 
 ## 1.4.1 — 2026-11-29
 

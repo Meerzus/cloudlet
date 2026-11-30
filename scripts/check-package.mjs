@@ -396,7 +396,7 @@ async function checkToast(directory, archive) {
     const kept = namespace.createCloudlet();
     const center = centerEntry.createNotificationCenter(kept);
     assert.equal(centerEntry.createNotificationCenter(kept), center, 'A second call returns the same center');
-    assert.deepEqual(center.getSnapshot(), { open: false, entries: [], unseen: 0 });
+    assert.deepEqual(center.getSnapshot(), { open: false, entries: [], groups: [], unseen: 0 });
     assert.equal(center.getSnapshot(), center.getSnapshot(), 'An unchanged center returns the same snapshot');
     const stopCenter = center.subscribe(() => {});
     kept.show({ title: 'Saved' });
@@ -404,7 +404,8 @@ async function checkToast(directory, archive) {
     const centerRead = center.getSnapshot();
     assert.deepEqual(centerRead.entries.map((entry) => [entry.content.title, entry.group, entry.toast, typeof entry.time]), [['Kept', 'packed', true, 'number']]);
     assert.equal(centerRead.unseen, 1);
-    assert.deepEqual(center.getServerSnapshot(), { open: false, entries: [], unseen: 0 });
+    assert.deepEqual(centerRead.groups.map((group) => [group.key, group.entries.length, group.expanded]), [['packed', 1, false]]);
+    assert.deepEqual(center.getServerSnapshot(), { open: false, entries: [], groups: [], unseen: 0 });
     // The panel renders nothing on the server, even for an open center; the hook's button renders closed.
     assert.equal(center.open().status, 'applied');
     function Bell() {

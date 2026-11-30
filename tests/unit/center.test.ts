@@ -108,8 +108,8 @@ describe('notification center subpath', () => {
     const server = center.getServerSnapshot();
     admit(controller, { title: 'Live', center: true });
     expect(center.getServerSnapshot()).toBe(server);
-    expect(server).toEqual({ open: false, entries: [], unseen: 0 });
-    expect(Object.isFrozen(server) && Object.isFrozen(server.entries)).toBe(true);
+    expect(server).toEqual({ open: false, entries: [], groups: [], unseen: 0 });
+    expect(Object.isFrozen(server) && Object.isFrozen(server.entries) && Object.isFrozen(server.groups)).toBe(true);
   });
 
   it('empties on dispose and then answers disposed', () => {

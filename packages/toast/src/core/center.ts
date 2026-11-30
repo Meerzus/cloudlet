@@ -1,4 +1,6 @@
-import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterSnapshot } from '../contracts/center.js';
+import type {
+  NotificationCenterController, NotificationCenterEntry, NotificationCenterGroup, NotificationCenterOptions, NotificationCenterSnapshot,
+} from '../contracts/center.js';
 import type { ClearResult, MutationResult } from '../contracts/controller.js';
 import type { ChangeSource, Diagnostic } from '../contracts/events.js';
 import type { InputIssue, OperationAttemptToken } from '../contracts/identity.js';
@@ -31,10 +33,18 @@ import { validateSpec } from './validation.js';
 // The center's own interface (the cards of `NotificationCenter`) acts through a port of its own,
 // always as the person: the renderer bridge and the agent port never see a record in the center,
 // and the Toaster's host lease stays the Toaster's.
+//
+// The snapshot also gathers its entries into groups: by the spec's `group`, or by the key the
+// app's `groupBy` gives, asked once per new or changed entry. A group stands where its newest
+// entry stands. Whether a group is expanded is the center's state by key, changed by the person
+// through the port in a commit of its own; opening the center collapses every group in its commit,
+// and a group that leaves or shrinks to one entry forgets it. The center reads its snapshot after
+// every commit, so `groupBy` runs while the commit is delivered rather than in a renderer's read,
+// and a group forgets it was expanded in the commit that shrank it.
 
 const freeze = Object.freeze;
 const EMPTY: readonly never[] = freeze([]);
-const SERVER: NotificationCenterSnapshot<never> = freeze({ open: false, entries: EMPTY, unseen: 0 });
+const SERVER: NotificationCenterSnapshot<never> = freeze({ open: false, entries: EMPTY, groups: EMPTY, unseen: 0 });
 /** Time on screen of a toast that goes to the center, when its spec gives none. */
 const TOAST_DURATION = 8000;
 /** Records the center keeps once they have left the Toaster. */
@@ -124,9 +134,27 @@ export function getCenterPort(center: NotificationCenterController<unknown>): Ce
 const REPORTABLE: readonly Diagnostic['code'][] = ['invalid-input', 'second-host', 'stale-host', 'mapper-error', 'callback-error',
   'listener-error', 'cancellation-error', 'slot-error', 'formatter-error', 'invalid-container'];
 
-/** Throws a TypeError for a controller this package instance did not create. */
-export function createNotificationCenter<Slot>(controller: object): NotificationCenterController<Slot> {
+/** Checks a center's settings as the controller's options are checked: a TypeError naming each field. */
+function settings<Slot>(value: unknown): NotificationCenterOptions<Slot> {
+  if (value === undefined) return {};
+  if (value === null || typeof value !== 'object' || (Object.getPrototypeOf(value) !== Object.prototype && Object.getPrototypeOf(value) !== null)) {
+    throw new TypeError('options: Expected a plain object');
+  }
+  const issues: string[] = [];
+  for (const key of Reflect.ownKeys(value)) if (key !== 'groupBy') issues.push(`${String(key)}: Unknown field`);
+  const { groupBy } = value as { readonly groupBy?: unknown };
+  if (groupBy !== undefined && typeof groupBy !== 'function') issues.push('groupBy: Expected a function');
+  if (issues.length) throw new TypeError(issues.join('; '));
+  return groupBy === undefined ? {} : { groupBy: groupBy as NonNullable<NotificationCenterOptions<Slot>['groupBy']> };
+}
+
+/**
+ * Throws a TypeError for a controller this package instance did not create, or for settings that
+ * are not valid. A second call on the same controller returns the first center with its settings.
+ */
+export function createNotificationCenter<Slot>(controller: object, options?: unknown): NotificationCenterController<Slot> {
   const k = getControllerKernel<Slot>(controller);
+  const { groupBy } = settings<Slot>(options);
   const existing = centers.get(k as ControllerKernel<unknown>);
   if (existing) return existing as NotificationCenterController<Slot>;
 
@@ -184,6 +212,65 @@ export function createNotificationCenter<Slot>(controller: object): Notification
     return entry;
   };
 
+  // The entry with the key `groupBy` gave, kept for as long as the entry it was asked about.
+  const placed = new WeakMap<NotificationCenterEntry<Slot>, NotificationCenterEntry<Slot>>();
+  let groupByFailed = false;
+  const place = (entry: NotificationCenterEntry<Slot>): NotificationCenterEntry<Slot> => {
+    if (!groupBy) return entry;
+    const known = placed.get(entry);
+    if (known) return known;
+    let key: string | null;
+    try {
+      const value: unknown = groupBy(entry);
+      key = typeof value === 'string' && value.trim().length > 0 ? value : null;
+    } catch (error) {
+      key = entry.group;
+      // One report per center: its function never changes.
+      if (!groupByFailed) {
+        groupByFailed = true;
+        k.failure('callback-error', 'center.groupBy', error, entry.handle);
+      }
+    }
+    const result = key === entry.group ? entry : freeze({ ...entry, group: key });
+    placed.set(entry, result);
+    return result;
+  };
+
+  // Keys of the groups the person expanded; only groups of two entries or more stay in it.
+  const expanded = new Set<string>();
+  // The last snapshot's groups, so an unchanged group keeps its object.
+  let keyed = new Map<string, NotificationCenterGroup<Slot>>();
+  const singles = new WeakMap<NotificationCenterEntry<Slot>, NotificationCenterGroup<Slot>>();
+  function gather(list: readonly NotificationCenterEntry<Slot>[]): NotificationCenterGroup<Slot>[] {
+    const slots: NotificationCenterEntry<Slot>[][] = [];
+    const byKey = new Map<string, NotificationCenterEntry<Slot>[]>();
+    // The list is newest first, so a group takes the place of its first, newest entry.
+    for (const entry of list) {
+      let slot = entry.group === null ? undefined : byKey.get(entry.group);
+      if (!slot) {
+        slot = [];
+        slots.push(slot);
+        if (entry.group !== null) byKey.set(entry.group, slot);
+      }
+      slot.push(entry);
+    }
+    for (const key of expanded) if ((byKey.get(key)?.length ?? 0) < 2) expanded.delete(key);
+    const kept = new Map<string, NotificationCenterGroup<Slot>>();
+    const groups = slots.map((members) => {
+      const key = members[0]!.group;
+      const open = key !== null && expanded.has(key);
+      const previous = key === null ? singles.get(members[0]!) : keyed.get(key);
+      const group = previous && previous.expanded === open && previous.entries.length === members.length
+        && members.every((entry, index) => previous.entries[index] === entry)
+        ? previous : freeze({ key, entries: freeze(members), expanded: open });
+      if (key === null) singles.set(members[0]!, group);
+      else kept.set(key, group);
+      return group;
+    });
+    keyed = kept;
+    return groups;
+  }
+
   const getSnapshot = (): NotificationCenterSnapshot<Slot> => {
     // Records change only inside a commit, and every commit publishes a new renderer snapshot.
     const next = k.rendererSnapshot;
@@ -192,18 +279,24 @@ export function createNotificationCenter<Slot>(controller: object): Notification
     const kept: { readonly entry: NotificationCenterEntry<Slot>; readonly arrival: Arrival }[] = [];
     for (const record of k.records.values()) {
       const arrival = arrivals.get(record);
-      if (arrival && goesToCenter(record as RecordState<unknown>)) kept.push({ entry: entryOf(record, arrival, true), arrival });
+      if (arrival && goesToCenter(record as RecordState<unknown>)) kept.push({ entry: place(entryOf(record, arrival, true)), arrival });
     }
     // A record that has left the Toaster stays in the center whatever its content says now.
     for (const record of k.centerRecords.values()) {
       const arrival = arrivals.get(record)!;
-      kept.push({ entry: entryOf(record, arrival, false), arrival });
+      kept.push({ entry: place(entryOf(record, arrival, false)), arrival });
     }
     kept.sort((a, b) => b.arrival.time - a.arrival.time || b.arrival.order - a.arrival.order);
     const unseen = kept.filter(({ arrival }) => arrival.order > seen).length;
-    const same = snapshot.open === open && snapshot.entries.length === kept.length && snapshot.unseen === unseen
-      && kept.every(({ entry }, index) => snapshot.entries[index] === entry);
-    if (!same) snapshot = freeze({ open, entries: freeze(kept.map(({ entry }) => entry)), unseen });
+    const list = kept.map(({ entry }) => entry);
+    const groups = gather(list);
+    // An unchanged list keeps its array when only a group changed, and the other way round.
+    const sameEntries = snapshot.entries.length === list.length && list.every((entry, index) => snapshot.entries[index] === entry);
+    const sameGroups = snapshot.groups.length === groups.length && groups.every((group, index) => snapshot.groups[index] === group);
+    if (snapshot.open !== open || snapshot.unseen !== unseen || !sameEntries || !sameGroups) {
+      snapshot = freeze({ open, entries: sameEntries ? snapshot.entries : freeze(list),
+        groups: sameGroups ? snapshot.groups : freeze(groups), unseen });
+    }
     return snapshot;
   };
 
@@ -214,6 +307,8 @@ export function createNotificationCenter<Slot>(controller: object): Notification
       open = next;
       if (!next) return;
       seen = arrived;
+      // Every group opens collapsed; closing leaves them as they are while the drawer leaves.
+      expanded.clear();
       // Every live toast that goes to the center leaves the Toaster in this one commit, with its
       // form values, its action and its operation, whatever holds its time. The core moves the
       // Island, attention, an agent's request and focus off each, as when a toast's time runs out.
@@ -338,6 +433,27 @@ export function createNotificationCenter<Slot>(controller: object): Notification
       return APPLIED;
     }),
     setOpen: (next: boolean) => k.disposed ? reject('disposed') : typeof next !== 'boolean' ? reject('invalid-input') : setOpen(next, 'user'),
+    setExpanded(key: string, value: boolean): MutationResult {
+      if (k.disposed) return reject('disposed');
+      if (typeof key !== 'string' || typeof value !== 'boolean') return reject('invalid-input');
+      const group = getSnapshot().groups.find((item) => item.key === key);
+      // A group that left or shrank to one entry is gone for the interface that still shows it.
+      if (!group || group.entries.length < 2) return reject('stale-handle');
+      if (group.expanded === value) return UNCHANGED;
+      return k.mutate(() => { if (value) expanded.add(key); else expanded.delete(key); });
+    },
+    clearGroup(key: string): ClearResult {
+      if (k.disposed) return reject('disposed');
+      const group = typeof key === 'string' ? getSnapshot().groups.find((item) => item.key === key) : undefined;
+      const closing: RecordState<Slot>[] = [];
+      for (const { handle } of group?.entries ?? []) {
+        const record = k.centerRecords.get(handle.id) ?? k.records.get(handle.id);
+        if (record?.handle === handle && listed(record)) closing.push(record);
+      }
+      if (closing.length) k.mutate((deliveries) => { for (const record of closing) k.remove(record, 'clear-button', deliveries, 'user'); });
+      return { status: 'cleared', count: closing.length };
+    },
+    clearAll: () => clear('clear-button', 'user'),
     reportDiagnostic(report: Diagnostic) {
       if (k.disposed) return reject('disposed');
       if (!report || typeof report.source !== 'string' || typeof report.message !== 'string' || !REPORTABLE.includes(report.code)) {
@@ -350,5 +466,7 @@ export function createNotificationCenter<Slot>(controller: object): Notification
 
   centers.set(k as ControllerKernel<unknown>, center as NotificationCenterController<unknown>);
   inners.set(center, { setOpen, clear, port });
+  // Read after every commit: `groupBy` runs and a shrunk group forgets it was expanded there.
+  k.subscribe(() => { getSnapshot(); });
   return center;
 }

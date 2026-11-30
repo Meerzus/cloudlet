@@ -1,5 +1,5 @@
 /** Package-private contracts; never exported from the package entrypoint. */
-import type { CloudletController, ControllerOptions, FocusTarget, MutationResult } from './controller.js';
+import type { ClearResult, CloudletController, ControllerOptions, FocusTarget, MutationResult } from './controller.js';
 import type { Diagnostic, SemanticEvent } from './events.js';
 import type { ActionAttemptToken, HandleRejection, NotificationHandle, OperationAttemptToken, Unsubscribe } from './identity.js';
 import type { CloseReason } from './notifications.js';
@@ -224,4 +224,18 @@ export interface CenterPort extends CardActions {
   readonly dismiss: (handle: NotificationHandle, reason: CenterCloseReason) => MutationResult;
   /** Opens or closes the center as the person. */
   readonly setOpen: (open: boolean) => MutationResult;
+  /**
+   * Expands or collapses a group of the snapshot as the person: one commit without events, the
+   * snapshot's `expanded` changed. A key no group of two entries or more has is `stale-handle` (the
+   * group left or shrank to one), a key that is not a string or a flag that is not a boolean
+   * `invalid-input`, the state it already has `unchanged`.
+   */
+  readonly setExpanded: (key: string, expanded: boolean) => MutationResult;
+  /**
+   * Clears every entry of a group of the snapshot, live toasts included, in one commit: `closed`
+   * with `clear-button` from `user` for each. A key no group has clears nothing (`count: 0`).
+   */
+  readonly clearGroup: (key: string) => ClearResult;
+  /** Clears the whole center as the person: `closed` with `clear-button` from `user` for each. */
+  readonly clearAll: () => ClearResult;
 }

@@ -70,7 +70,8 @@ void agentView.snapshot();
 // The notification center subpath resolves from the tarball too; its types infer the controller's slot.
 import {
   NotificationCenter, createNotificationCenter, useNotificationCenter,
-  type NotificationCenterComponent, type NotificationCenterController, type NotificationCenterLabels, type NotificationCenterPart,
+  type NotificationCenterComponent, type NotificationCenterController, type NotificationCenterEntry, type NotificationCenterGroup,
+  type NotificationCenterLabels, type NotificationCenterOptions, type NotificationCenterPart,
   type NotificationCenterMotionConstants, type NotificationCenterMotionOverrides,
   type NotificationCenterProps, type NotificationCenterSpec, type UseNotificationCenter, type UseNotificationCenterResult,
 } from '@cloudlet/toast/center';
@@ -78,6 +79,18 @@ const center: NotificationCenterController<ReactNode> = createNotificationCenter
 const backend: NotificationCenterSpec<ReactNode> = { id: 'invoice', title: 'Invoice paid', group: 'billing', time: 0 };
 void center.add(backend);
 void center.getSnapshot().entries.map((entry) => [entry.group, entry.time, entry.toast]);
+// Groups come in the order they are shown; the app may gather entries by a key of its own.
+const stacks: readonly NotificationCenterGroup<ReactNode>[] = center.getSnapshot().groups;
+void stacks.map((group): [string | null, number, boolean] => [group.key, group.entries.length, group.expanded]);
+const byKind: NotificationCenterOptions<ReactNode> = { groupBy: (entry: NotificationCenterEntry<ReactNode>) => entry.group ?? entry.kind };
+void createNotificationCenter(createCloudlet(), byKind);
+void createNotificationCenter(createCloudlet(), { groupBy: () => null });
+// @ts-expect-error A group key is a string, null or undefined.
+void createNotificationCenter(createCloudlet(), { groupBy: () => 1 });
+// @ts-expect-error A center has no other settings.
+void createNotificationCenter(createCloudlet(), { limit: 10 });
+// @ts-expect-error Expanding is the person's, not the app's: the center has no such method.
+void center.expand('billing');
 // @ts-expect-error A record added to the center takes no dedupe key.
 void center.add({ title: 'Twice', dedupeKey: 'same' });
 // @ts-expect-error The center flag belongs to show and track.
