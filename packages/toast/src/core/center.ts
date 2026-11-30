@@ -7,7 +7,7 @@ import type { ChangeSource, Diagnostic } from '../contracts/events.js';
 import type { InputIssue, OperationAttemptToken } from '../contracts/identity.js';
 import type { CenterCloseReason, CenterPort, FormDraft } from '../contracts/internal.js';
 import type { AdmissionResult, CloseReason, NotificationContent, NotificationSpec } from '../contracts/notifications.js';
-import type { CenterReader, OperationBinding, RecordState } from './controller.js';
+import type { CenterMemory, CenterReader, GroupMemory, OperationBinding, RecordState } from './controller.js';
 import { APPLIED, UNCHANGED, getControllerKernel, reject, type ControllerKernel } from './controller.js';
 import { invokeAction, setFormValue } from './actions.js';
 import { copyData, validateSpec } from './validation.js';
@@ -234,6 +234,7 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
         return arrival !== undefined && arrival.order > seen;
       },
       mounted: () => panels > 0,
+      memory: () => getMemory(),
     }),
   });
   // Panels of `NotificationCenter` mounted now; each one counts until it unmounts.
@@ -293,6 +294,16 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
 
   // Keys of the groups the person expanded; only groups of two entries or more stay in it.
   const expanded = new Set<string>();
+  // Who opened the center last and who expanded or collapsed each group, for the agent adapter's
+  // change records; nothing public carries it. A group that leaves while collapsed is forgotten.
+  let openedBy: ChangeSource | null = null;
+  const remembered = new Map<string, GroupMemory>();
+  let memory: CenterMemory | undefined;
+  const remember = (key: string, value: boolean, by: ChangeSource | null): void => {
+    remembered.set(key, freeze({ expanded: value, by }));
+    memory = undefined;
+  };
+  const getMemory = (): CenterMemory => memory ??= freeze({ open, openedBy, groups: new Map(remembered) });
   // The last snapshot's groups, so an unchanged group keeps its object.
   let keyed = new Map<string, NotificationCenterGroup<Slot>>();
   const singles = new WeakMap<NotificationCenterEntry<Slot>, NotificationCenterGroup<Slot>>();
@@ -309,7 +320,15 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       }
       slot.push(entry);
     }
-    for (const key of expanded) if ((byKey.get(key)?.length ?? 0) < 2) expanded.delete(key);
+    for (const key of expanded) {
+      if ((byKey.get(key)?.length ?? 0) >= 2) continue;
+      // A group that shrinks forgets by itself: nobody collapsed it.
+      expanded.delete(key);
+      remember(key, false, null);
+    }
+    for (const [key, value] of remembered) {
+      if (!value.expanded && !byKey.has(key)) { remembered.delete(key); memory = undefined; }
+    }
     const kept = new Map<string, NotificationCenterGroup<Slot>>();
     const groups = slots.map((members) => {
       const key = members[0]!.group;
@@ -364,14 +383,26 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     if (open === next) return UNCHANGED;
     return k.mutate((deliveries) => {
       open = next;
+      openedBy = by;
+      memory = undefined;
       if (!next) return;
       seen = arrived;
-      // Every group opens collapsed; closing leaves them as they are while the drawer leaves.
+      // Every group opens collapsed, by whoever opened the center; closing leaves them as they are
+      // while the drawer leaves.
+      for (const key of expanded) remember(key, false, by);
       expanded.clear();
       // Every live toast that goes to the center leaves the Toaster in this one commit, with its
       // form values, its action and its operation, whatever holds its time. The core moves the
       // Island, attention, an agent's request and focus off each, as when a toast's time runs out.
       for (const record of [...k.records.values()]) if (takes(record)) k.toCenter(record, by, deliveries);
+    });
+  }
+
+  /** Expands or collapses a group the snapshot shows with two entries or more, on behalf of `by`. */
+  function setExpanded(key: string, value: boolean, by: ChangeSource): MutationResult {
+    return k.mutate(() => {
+      if (value) expanded.add(key); else expanded.delete(key);
+      remember(key, value, by);
     });
   }
 
@@ -504,7 +535,7 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       // A group that left or shrank to one entry is gone for the interface that still shows it.
       if (!group || group.entries.length < 2) return reject('stale-handle');
       if (group.expanded === value) return UNCHANGED;
-      return k.mutate(() => { if (value) expanded.add(key); else expanded.delete(key); });
+      return setExpanded(key, value, 'user');
     },
     clearGroup(key: string): ClearResult {
       if (k.disposed) return reject('disposed');

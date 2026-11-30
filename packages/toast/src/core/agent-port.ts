@@ -3,9 +3,12 @@ import type { NotificationHandle } from '../contracts/identity.js';
 import type { NotificationCenterSnapshot } from '../contracts/center.js';
 import type { FormDraft, FormErrors, RendererSnapshot } from '../contracts/internal.js';
 import type { CancellationSignal, CancelResult } from '../contracts/operations.js';
-import type { ControllerSnapshot } from '../contracts/snapshots.js';
+import type { NotificationContent } from '../contracts/notifications.js';
+import type { ActionSnapshot, ControllerSnapshot } from '../contracts/snapshots.js';
 import { fillFormValue, invokeAction } from './actions.js';
-import { UNCHANGED, getControllerKernel, reject, type ControllerKernel, type EventPayload, type FieldAuthor, type RecordState } from './controller.js';
+import {
+  UNCHANGED, getControllerKernel, reject, type CenterMemory, type CenterMove, type ControllerKernel, type EventPayload, type FieldAuthor, type RecordState,
+} from './controller.js';
 
 // The agent adapter's way into a controller. Only the `agent` entry imports it, so the root entry
 // and the renderer chunk never carry it. It hands out no lease: a step that needs a screen only
@@ -47,6 +50,23 @@ export interface CenterReading<Slot> {
   readonly forms: ReadonlyMap<NotificationHandle, FormReading>;
   /** Listed records whose form holds values other than its defaults. */
   readonly drafts: ReadonlySet<NotificationHandle>;
+  /** Who opened the center and who expanded each group. */
+  readonly memory: CenterMemory;
+}
+
+/** A record in the center as a commit left it. */
+export interface CenterRecordReading<Slot> {
+  readonly content: Readonly<NotificationContent<Slot>>;
+  readonly action: ActionSnapshot;
+  /** Who wrote each field of its form last; never a value. */
+  readonly authors: ReadonlyMap<string, FieldAuthor>;
+}
+
+/** The center as a commit left it. */
+export interface CenterCommitReading<Slot> {
+  readonly memory: CenterMemory;
+  /** The records that have left the Toaster for the center, by handle. */
+  readonly records: ReadonlyMap<NotificationHandle, CenterRecordReading<Slot>>;
 }
 
 /** An event as the commit queued it: its type, source and fields, before it is stamped and delivered. */
@@ -63,6 +83,10 @@ export interface PortCommit<Slot> {
   readonly authors: ReadonlyMap<NotificationHandle, ReadonlyMap<string, FieldAuthor>>;
   /** Who closed the Island last; null before the first close. */
   readonly closedBy: ChangeSource | null;
+  /** Toasts that left the Toaster for the center in this commit, in order, and who moved each. */
+  readonly moved: readonly CenterMove[];
+  /** The center as this commit left it; null for a port without a center. */
+  readonly center: CenterCommitReading<Slot> | null;
 }
 
 /** The grant a step was approved under; a marker stricter than it stops the step. */
@@ -94,6 +118,8 @@ export interface ToasterPort<Slot> {
    * events themselves only after its state listeners.
    */
   readonly subscribe: (listener: (commit: PortCommit<Slot>) => void) => () => void;
+  /** Hands an error of the reader's own listeners to the controller's diagnostics, one each. */
+  readonly report: (error: unknown) => void;
   /** Opens the Island on the top notification, unless a person is busy with the Toaster. */
   readonly open: () => Changed | Rejection<'disposed' | 'no-host' | 'empty' | 'busy'>;
   /** Collapses the Island, unless it holds a draft. */
@@ -158,7 +184,7 @@ export function createToasterPort<Slot>(controller: object, center?: object): To
       const record = k.records.get(form.handle.id) ?? k.centerRecords.get(form.handle.id);
       if (record?.handle === form.handle && k.dirty(record)) drafts.add(form.handle);
     }
-    return freeze({ snapshot, mounted: reader.mounted(), unseen, forms, drafts });
+    return freeze({ snapshot, mounted: reader.mounted(), unseen, forms, drafts, memory: reader.memory() });
   };
 
   const read = (): ToasterReading<Slot> => {
@@ -179,16 +205,30 @@ export function createToasterPort<Slot>(controller: object, center?: object): To
 
   return freeze<ToasterPort<Slot>>({
     read,
-    subscribe: (listener) => k.subscribe(() => {
-      const commit = k.announced;
-      if (!commit) return;
-      listener({
-        events: commit.deliveries.filter((delivery): delivery is PortEvent => !('callback' in delivery)),
-        controller: commit.snapshot,
-        authors: new Map(commit.snapshot.forms.map((form) => [form.handle, new Map(Object.entries(form.authors))])),
-        closedBy: commit.closedBy,
+    subscribe(listener) {
+      // While a reader of the center listens, each commit keeps the center as it left it.
+      const unwatch = reader ? k.watchCenter() : undefined;
+      const stop = k.subscribe(() => {
+        const commit = k.announced;
+        if (!commit) return;
+        const center = commit.center;
+        listener({
+          events: commit.deliveries.filter((delivery): delivery is PortEvent => !('callback' in delivery)),
+          controller: commit.snapshot,
+          authors: new Map(commit.snapshot.forms.map((form) => [form.handle, new Map(Object.entries(form.authors))])),
+          closedBy: commit.closedBy,
+          moved: commit.moved,
+          center: reader && center ? freeze({
+            memory: center.memory,
+            records: new Map(center.records.map((view) => [view.handle, freeze({
+              content: view.content, action: view.action, authors: new Map(Object.entries(view.authors ?? {})),
+            })] as const)),
+          }) : null,
+        });
       });
-    }),
+      return () => { stop(); unwatch?.(); };
+    },
+    report: (error) => { k.failure('listener-error', 'subscribe', error); },
     open() {
       if (k.disposed) return reject('disposed');
       if (k.lease === null) return reject('no-host');

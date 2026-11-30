@@ -86,6 +86,51 @@ export interface Announcement<Slot> {
   readonly snapshot: RendererSnapshot<Slot>;
   /** Who closed the Island last, as of this commit; null before the first close. */
   readonly closedBy: ChangeSource | null;
+  /** Records whose toast left the Toaster for the center in this commit, in order, and who moved each. */
+  readonly moved: readonly CenterMove[];
+  /** The center as this commit left it, while a reader watches it (`watchCenter`); null otherwise. */
+  readonly center: CenterCommit<Slot> | null;
+}
+
+/** A record whose toast left the Toaster for the center, and who moved it. */
+export interface CenterMove {
+  readonly handle: NotificationHandle;
+  readonly source: ChangeSource;
+}
+
+/** A record in the center as a commit left it: never a form value. */
+export interface CenterRecordView<Slot> {
+  readonly handle: NotificationHandle;
+  readonly content: Readonly<NotificationContent<Slot>>;
+  readonly action: ActionSnapshot;
+  /** Who wrote each field of its form last; null without a form. */
+  readonly authors: Readonly<Record<string, FieldAuthor>> | null;
+}
+
+/** What a commit left of the center for a reader: who changed what it shows, and its records. */
+export interface CenterCommit<Slot> {
+  readonly memory: CenterMemory;
+  /** The records that have left the Toaster for the center. */
+  readonly records: readonly CenterRecordView<Slot>[];
+}
+
+/** A group's expanded state as the center remembers it. */
+export interface GroupMemory {
+  readonly expanded: boolean;
+  /** Who expanded or collapsed it last; null when the group forgot it by itself, by shrinking or leaving. */
+  readonly by: ChangeSource | null;
+}
+
+/**
+ * Who last changed what the center shows, as the center remembers it: the same object until one
+ * of them changes. The public snapshot and the events carry no source for these.
+ */
+export interface CenterMemory {
+  readonly open: boolean;
+  /** Who opened or closed the center last; null before the first time. */
+  readonly openedBy: ChangeSource | null;
+  /** By group key; a key that is not here is collapsed and was never changed by anyone. */
+  readonly groups: ReadonlyMap<string, GroupMemory>;
 }
 
 /**
@@ -130,6 +175,8 @@ export interface CenterReader<Slot> {
   readonly unseen: (handle: NotificationHandle) => boolean;
   /** A `NotificationCenter` panel is mounted for the center. */
   readonly mounted: () => boolean;
+  /** Who opened the center and who expanded each group, as of now. */
+  readonly memory: () => CenterMemory;
 }
 
 export const ATTENTION_DELAY = 600;
@@ -194,6 +241,11 @@ export interface ControllerKernel<Slot> {
    * themselves are delivered after the listeners.
    */
   readonly announced: Announcement<Slot> | null;
+  /**
+   * A reader starts watching the center: until it calls the function returned, each commit's
+   * announcement carries the center as the commit left it (`center`).
+   */
+  readonly watchCenter: () => () => void;
   attention: AttentionCandidate<Slot> | null;
   /** A person is on the Toaster: hover, focus, a gesture, or a draft in the open Island. */
   readonly interacting: () => boolean;
@@ -288,6 +340,9 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
   let island: IslandState<Slot> | null = null;
   let islandClosedBy: ChangeSource | null = null;
   let announced: Announcement<Slot> | null = null;
+  // Moves to the center since the last commit; the commit takes them.
+  let moves: CenterMove[] = [];
+  let centerWatchers = 0;
   // The presented record: Island current when open, otherwise the newest record.
   let presented: RecordState<Slot> | null = null;
   let hostDelay: number | undefined;
@@ -395,9 +450,21 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       }
     }
   }
+  function announce(deliveries: readonly Delivery[]): Announcement<Slot> {
+    const moved = moves.length ? freeze(moves) : EMPTY;
+    moves = [];
+    return { deliveries, snapshot: rendererSnapshot, closedBy: islandClosedBy, moved, center: center && centerWatchers ? watched(center) : null };
+  }
+  function watched(hook: CenterHook<Slot>): CenterCommit<Slot> {
+    const views: CenterRecordView<Slot>[] = [];
+    for (const record of centerRecords.values()) {
+      views.push(freeze({ handle: record.handle, content: record.content, action: record.action, authors: record.form?.authors ?? null }));
+    }
+    return freeze({ memory: hook.reader.memory(), records: freeze(views) });
+  }
   function enqueue(deliveries: readonly Delivery[], notify = false, at = clock.now(), final = false, release = false): void {
     // Taken now: by the time a queued batch runs, a listener may have committed again.
-    const announcement = notify ? { deliveries, snapshot: rendererSnapshot, closedBy: islandClosedBy } : null;
+    const announcement = notify ? announce(deliveries) : null;
     batches.push(() => {
       if (announcement) {
         announced = announcement;
@@ -674,6 +741,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     retire(record);
     record.remaining = record.activeSince = null;
     centerRecords.set(record.handle.id, record);
+    moves.push(freeze({ handle: record.handle, source }));
     evict(deliveries);
   }
   /** A center over its capacity closes its oldest record, which may be the one that just came. */
@@ -1138,6 +1206,11 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     get island() { return island; }, set island(value) { island = value; },
     get center() { return center; }, set center(value) { center = value; },
     get announced() { return announced; },
+    watchCenter() {
+      ++centerWatchers;
+      let held = true;
+      return () => { if (held) { held = false; --centerWatchers; } };
+    },
     collapse,
     get attention() { return attention; }, set attention(value) { attention = value; },
     get focusRequest() { return focusRequest; }, set focusRequest(value) { focusRequest = value; },

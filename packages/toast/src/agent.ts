@@ -4,7 +4,7 @@ import type { ChangeSource } from './contracts/events.js';
 import type { NotificationHandle } from './contracts/identity.js';
 import type { FormErrors } from './contracts/internal.js';
 import type { CommandAction, FormAction, FormFieldKind, FormInputMode, NotificationContent, NotificationKind, Priority } from './contracts/notifications.js';
-import type { CancellationSignal, OperationStatus } from './contracts/operations.js';
+import type { CancellationSignal, OperationSnapshot, OperationStatus } from './contracts/operations.js';
 import type { ActionSnapshot, NotificationLocation, NotificationSnapshot, PauseReason } from './contracts/snapshots.js';
 import { createToasterPort, type CenterReading, type FormReading, type PortCommit, type ToasterReading } from './core/agent-port.js';
 
@@ -390,7 +390,11 @@ export interface ToasterAgent extends AgentComponentShape<ToasterAgentEntry> {
    * `agent` or null; only when the author changes, and never the text). On the Toaster's record:
    * `island` (the `ref` of the notification it shows, or null) and `overflow` (the missed count
    * after it was acknowledged). `label` is the notification's title. The array is empty when the
-   * snapshot changed with no author, such as a pause.
+   * snapshot changed with no author, such as a pause. A toast that leaves for a notification center
+   * leaves this snapshot: `present` turns `false` with the reason `center`, by whoever moved it (the
+   * system when its time ran out, whoever opened the center otherwise), and nothing more is said of
+   * it. Each listener that throws reaches the controller's diagnostics, and the others still hear
+   * the change.
    */
   subscribe(listener: (changes?: readonly AgentChangeShape[]) => void): () => void;
   /** Whether a step is available now and the class it needs; no side effects. */
@@ -422,7 +426,18 @@ export interface ToasterCenterAgent extends AgentComponentShape<ToasterCenterAge
    * notifications; its group lists its `ref`.
    */
   snapshot(): readonly ToasterCenterAgentEntry[];
-  /** As {@link ToasterAgent.subscribe}. */
+  /**
+   * As {@link ToasterAgent.subscribe}, with the center's records. A notification's keys are the
+   * same on both of its records, `notification` and `center-notification`: `present`, `content`,
+   * `action`, `operation` and `field:<name>`. A toast that leaves for the center keeps its `ref`
+   * and is `place` (`'toaster'` to `'center'`) instead of closing, by the system when its time ran
+   * out and by whoever opened the center otherwise; one that arrives straight in the center (from
+   * `add`, from storage, or while the center is open) is `present`. On the center's record, `open`
+   * (who opened or closed it); on a group's record, `expanded` (who expanded or collapsed it;
+   * opening the center collapses every group as whoever opened it; a group that shrinks to one
+   * notification forgets it without a record). The unseen count, the counts and which
+   * notifications a group holds give no records: they follow from `present`, `place` and `open`.
+   */
   subscribe(listener: (changes?: readonly AgentChangeShape[]) => void): () => void;
   /** As {@link ToasterAgent.check}. */
   readonly check: (step: AgentStepCallShape) => AgentStepCheckShape;
@@ -516,6 +531,11 @@ type Plan =
   };
 
 const NO_AUTHORS: FormReading['authors'] = new Map();
+
+/** What a change record calls an operation's state. */
+const operationOf = (operation: OperationSnapshot | null) => operation
+  ? { token: operation.token, value: operation.status === 'pending' && operation.cancelRequested ? 'cancel-requested' : operation.status }
+  : null;
 const NOT_AVAILABLE: Plan = freeze({ available: false });
 const refuse = (message: string): Plan => freeze({ available: false, message });
 const allowed = (perform: () => AgentRunOutcomeShape): Plan => freeze({ available: true, permission: 'allow', perform });
@@ -585,13 +605,21 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     action: 'idle' | 'pending' | 'failed';
     operation: { readonly token: string; value: string } | null;
     authors: FormReading['authors'];
+    /** A toast of the Toaster, or a record that has left it for the center. */
+    place: 'toaster' | 'center';
   };
   const known = new Map<NotificationHandle, Known>();
   let islandRef: string | null = null;
+  // What the last records said of the center: open or not, and the keys of the expanded groups.
+  let centerOpen = false;
+  const expandedKeys = new Set<string>();
   // The revision `known` was read at; a commit up to it is already in there.
   let seeded = 0;
-  const listeners = new Set<(changes?: readonly AgentChangeShape[]) => void>();
+  // Each subscriber with the revision it read on subscribing: a commit up to it brings it nothing.
+  type Listener = { readonly call: (changes?: readonly AgentChangeShape[]) => void; readonly from: number };
+  const listeners = new Set<Listener>();
   let stop: (() => void) | undefined;
+  const withCenter = options?.center !== undefined;
   // A number per group key, in the order the snapshot first lists the key; never given to another key.
   const groupRefs = new Map<string, string>();
   const groupRefOf = (key: string): string => {
@@ -830,8 +858,10 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
   };
 
   /**
-   * The records of one committed change: its events in order, then what only the state shows (an
-   * action back to idle, a field's new author, the Island). A form's values are never read here.
+   * The records of one committed change: the center opened or closed and its groups expanded or
+   * collapsed, the toasts that left for the center, its events in order, then what only the state
+   * shows (an action back to idle, a field's new author, the Island). A form's values are never
+   * read here.
    */
   const collect = (commit: PortCommit<Slot>): readonly AgentChangeShape[] => {
     // The commit's own state, not the latest: a listener before this one may have committed again.
@@ -840,37 +870,80 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     if (state.revision <= seeded) return EMPTY;
     const { events } = commit;
     const live = new Map(state.notifications.map((item) => [item.handle, item] as const));
-    for (const [handle, entry] of known) {
+    const center = commit.center;
+    /** What the commit left of a notification, as a toast or in the center. */
+    const readOf = (handle: NotificationHandle) => {
       const item = live.get(handle);
+      if (item) return { content: item.content, action: item.action, authors: commit.authors.get(handle) ?? NO_AUTHORS };
+      return center?.records.get(handle);
+    };
+    for (const [handle, entry] of known) {
+      const item = readOf(handle);
       if (item) entry.label = item.content.title;
     }
     const changes: AgentChangeShape[] = [];
     // Who changed a notification's content in this commit: the author of what follows from it.
     const touched = new Map<NotificationHandle, ChangeSource>();
     const push = (handle: NotificationHandle, key: string, value: AgentValueShape, previous: AgentValueShape, by: ChangeSource, reason?: string): void => {
-      const label = known.get(handle)?.label;
+      const entry = known.get(handle);
+      const label = entry?.label;
       changes.push(freeze({
-        ref: refOf(handle), component: 'notification', ...(label === undefined ? {} : { label }), key, value, previous,
-        ...(reason === undefined ? {} : { reason }), source: by,
+        ref: refOf(handle), component: entry?.place === 'center' ? 'center-notification' : 'notification',
+        ...(label === undefined ? {} : { label }), key, value, previous, ...(reason === undefined ? {} : { reason }), source: by,
       }));
     };
+    if (center) {
+      const { memory } = center;
+      if (memory.open !== centerOpen) {
+        changes.push(freeze({ ref: `${name}:center`, component: 'center', key: 'open', value: memory.open, previous: centerOpen, source: memory.openedBy ?? 'system' }));
+        centerOpen = memory.open;
+      }
+      for (const [key, group] of memory.groups) {
+        if (group.expanded === expandedKeys.has(key)) continue;
+        if (group.expanded) expandedKeys.add(key); else expandedKeys.delete(key);
+        // A group that shrank forgot by itself: its records already said who closed or moved what.
+        if (group.by === null) continue;
+        changes.push(freeze({
+          ref: groupRefOf(key), component: 'center-group', label: key, key: 'expanded', value: group.expanded, previous: !group.expanded, source: group.by,
+        }));
+      }
+      for (const key of expandedKeys) if (!memory.groups.has(key)) expandedKeys.delete(key);
+    }
+    for (const move of commit.moved) {
+      const entry = known.get(move.handle);
+      if (!entry) continue;
+      if (withCenter) {
+        entry.place = 'center';
+        push(move.handle, 'place', 'center', 'toaster', move.source);
+      } else {
+        // Without the center the notification leaves this component's snapshot.
+        push(move.handle, 'present', false, true, move.source, 'center');
+        known.delete(move.handle);
+      }
+    }
     for (const event of events) {
       switch (event.type) {
         case 'admitted': {
+          // Admitted straight into the center: no toast. Without the center it is not this component's.
+          const toast = live.has(event.handle);
+          if (!toast && !withCenter) break;
           // The number is issued here, so a notification closed before anyone reads still has one.
           refOf(event.handle);
+          const item = readOf(event.handle);
           known.set(event.handle, {
-            label: live.get(event.handle)?.content.title, action: 'idle', operation: null,
-            authors: commit.authors.get(event.handle) ?? NO_AUTHORS,
+            label: item?.content.title, action: 'idle', operation: null,
+            authors: item?.authors ?? NO_AUTHORS, place: toast ? 'toaster' : 'center',
           });
           push(event.handle, 'present', true, false, event.source);
           break;
         }
         case 'closed':
+          if (!known.has(event.handle)) break;
           push(event.handle, 'present', false, true, event.source, event.reason);
           known.delete(event.handle);
           break;
         case 'updated':
+          if (!known.has(event.handle)) break;
           touched.set(event.handle, event.source);
           push(event.handle, 'content', null, null, event.source);
           break;
@@ -909,14 +982,14 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     }
     for (const [handle, entry] of known) {
       // A notification missing here closed in a later commit; its own records follow.
-      const item = live.get(handle);
+      const item = readOf(handle);
       if (!item) continue;
       const by = touched.get(handle);
       if (item.action.status === 'idle' && entry.action !== 'idle') {
         push(handle, 'action', 'idle', entry.action, by ?? 'system');
         entry.action = 'idle';
       }
-      const authors = commit.authors.get(handle) ?? NO_AUTHORS;
+      const authors = item.authors;
       if (authors !== entry.authors) {
         // In the form's own order; a field of the form that was replaced comes after them.
         const action = item.content.action;
@@ -943,33 +1016,48 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
 
   const subscribe = (listener: (changes?: readonly AgentChangeShape[]) => void): (() => void) => {
     // The same function may subscribe twice; each subscription is removed on its own.
-    const own = (changes?: readonly AgentChangeShape[]): void => { listener(changes); };
+    let own: Listener;
     if (!listeners.size) {
       // Refs of what is already there are issued as a snapshot does, top first.
       snapshot();
       const reading = port.read();
       const state = reading.controller;
       known.clear();
+      expandedKeys.clear();
       for (const item of state.notifications) {
-        const operation = item.operation;
         known.set(item.handle, {
-          label: item.content.title, action: item.action.status,
-          operation: operation ? { token: operation.token, value: operation.status === 'pending' && operation.cancelRequested ? 'cancel-requested' : operation.status } : null,
-          authors: reading.forms.get(item.handle)?.authors ?? NO_AUTHORS,
+          label: item.content.title, action: item.action.status, operation: operationOf(item.operation),
+          authors: reading.forms.get(item.handle)?.authors ?? NO_AUTHORS, place: 'toaster',
         });
+      }
+      const center = reading.center;
+      if (center) {
+        for (const entry of center.snapshot.entries) {
+          // A live toast is known as the toast it is.
+          if (entry.toast) continue;
+          known.set(entry.handle, {
+            label: entry.content.title, action: entry.action.status, operation: operationOf(entry.operation),
+            authors: center.forms.get(entry.handle)?.authors ?? NO_AUTHORS, place: 'center',
+          });
+        }
+        centerOpen = center.memory.open;
+        for (const [key, group] of center.memory.groups) if (group.expanded) expandedKeys.add(key);
       }
       islandRef = state.island.current ? refOf(state.island.current) : null;
       seeded = state.revision;
+      own = { call: listener, from: seeded };
       stop = port.subscribe((commit) => {
         const changes = collect(commit);
-        // Every listener hears the change; the first error goes on to the controller's diagnostics.
-        let failure: { readonly error: unknown } | undefined;
+        const revision = commit.controller.revision;
+        // Every listener hears the change, and each error goes on to the controller's diagnostics.
         for (const each of [...listeners]) {
           if (!listeners.has(each)) continue;
-          try { each(changes); } catch (error) { failure ??= { error }; }
+          // One that subscribed while this commit was queued read what it did on subscribing.
+          try { each.call(revision <= each.from ? EMPTY : changes); } catch (error) { port.report(error); }
         }
-        if (failure) throw failure.error;
       });
+    } else {
+      own = { call: listener, from: port.read().controller.revision };
     }
     listeners.add(own);
     return () => {

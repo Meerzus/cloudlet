@@ -18,6 +18,20 @@
   panel is mounted. Without `center` the adapter is unchanged, and an app that does not import the
   center loads none of its code. New types: `ToasterCenterAgent`, `ToasterCenterAgentEntry`,
   `CenterEntry`, `CenterGroupEntry`, `CenterNotificationEntry` and `CenterPlace`.
+- `subscribe` of `toasterAgent(controller, { center })` reports the center's changes and who made
+  them. A toast that leaves for the center keeps its `ref` and is `place` (`'toaster'` to
+  `'center'`), by the system when its time ran out and by whoever opened the center otherwise; a
+  notification that arrives straight in the center (from `add`, from storage, or while the center
+  is open) is `present: true`, and its close `present: false`. The center's record reports `open`,
+  a group's record `expanded` (opening the center collapses every group as whoever opened it). A
+  record in the center reports `action`, `operation` and `field:<name>` as a toast's record does;
+  the unseen count, the counts and the members of a group give no records. Without `center`, a
+  toast that leaves for the center is now `present: false` with the reason `center` instead of
+  going quiet, and nothing is said of it afterwards.
+- `toasterAgent`'s `subscribe`: every listener that throws reaches the controller's diagnostics as
+  its own `listener-error`, not only the first, and a second subscriber that subscribes while a
+  change is still being delivered no longer hears that change again (it gets an empty array, as
+  the first subscriber always did).
 - `createNotificationCenter` takes a `persist` setting, `{ key, storage?, revive? }`: after every
   change of its entries the center writes them to `localStorage` (or the `storage` given: anything
   with `getItem` and `setItem`, such as `sessionStorage` or localforage) under `key`, at most once
