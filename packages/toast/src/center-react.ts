@@ -149,8 +149,8 @@ export interface NotificationCenterProps {
    * What lies under the panel's column and a band past it, at its edge: `blur` (the default: the
    * page blurred progressively, strongest at the edge, under a tone of `--cloudlet-center-blur-tint`;
    * one blur layer in Safari and other Apple engines; the tone of `tint` in a window narrower than
-   * 48rem and where `backdrop-filter` is unsupported), `tint` (a tone fading from the edge,
-   * `--cloudlet-center-tint` of `--cloudlet-background`) or `none` (nothing: the panel's header and
+   * 48rem and where `backdrop-filter` is unsupported), `tint` (a tone, `--cloudlet-center-tint` of
+   * `--cloudlet-background`, even under the column and fading out across the band) or `none` (nothing: the panel's header and
    * empty line then stand on the page, whose contrast is the app's). Any other value is `blur`.
    * Reduced transparency draws the tone of `tint` in place of `blur`: `data-reduced-transparency` on
    * an ancestor of the panel (it is portalled into the body, so on `<body>` or `<html>`; by presence,
