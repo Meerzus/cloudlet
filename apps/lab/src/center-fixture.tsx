@@ -1,9 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { CloudletProvider, Toaster, createCloudlet } from '@cloudlet/toast';
-import type { AdmissionResult, ClearResult, MutationResult, OperationHandle, ReactCloudletController } from '@cloudlet/toast';
+import type { AdmissionResult, ClearResult, Diagnostic, MutationResult, OperationHandle, ReactCloudletController } from '@cloudlet/toast';
 import { NotificationCenter, createNotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
-import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterSpec } from '@cloudlet/toast/center';
+import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterOptions, NotificationCenterSpec } from '@cloudlet/toast/center';
 import { BACKDROP_TOKENS_CLASS, BackdropTokens, CenterBackdropPanel, useBackdropTuning } from './center-backdrop-panel.js';
 import { backdropOverrides, backdropTokens, backdropQueryDefaults, readBackdropQuery, writeBackdropQuery } from './center-backdrop.js';
 import type { BackdropQuery } from './center-backdrop.js';
@@ -11,6 +11,8 @@ import { FrameMeterReadout, MeasureSection, useFrameMeter, useFrameMeterWake } f
 import type { MeasureHooks } from './center-measure.js';
 import { CenterMotionPanel, useCenterTuning } from './center-motion-panel.js';
 import { centerOverrides } from './center-motion.js';
+import { CUSTOM_KEY_SUFFIX, LAB_CENTER_KEY, createDelayedStorage, demoAction, demoData, describeStored, readPersistQuery, reviveDemo, samePersistQuery, summarizeStored, writePersistQuery } from './center-persist.js';
+import type { PersistQuery, StorageActivity } from './center-persist.js';
 import { Choice } from './choice.js';
 import { fixtureLabels, nonce, pick } from './fixture-kit.js';
 import { installMotionPreference } from './motion-preference.js';
@@ -142,24 +144,44 @@ type Preference = ReturnType<typeof installMotionPreference>;
 export function createCenterFixture() {
   // The emulated media preference goes in before anything renders: the Toaster reads it on mount.
   const preference = installMotionPreference();
-  // "Group by" builds a new controller and center: a center keeps the settings of its first call.
-  const build = (grouping: Grouping) => {
-    const controller = createCloudlet();
-    const center = createNotificationCenter<ReactNode>(controller, grouping === 'kind' ? { groupBy: entry => entry.kind } : undefined);
-    return { grouping, controller, center };
+  let builds = 0;
+  // "Group by" and "Persist" build a new controller and center: a center keeps the settings of its first call.
+  const build = (settings: Settings): Session => {
+    builds += 1;
+    const id = builds;
+    const watch = createWatch();
+    const controller = createCloudlet({ onDiagnostic: diagnostic => watch.diagnostic(diagnostic) });
+    const custom = settings.persist.storage === 'custom' ? createDelayedStorage(sessionStorage, watch.activity) : null;
+    const options: NotificationCenterOptions<ReactNode> = {
+      ...(settings.grouping === 'kind' ? { groupBy: (entry: Entry) => entry.kind } : {}),
+      ...(settings.persist.persist ? { persist: {
+        key: LAB_CENTER_KEY,
+        ...(custom ? { storage: custom.storage } : {}),
+        ...(settings.persist.revive ? { revive: reviveDemo } : {}),
+      } } : {}),
+    };
+    const center = createNotificationCenter<ReactNode>(controller, Object.keys(options).length ? options : undefined);
+    return { id, settings, controller, center, watch };
   };
-  let session = build(readDisplay(new URLSearchParams(location.search)).groupBy);
+  const first = new URLSearchParams(location.search);
+  let session = build({ grouping: readDisplay(first).groupBy, persist: readPersistQuery(first) });
   const listeners = new Set<() => void>();
-  const store = {
+  const store: SessionStore = {
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
     get: () => session,
-    regroup: (grouping: Grouping) => {
-      if (grouping === session.grouping) return;
-      const previous = session;
+    configure: (change: Partial<Settings>) => {
+      const settings = { ...session.settings, ...change };
       const url = new URL(location.href);
-      if (grouping === defaults.groupBy) url.searchParams.delete('groupBy'); else url.searchParams.set('groupBy', grouping);
-      history.replaceState(history.state, '', url);
-      session = build(grouping);
+      if (settings.grouping === defaults.groupBy) url.searchParams.delete('groupBy'); else url.searchParams.set('groupBy', settings.grouping);
+      writePersistQuery(url.searchParams, settings.persist);
+      if (url.href !== location.href) history.replaceState(history.state, '', url);
+      if (settings.grouping === session.settings.grouping && sameStoring(settings.persist, session.settings.persist)) {
+        // Storage or Revive switched while Persist is off: the same center, only the address changes.
+        if (!samePersistQuery(settings.persist, session.settings.persist)) { session = { ...session, settings }; for (const listener of listeners) listener(); }
+        return;
+      }
+      const previous = session;
+      session = build(settings);
       for (const listener of listeners) listener();
       // The old tree unmounts with this render; its controller goes once it has.
       setTimeout(() => previous.controller.dispose(), 0);
@@ -171,19 +193,38 @@ export function createCenterFixture() {
   };
 }
 
-type Session = { readonly grouping: Grouping; readonly controller: ReactCloudletController; readonly center: Center };
-function CenterRoot({ store, preference }: {
-  store: { subscribe: (listener: () => void) => () => void; get: () => Session; regroup: (grouping: Grouping) => void }; preference: Preference;
-}) {
+/** Two settings store alike when both keep nothing, or keep the same way. */
+const sameStoring = (a: PersistQuery, b: PersistQuery) => (!a.persist && !b.persist) || samePersistQuery(a, b);
+
+const DIAGNOSTIC_LIMIT = 6;
+/** What the "Persist" section watches outside React: the controller's last diagnostics and the custom storage's calls. */
+interface WatchState { readonly diagnostics: readonly Diagnostic[]; readonly activity: StorageActivity | null }
+function createWatch() {
+  let state: WatchState = { diagnostics: [], activity: null };
+  const listeners = new Set<() => void>();
+  const set = (next: WatchState) => { state = next; for (const listener of listeners) listener(); };
+  return {
+    subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+    get: () => state,
+    diagnostic: (diagnostic: Diagnostic) => set({ ...state, diagnostics: [diagnostic, ...state.diagnostics].slice(0, DIAGNOSTIC_LIMIT) }),
+    activity: (activity: StorageActivity) => set({ ...state, activity }),
+  };
+}
+type Watch = ReturnType<typeof createWatch>;
+
+interface Settings { readonly grouping: Grouping; readonly persist: PersistQuery }
+type Session = { readonly id: number; readonly settings: Settings; readonly controller: ReactCloudletController; readonly center: Center; readonly watch: Watch };
+interface SessionStore { subscribe: (listener: () => void) => () => void; get: () => Session; configure: (change: Partial<Settings>) => void }
+function CenterRoot({ store, preference }: { store: SessionStore; preference: Preference }) {
   const session = useSyncExternalStore(store.subscribe, store.get, store.get);
   // A new controller is a new page: its own counters, log and Group switch.
-  return <CloudletProvider key={session.grouping} controller={session.controller}>
-    <CenterFixture controller={session.controller} center={session.center} preference={preference} regroup={store.regroup} />
+  return <CloudletProvider key={session.id} controller={session.controller}>
+    <CenterFixture controller={session.controller} center={session.center} preference={preference} session={session} configure={store.configure} />
   </CloudletProvider>;
 }
 
-function CenterFixture({ controller, center, preference, regroup }: {
-  controller: ReactCloudletController; center: Center; preference: Preference; regroup: (grouping: Grouping) => void;
+function CenterFixture({ controller, center, preference, session, configure }: {
+  controller: ReactCloudletController; center: Center; preference: Preference; session: Session; configure: (change: Partial<Settings>) => void;
 }) {
   const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
   const toaster = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
@@ -236,7 +277,11 @@ function CenterFixture({ controller, center, preference, regroup }: {
     if (line) setLog(lines => [line, ...lines].slice(0, LOG_LIMIT));
   }), [controller]);
 
+  // Entries brought back from storage keep their ids: a new one skips the numbers they hold.
+  const taken = (id: string) => center.getSnapshot().entries.some(entry => entry.handle.id === id)
+    || controller.getSnapshot().notifications.some(item => item.handle.id === id);
   const next = (prefix: string) => {
+    while (taken(`${prefix}-${counter.next}`)) counter.next += 1;
     const n = counter.next;
     counter.next += 1;
     return { id: `${prefix}-${n}`, n };
@@ -265,17 +310,17 @@ function CenterFixture({ controller, center, preference, regroup }: {
     ['Command', () => {
       const { id, n } = next('command');
       return controller.show({ id, title: `Message archived ${n}`, description: text('The message moved to the archive.'), ...grouped(),
-        action: { kind: 'command', label: 'Undo', run: () => Promise.resolve() } });
+        action: demoAction('undo'), data: demoData('undo') });
     }],
     ['Command · error', () => {
       const { id, n } = next('command');
       return controller.show({ id, title: `Message archived ${n}`, description: text('Undo fails: the server is offline.'), ...grouped(),
-        action: { kind: 'command', label: 'Undo', run: () => Promise.reject(new Error('offline')), errorMessage: () => 'Could not undo. You are offline.' } });
+        action: demoAction('undo-fails'), data: demoData('undo-fails') });
     }],
     ['Form', () => {
       const { id, n } = next('form');
       return controller.show({ id, title: `Anna asks ${n}`, description: text('Are you coming tonight?'), ...grouped(),
-        action: { kind: 'form', label: 'Send', fields: [{ name: 'reply', kind: 'text', label: 'Reply', required: true }], run: () => Promise.resolve() } });
+        action: demoAction('reply'), data: demoData('reply') });
     }],
   ];
   /** Three notifications of the group "Deploys" (with a description, so they reach the center), a moment apart. */
@@ -304,6 +349,12 @@ function CenterFixture({ controller, center, preference, regroup }: {
     counter.operations.set(id, handle);
     setResult(`tracked ${id}`);
   };
+  /** A link survives a reload without `revive`: it opens the "Persist" section. */
+  const link = () => {
+    const { id, n } = next('link');
+    report(controller.show({ id, title: `Docs updated ${n}`, description: text('The link opens the Persist section.'), ...grouped(),
+      action: { kind: 'link', label: 'Open', href: '#center-persist' } }));
+  };
   const backend = () => {
     const { id, n } = next('backend');
     counter.backend = { id, title: `From backend ${n}`, description: text('Loaded with the page.'), time: Date.now() - BACKEND_AGE, ...grouped() };
@@ -314,9 +365,8 @@ function CenterFixture({ controller, center, preference, regroup }: {
     let added = 0;
     for (const item of FILL) {
       const { id } = next('fill');
-      const action = item.act === 'command' ? { action: { kind: 'command' as const, label: 'Undo', run: () => Promise.resolve() } }
-        : item.act === 'form' ? { action: { kind: 'form' as const, label: 'Send', fields: [{ name: 'reply', kind: 'text' as const, label: 'Reply', required: true }], run: () => Promise.resolve() } }
-          : {};
+      const name = item.act === 'command' ? 'undo' : item.act === 'form' ? 'reply' : null;
+      const action = name ? { action: demoAction(name), data: demoData(name) } : {};
       const created = center.add({ id, title: item.title, description: text(item.description), time: now - item.ago * MINUTE,
         ...(item.kind ? { kind: item.kind } : {}), ...action, ...(withGroups && item.group ? { group: item.group } : grouped()) });
       if (created.status === 'created') added += 1;
@@ -376,7 +426,7 @@ function CenterFixture({ controller, center, preference, regroup }: {
           <Choice label="Theme" value={display.theme} onChange={value => setDisplay('theme', value)} options={themes} />
           <Choice label="Direction" value={display.dir} onChange={value => setDisplay('dir', value)} options={directions} />
           <Choice label="Motion" value={display.motion} onChange={value => setDisplay('motion', value)} options={motions} />
-          <Choice label="Group by" value={display.groupBy} onChange={regroup} options={groupings} />
+          <Choice label="Group by" value={display.groupBy} onChange={grouping => configure({ grouping })} options={groupings} />
         </div>
         <div className="center-checks">
           <label><input type="checkbox" checked={display.reduced} onChange={event => setDisplay('reduced', event.target.checked)} />reducedMotion prop</label>
@@ -384,6 +434,7 @@ function CenterFixture({ controller, center, preference, regroup }: {
         </div>
         <p className="note">Theme, direction and reduced motion go to the Toaster and the center alike; the side is physical. Motion emulates the media preference inside this page; the two boxes are the app's own setting, which only adds calm. Group by <code>kind</code> passes <code>groupBy: entry =&gt; entry.kind</code>; a change starts the page over with a new controller and center. Backdrop below: Blur, Tint or None, the blur's layers, the tone while the page scrolls, <code>data-reduced-transparency</code> and a busy page (<code>backdrop</code>, <code>layers</code>, <code>scrollTint=1</code>, <code>transparency=1</code>, <code>page=busy</code> in the address), with the tokens as knobs.</p>
       </section>
+      <PersistPanel session={session} configure={configure} link={link} />
       <CenterBackdropPanel query={display.backdrop} onQuery={value => setDisplay('backdrop', value)} tuning={backdropTuning} onTuning={setBackdropTuning}>
         <MeasureSection hooks={measureHooks} extra={measureExtra} />
       </CenterBackdropPanel>
@@ -418,6 +469,73 @@ function CenterFixture({ controller, center, preference, regroup }: {
     <NotificationCenter center={center} side={display.side} backdrop={display.backdrop.backdrop} motion={motion}
       classNames={{ center: BACKDROP_TOKENS_CLASS }} {...motionProps} />
   </>;
+}
+
+const persistModes = [['off', 'Off'], ['on', 'On']] as const;
+const storages = [['local', 'Local'], ['custom', 'Custom']] as const;
+
+/** Reads what lies under the key in each storage, straight from it: the custom one's sessionStorage, not its slow getItem. */
+function readStored() {
+  const read = (storage: Storage, key: string) => { try { return storage.getItem(key); } catch { return null; } };
+  return { local: summarizeStored(read(localStorage, LAB_CENTER_KEY)), custom: summarizeStored(read(sessionStorage, LAB_CENTER_KEY + CUSTOM_KEY_SUFFIX)) };
+}
+
+/**
+ * "Persist": the center keeps its entries under `cloudlet-lab:center` in localStorage or in the
+ * slow custom storage, with or without the laboratory's `revive`; "Stored" shows what lies there and
+ * "Diagnostics" the controller's last ones.
+ */
+function PersistPanel({ session, configure, link }: { session: Session; configure: (change: Partial<Settings>) => void; link: () => void }) {
+  const query = session.settings.persist;
+  const watch = useSyncExternalStore(session.watch.subscribe, session.watch.get, session.watch.get);
+  // The center writes in a microtask after its change: read again after it. The custom storage's calls re-render through the watch.
+  const [, setVersion] = useState(0);
+  const refresh = () => setVersion(version => version + 1);
+  useEffect(() => session.center.subscribe(() => { setTimeout(refresh, 0); }), [session.center]);
+  const stored = readStored();
+  const selected = query.storage === 'custom' ? stored.custom : stored.local;
+  const set = (change: Partial<PersistQuery>) => configure({ persist: { ...query, ...change } });
+  const write = (text: string | null) => {
+    const storage = query.storage === 'custom' ? sessionStorage : localStorage;
+    const key = query.storage === 'custom' ? LAB_CENTER_KEY + CUSTOM_KEY_SUFFIX : LAB_CENTER_KEY;
+    if (text === null) storage.removeItem(key); else storage.setItem(key, text);
+    refresh();
+  };
+  const activity = watch.activity;
+  return <section aria-labelledby="center-persist" data-lab-keep-island="" className="center-persist" data-testid="center-persist">
+    <h2 id="center-persist">Persist</h2>
+    <div className="center-choices">
+      <Choice label="Persist" value={query.persist ? 'on' : 'off'} onChange={value => set({ persist: value === 'on' })} options={persistModes} />
+      <Choice label="Storage" value={query.storage} onChange={storage => set({ storage })} options={storages} />
+    </div>
+    <div className="center-checks">
+      <label><input type="checkbox" checked={query.revive} onChange={event => set({ revive: event.target.checked })} />Revive</label>
+    </div>
+    <div className="controls">
+      <button type="button" onClick={link}>Link</button>
+      <button type="button" onClick={() => write(null)}>Forget storage</button>
+      <button type="button" onClick={() => write('not a stored document')}>Spoil storage</button>
+    </div>
+    <output data-testid="center-stored" data-storage={query.storage}
+      data-entries={selected.entries ?? ''} data-bytes={selected.bytes}
+      data-local-entries={stored.local.entries ?? ''} data-local-bytes={stored.local.bytes}
+      data-custom-entries={stored.custom.entries ?? ''} data-custom-bytes={stored.custom.bytes}>
+      Stored · {query.storage === 'custom' ? 'Custom' : 'Local'}: {describeStored(selected)}
+      {' · '}{query.storage === 'custom' ? `localStorage: ${describeStored(stored.local)}` : `Custom: ${describeStored(stored.custom)}`}
+      {activity && ` · Custom calls: ${activity.reads} read${activity.reads === 1 ? '' : 's'}, ${activity.writes} write${activity.writes === 1 ? '' : 's'}, ${activity.pending} in flight`}
+    </output>
+    <div className="center-diagnostics" data-testid="center-diagnostics" data-count={watch.diagnostics.length}>
+      Diagnostics: {watch.diagnostics.length ? '' : 'none'}
+      {watch.diagnostics.length > 0 && <ol className="fixture-log">{watch.diagnostics.map((diagnostic, index) =>
+        <li key={`${watch.diagnostics.length - index}`} data-testid="center-diagnostic" data-code={diagnostic.code} data-source={diagnostic.source}>
+          {diagnostic.code} · {diagnostic.source} · {diagnostic.message}</li>)}</ol>}
+    </div>
+    <details>
+      <summary>Stored text</summary>
+      <pre className="center-stored-text" data-testid="center-stored-text">{selected.text ?? '(nothing)'}</pre>
+    </details>
+    <p className="note">Persist On keeps the center under <code>{LAB_CENTER_KEY}</code>: Local in localStorage (the center&apos;s default), Custom in a storage that answers every call with a promise 150 ms later, over sessionStorage under <code>{LAB_CENTER_KEY + CUSTOM_KEY_SUFFIX}</code> (the tab only), so its reading waits and its writes queue. Revive gives the buttons and forms of the toasts back by their <code>data</code>; without it they come back without one, while a link (Link above) keeps working. A switch starts the page over with a new controller and center (<code>persist=1</code>, <code>storage=custom</code>, <code>revive=0</code> in the address). Forget storage removes the key and Spoil storage writes text that is not a stored document, both in the storage chosen, without touching the center: its next change writes again, a reload shows the result.</p>
+  </section>;
 }
 
 const BUSY_LINE = 'Deploy 4821 finished on production — the quick brown fox jumps over the lazy dog, twice. '.repeat(3);

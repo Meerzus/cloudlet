@@ -149,3 +149,7 @@ main.center-fixture .center-measure td[data-budget="slow"] { color: #d70015; fon
 :root[data-center-page="dark"] main.center-fixture .center-measure td[data-budget="slow"] { color: #ff6961; }
 @media (prefers-color-scheme: dark) { :root[data-center-page="system"] main.center-fixture .center-measure td[data-budget="slow"] { color: #ff6961; } }
 main.center-fixture .center-measure-json { max-height: 18rem; overflow: auto; white-space: pre; }
+main.center-fixture .center-persist output { display: block; }
+main.center-fixture .center-diagnostics { margin-block: 0.5rem; }
+main.center-fixture .center-diagnostics ol { margin: 0.25rem 0 0; }
+main.center-fixture .center-stored-text { margin: 0.5rem 0 0; padding: 0.75rem 1rem; border-radius: 0.75rem; background: var(--page-soft); white-space: pre-wrap; overflow-wrap: anywhere; font: 0.8125rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
