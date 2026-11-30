@@ -5,6 +5,48 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
+## Unreleased
+
+### Website
+
+- The docs have a Notification center page, `/docs/components/notification-center`, after Onboarding
+  in the sidebar. Its Preview runs the page's own center: the bell opens it, "Send a notification"
+  and "Send a group" show toasts that move into it, "From your backend" adds one without a toast, and
+  Side and Backdrop change the panel and the code under it; what the page's center holds stays
+  across reloads in your browser. Installation covers npm and the registry item; Usage walks
+  through an app that owns the controller and its center (your own button, what goes to the center,
+  groups, notifications from your backend, keeping them across reloads, SSR and Next.js, the
+  backdrop and performance, reduced motion and transparency, CSP and styling); six live Examples run
+  on the page's center and show the code an app writes; the Agent section connects
+  `toasterAgent(cloudlet, { center })`; the API Reference covers `@cloudlet/toast/center` and the
+  registry item, with its tables as cards on phones. The page, its Preview and its examples are in
+  its Markdown copy and in `llms-full.txt`.
+- Notification center joins the kit's lists: the Components panel in the header, the footers, the
+  docs' Introduction and the kit's Installation (the table, "With npm" and Next steps).
+- On `/` the install switch has a Notification center segment: its command, a short snippet and,
+  behind its `<NotificationCenterButton />`, a live bell on a center of its own; Run adds a
+  notification to it without a toast, the badge counts it and the bell opens the center, while the
+  page's Toaster is left alone. With five segments the switch scrolls sideways, its edge fading, when
+  it is wider than its column, and the chosen segment moves to the middle.
+- The Toaster's reference lists `group`, `center` and `data` in the options of `show` and `track` and
+  in `NotificationSpec`; its SSR and Content Security Policy pages point to the center's sections.
+- `/docs/agents` names the center under Connect and in Next steps, and the `toasterAgent` reference
+  gains the `center` option and a Notification center section: its records, verbs, permissions,
+  refusals and changes.
+
+### Registry
+
+- A new item, `notification-center` (`npx shadcn@latest add @cloudlet/notification-center`), adds two
+  files: `components/ui/notification-center.tsx` with `NotificationCenter`, the package's panel that
+  takes a center that may be `null` until its owner creates it and renders nothing until then, and
+  `NotificationCenterButton`, a ghost icon button with a bell and a badge of what arrived while the
+  center was closed (`99+` above 99; the accessible name keeps the exact count), disabled until the
+  center exists so the server's HTML and the first client frame agree; and
+  `components/ui/notification-center.css`, which maps your shadcn tokens (`--popover`, `--border`,
+  `--accent`, `--ring`) onto the center's and styles the button. The item depends on
+  `@cloudlet/toast` at the version the `toaster` item installs and on no other registry item; it
+  leaves the `toaster` item's files and your `package.json` as they are when both are installed.
+
 ## 2026-11-29
 
 ### Website
