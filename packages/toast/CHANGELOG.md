@@ -69,10 +69,10 @@
   and while focus is in the card, and that button closes the notification with `close-button` from
   `user`. A link in a card leaves the notification in the center. Props: `center`, `side`, `theme`,
   `dir`, `labels` (`title`, `close`, `clear`, `empty`, `kind`, `time`, `retry`, `cancel`) and
-  `classNames` by part. The column is `--cloudlet-center-width` wide
-  (392px, never more than the viewport less 12px); the panel's root carries `.cloudlet-host`, so the
-  Toaster's tokens and themes style it too. The server and the first client render draw no panel,
-  even for an open center. Opening and closing are instant for now.
+  `classNames` by part. The column is `--cloudlet-center-width` wide (392px, never more than the
+  viewport less 12px); the panel's root carries `.cloudlet-host`, so the Toaster's tokens and themes
+  style it too. Tab goes from the close button to the cards from top to bottom, with no stop on the
+  list itself. The server and the first client render draw no panel, even for an open center.
 - The notification center closes the way a non-modal panel does. Escape closes it while focus is in
   the panel (a form field in a card included; its draft stays with the notification), on the hook's
   button or on the page's body, and no other Escape handler hears it; Escape in a field of the page
