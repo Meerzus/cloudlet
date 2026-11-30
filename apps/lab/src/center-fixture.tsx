@@ -192,6 +192,11 @@ function CenterFixture({ controller, center, preference }: { controller: ReactCl
       return controller.show({ id, title: `Message archived ${n}`, description: text('The message moved to the archive.'), ...grouped(),
         action: { kind: 'command', label: 'Undo', run: () => Promise.resolve() } });
     }],
+    ['Command · error', () => {
+      const { id, n } = next('command');
+      return controller.show({ id, title: `Message archived ${n}`, description: text('Undo fails: the server is offline.'), ...grouped(),
+        action: { kind: 'command', label: 'Undo', run: () => Promise.reject(new Error('offline')), errorMessage: () => 'Could not undo. You are offline.' } });
+    }],
     ['Form', () => {
       const { id, n } = next('form');
       return controller.show({ id, title: `Anna asks ${n}`, description: text('Are you coming tonight?'), ...grouped(),

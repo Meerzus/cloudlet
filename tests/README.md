@@ -37,6 +37,7 @@ attributes in the host, at most one inert snapshot per layer, focus never left i
 | `mobile.spec.ts` | `?fixture=mobile` | Positions, safe areas, VisualViewport, the bottom edge, touch, cancellations, portals, emulated devices |
 | `surface.spec.ts` | `?surface` | Width and font changes, loading → success/error in place, dark theme, resource release |
 | `center.spec.ts` | `?fixture=center` | The notification center's memory: which toasts reach it, leaving the Toaster after 8 s on `page.clock`, close button and action, records from the backend and `id-conflict`, the open center, the unseen count, Clear and Clear all |
+| `center-drawer.spec.ts` | `?fixture=center` | The NotificationCenter drawer: the bell opens it at the right or left edge; Escape, a press outside and a trackpad stream or mouse drag towards the edge close it (short of the threshold it comes back); a stream away from the edge clears a card and the cards below glide up (FLIP sampled per frame); the clear button on hover and keyboard focus; actions, a failing action, forms, operations with Retry and cancellation; arrivals in the open center; reduced motion from the system and the prop; dialog role, name and the card's accessibility tree; a finger through CDP touch (Chromium) |
 | `lab.spec.ts` | `/`, fixtures | The laboratory: scenario, motion panel, generators, two controllers, stress and cleanup |
 
 ```sh
