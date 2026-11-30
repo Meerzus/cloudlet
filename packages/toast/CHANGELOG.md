@@ -59,6 +59,10 @@
   so (`reached: false`). `verbs` says when each of these needs a person and that clearing one
   notification at a time is no way around it. A toast's steps, and the Island they open, are
   unchanged.
+- With `{ center }`, the text `verbs` gives for the Toaster's `clear` says what the step closes:
+  every toast the Toaster shows, those that would go to the notification center included, while the
+  notifications already in the center stay, and that clearing the center is `clear` on its record, a
+  person's step. The step itself, and the text without `center`, are unchanged.
 - A press or a submit an agent started on a toast that then leaves for the notification center
   waits for its outcome there: a failure in the center is reported as a failure, and a wait that
   ends while the notification is open in the center is still pending rather than gone.

@@ -495,6 +495,12 @@ const PERSON_CLEARS = "Clearing a group or the whole center is a person's step: 
 // The same verbs, with the center's records, for the adapter given a center.
 const CENTER_VERB_TEXTS: AgentVerbsShape = freeze({
   ...VERBS,
+  // The Toaster's clear reaches its toasts only: a model asked to clear everything must not take it
+  // for the center's.
+  toaster: freeze({
+    ...VERBS.toaster,
+    clear: "No arguments. Closes every toast the Toaster shows, those that would go to the notification center included; the notifications already in the center stay. Clearing the center is \"clear\" on the center's record, a person's step.",
+  }),
   center: freeze({
     open: 'No arguments. Opens the notification center: every group opens collapsed, and toasts that go to the center leave the Toaster for it. Needs a mounted NotificationCenter; refused while the person is using the Toaster.',
     close: 'No arguments. Closes the notification center; refused while one of its forms holds text the person typed.',

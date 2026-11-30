@@ -7,6 +7,7 @@ import type { SemanticEvent } from '../../packages/toast/src/contracts/events.js
 import type { NotificationHandle } from '../../packages/toast/src/contracts/identity.js';
 import type { CommandAction, FormAction } from '../../packages/toast/src/contracts/notifications.js';
 import { getCenterPort } from '../../packages/toast/src/core/center.js';
+import { createCloudlet } from '../../packages/toast/src/index.js';
 import { admit, attach, harness } from '../support/controller-harness.js';
 import { createDeferred } from '../support/deferred.js';
 
@@ -457,5 +458,22 @@ describe('verbs of the steps that need a person', () => {
       expect(verbs['center-notification']![verb]).toContain('needs a person unless the app approves it');
       expect(verbs['center-notification']![verb]).toContain('Never under "deny"');
     }
+  });
+
+  it("say that the Toaster's clear leaves the center's notifications, as it does", async () => {
+    const t = setup();
+    t.add('Deploy 1', { group: 'deploys' });
+    t.add('Deploy 2', { group: 'deploys' });
+    admit(t.controller, { id: 'live', title: 'Deploy 3', description: { kind: 'text', text: 'Live' }, group: 'deploys', duration: null, attention: 'stack' });
+    expect(t.group('deploys').count).toBe(3);
+    const { verbs } = t.component;
+    expect(verbs.toaster!.clear).toContain('the notifications already in the center stay');
+    expect(verbs.toaster!.clear).toContain('"clear" on the center\'s record, a person\'s step');
+    // The Toaster's own step closes the live toast only; the center keeps what it holds.
+    expect(done(await t.act('toaster', 'clear'))).toEqual({ step: 0, ref: 'toaster' });
+    expect(t.group('deploys').count).toBe(2);
+    expect(t.center.getSnapshot().entries.map((entry) => entry.content.title)).toEqual(['Deploy 2', 'Deploy 1']);
+    // Without a center the Toaster's verbs are those of 1.4.
+    expect(toasterAgent(createCloudlet()).verbs.toaster!.clear).toBe('No arguments. Closes every notification at once.');
   });
 });
