@@ -72,23 +72,27 @@ const titles = (item: Locator) => shown(item).evaluateAll(cards => cards.map(car
 
 /**
  * Clicks `target` from inside the page and reads the top of the card `title` in the group every
- * frame for `duration` ms; with `turnAt`, clicks `target` again after that many frames.
+ * frame for `duration` ms, with each frame's time; with `turnPast`, clicks `target` again in the
+ * first frame the card's top is past that line (by the way it went, not by a count of frames: a
+ * loaded machine draws fewer of them, and the motion may be over before the sixth).
  */
-function sampleClick(target: Locator, title: string, { turnAt, duration = 1000 }: { turnAt?: number; duration?: number } = {}) {
-  return target.evaluate(async (element, { title, turnAt, duration }) => {
+function sampleClick(target: Locator, title: string, { turnPast, duration = 1000 }: { turnPast?: number; duration?: number } = {}) {
+  return target.evaluate(async (element, { title, turnPast, duration }) => {
     const root = element.closest('[data-cloudlet-center]')!;
     const card = [...root.querySelectorAll('.cloudlet-center-group-list > li')].find(item => item.querySelector('h3, h4')!.textContent === title)!;
     const from = card.getBoundingClientRect().top;
     (element as HTMLElement).click();
     const samples: number[] = [];
+    const times: number[] = [];
     const start = performance.now();
+    let turned = turnPast === undefined;
     while (performance.now() - start < duration) {
-      await new Promise(resolve => requestAnimationFrame(resolve));
+      times.push(await new Promise<number>(resolve => requestAnimationFrame(resolve)));
       samples.push(card.getBoundingClientRect().top);
-      if (samples.length === turnAt) (element as HTMLElement).click();
+      if (!turned && samples.at(-1)! >= turnPast!) { turned = true; (element as HTMLElement).click(); }
     }
-    return { from, samples };
-  }, { title, turnAt, duration });
+    return { from, samples, times };
+  }, { title, turnPast, duration });
 }
 
 test.afterEach(async ({ page }, info) => finishAudit(page, info, 'center-groups-audit'));
@@ -177,9 +181,10 @@ test('a click on the cards while they spread out turns them back to the stack wi
   const distance = expanded - collapsed;
   expect(distance).toBeGreaterThan(80);
 
-  // A click on the stack's top card, and a second one on the same card six frames later.
+  // A click on the stack's top card, and a second one on the same card once the deepest card has gone
+  // a fifth of the way.
   const target = top(item).locator('.cloudlet-card-head');
-  const { from, samples } = await sampleClick(target, 'Deploy started', { turnAt: 6, duration: 1200 });
+  const { from, samples, times } = await sampleClick(target, 'Deploy started', { turnPast: collapsed + distance * 0.2, duration: 1200 });
   expect(from).toBeCloseTo(collapsed, 0);
   await expect(item).toHaveAttribute('data-expanded', 'false');
   // It moved down part of the way, then turned and came back up: one turn, every frame a small step,
@@ -190,7 +195,10 @@ test('a click on the cards while they spread out turns them back to the stack wi
   const turn = samples.indexOf(peak);
   for (let index = 1; index < samples.length; index += 1) {
     const step = samples[index]! - samples[index - 1]!;
-    expect(Math.abs(step)).toBeLessThan(distance * 0.3);
+    // A long frame (a loaded machine) carries the motion further between two samples: the bound grows
+    // with the longer of the two frames around the step, never below one frame at 60 Hz.
+    const frame = Math.max(times[index]! - times[index - 1]!, index > 1 ? times[index - 1]! - times[index - 2]! : 0);
+    expect(Math.abs(step), `frame ${index}, ${Math.round(frame)} ms`).toBeLessThan(distance * 0.3 * Math.max(1, frame / (1000 / 60)));
     if (index <= turn) expect(step).toBeGreaterThanOrEqual(-0.5);
     else expect(step).toBeLessThanOrEqual(0.5);
   }
