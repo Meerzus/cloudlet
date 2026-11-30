@@ -1,9 +1,14 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
+import { createAgent } from '@cloudlet/agent';
+import type { Agent } from '@cloudlet/agent';
 import { CloudletProvider, Toaster, createCloudlet } from '@cloudlet/toast';
 import type { AdmissionResult, ClearResult, Diagnostic, MutationResult, OperationHandle, ReactCloudletController } from '@cloudlet/toast';
 import { NotificationCenter, createNotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
 import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterOptions, NotificationCenterSpec } from '@cloudlet/toast/center';
+import { createAllowGate } from './agent-allow.js';
+import type { AllowGate } from './agent-allow.js';
+import { CenterAgentSection } from './center-agent-panel.js';
 import { BACKDROP_TOKENS_CLASS, BackdropTokens, CenterBackdropPanel, useBackdropTuning } from './center-backdrop-panel.js';
 import { backdropOverrides, backdropTokens, backdropQueryDefaults, readBackdropQuery, writeBackdropQuery } from './center-backdrop.js';
 import type { BackdropQuery } from './center-backdrop.js';
@@ -15,6 +20,7 @@ import { CUSTOM_KEY_SUFFIX, LAB_CENTER_KEY, createDelayedStorage, demoAction, de
 import type { PersistQuery, StorageActivity } from './center-persist.js';
 import { Choice } from './choice.js';
 import { fixtureLabels, nonce, pick } from './fixture-kit.js';
+import { installLabHook } from './lab-hook.js';
 import { installMotionPreference } from './motion-preference.js';
 import type { MotionPreference } from './motion-preference.js';
 import { keepIslandOnLabControls } from './pilot.js';
@@ -187,9 +193,11 @@ export function createCenterFixture() {
       setTimeout(() => previous.controller.dispose(), 0);
     },
   };
+  // `agent=1`: the "Agent" section and the page's own agent; without it the page has neither.
+  const withAgent = first.get('agent') === '1';
   return {
     dispose: () => { session.controller.dispose(); preference.dispose(); },
-    element: <CenterRoot store={store} preference={preference} />,
+    element: <CenterRoot store={store} preference={preference} withAgent={withAgent} />,
   };
 }
 
@@ -215,16 +223,25 @@ type Watch = ReturnType<typeof createWatch>;
 interface Settings { readonly grouping: Grouping; readonly persist: PersistQuery }
 type Session = { readonly id: number; readonly settings: Settings; readonly controller: ReactCloudletController; readonly center: Center; readonly watch: Watch };
 interface SessionStore { subscribe: (listener: () => void) => () => void; get: () => Session; configure: (change: Partial<Settings>) => void }
-function CenterRoot({ store, preference }: { store: SessionStore; preference: Preference }) {
+/** The page's agent outlives a new controller and center: the "Agent" section connects each in turn. */
+interface PageAgent { readonly agent: Agent; readonly gate: AllowGate }
+function createPageAgent(): PageAgent {
+  const gate = createAllowGate();
+  return { gate, agent: createAgent({ allow: gate.allow }) };
+}
+
+function CenterRoot({ store, preference, withAgent }: { store: SessionStore; preference: Preference; withAgent: boolean }) {
   const session = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const [page] = useState(() => (withAgent ? createPageAgent() : null));
+  useEffect(() => (page ? installLabHook(window, page.agent) : undefined), [page]);
   // A new controller is a new page: its own counters, log and Group switch.
   return <CloudletProvider key={session.id} controller={session.controller}>
-    <CenterFixture controller={session.controller} center={session.center} preference={preference} session={session} configure={store.configure} />
+    <CenterFixture controller={session.controller} center={session.center} preference={preference} session={session} configure={store.configure} page={page} />
   </CloudletProvider>;
 }
 
-function CenterFixture({ controller, center, preference, session, configure }: {
-  controller: ReactCloudletController; center: Center; preference: Preference; session: Session; configure: (change: Partial<Settings>) => void;
+function CenterFixture({ controller, center, preference, session, configure, page }: {
+  controller: ReactCloudletController; center: Center; preference: Preference; session: Session; configure: (change: Partial<Settings>) => void; page: PageAgent | null;
 }) {
   const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
   const toaster = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
@@ -449,6 +466,7 @@ function CenterFixture({ controller, center, preference, session, configure }: {
           <button type="button" onClick={() => operation(false)}>Operation · error</button>
         </div>
       </section>
+      {page && <CenterAgentSection agent={page.agent} gate={page.gate} controller={controller} center={center} />}
       <section aria-labelledby="center-list" data-lab-keep-island="">
         <h2 id="center-list">Entries</h2>
         {snapshot.entries.length
