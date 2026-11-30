@@ -2,10 +2,11 @@
 // while scripts/voiceover-log.mjs records what VoiceOver speaks. A step log with timestamps and the
 // focused element lets each scenario's speech be read off the speech log. macOS only.
 //
-//   node scripts/voiceover-safari-run.mjs [--only arrival,pill-island,slider,...,picker,palette] [--out-dir dir] [--site URL]
+//   node scripts/voiceover-safari-run.mjs [--only arrival,pill-island,slider,...,picker,palette,center] [--out-dir dir] [--site URL]
 //
 // Needs the lab served on 127.0.0.1:4173 (node scripts/serve-csp.mjs) for the Toaster's scenarios; the
-// color picker's and the color palette's (`picker`, `palette`) serve the site's static export themselves (npm run build:site), or use --site,
+// color picker's, the color palette's and the notification center's (`picker`, `palette`, `center`) serve
+// the site's static export themselves (npm run build && npm run build:site), or use --site,
 // VoiceOver on with AppleScript
 // control (see scripts/voiceover-log.mjs) and Safari Settings > Developer > Allow remote automation.
 // Safari runs the session in its own automation window; do not touch the keyboard or mouse meanwhile.
@@ -99,9 +100,12 @@ const note = (scenario, label, value) => appendFile(stepsFile, `${JSON.stringify
 
 const clearButton = () => focus('button', 'Clear notifications');
 
-/** The color picker's and the color palette's docs pages; set in main() once the site is served. */
+/** The color picker's, the color palette's and the notification center's docs pages; set in main() once the site is served. */
 let pickerPage = '';
 let palettePage = '';
+let centerPage = '';
+/** Where the center's page keeps its notifications across reloads. */
+const CENTER_KEY = 'cloudlet-docs:notifications';
 
 const scenarios = {
   arrival: async (name) => {
@@ -236,6 +240,43 @@ const scenarios = {
     await note(name, 'swatches and live region after removing', await js(`return { swatches: [...document.querySelectorAll('${row} .color-picker > .color-picker-swatch')].map((s) => s.getAttribute('aria-label')), live: document.querySelector('${row} > .color-palette-sr-only')?.textContent ?? null }`));
     await step(name, 'Home (“Color 1 of 3, #245cdb”)', () => press('Home'));
   },
+  // The notification center on its docs page, the Preview's bell and the panel it opens: each step
+  // names what VoiceOver should say, as the page's Keyboard and screen readers section promises.
+  center: async (name) => {
+    const bell = '.docs-center-preview [data-slot="notification-center-button"]';
+    const panel = '[data-cloudlet-center]:not([aria-hidden="true"])';
+    await step(name, 'load /docs/components/notification-center', () => go(centerPage));
+    // Nothing kept from an earlier run: the page's storage emptied, then a reload.
+    await step(name, 'empty the page’s storage, reload', async () => {
+      await js(`localStorage.removeItem('${CENTER_KEY}')`);
+      await wd('POST', at('/refresh'), {});
+      await pause(Number(values.settle));
+    });
+    await step(name, '«Send a group» and «From your backend» (three toasts in the Island)', () => js(`document.querySelector('.docs-center-preview [data-preview="group"]').click();
+      document.querySelector('.docs-center-preview [data-preview="backend"]').click();`));
+    await step(name, 'focus the bell (“Notifications, 4 new”, collapsed, pop-up button)', () => focus(bell));
+    await step(name, 'Enter (“Notifications”, heading level 2; “Notifications”, dialog)', () => press('Enter'));
+    await note(name, 'bell after opening', await js(`const b = document.querySelector('${bell}'); return { expanded: b.getAttribute('aria-expanded'), controls: b.getAttribute('aria-controls'), label: b.getAttribute('aria-label') }`));
+    await step(name, 'Tab (“Clear all”, button)', () => press('Tab'));
+    await step(name, 'Tab (“Close notifications”, button)', () => press('Tab'));
+    await step(name, 'Tab (“Clear Summer skies”, button; “Summer skies, 3 notifications”, group)', () => press('Tab'));
+    await step(name, 'Tab (“Summer skies · 2 more”, collapsed, button)', () => press('Tab'));
+    await step(name, 'Enter — expand (“Summer skies 3”, expanded, button, heading level 3)', () => press('Enter'));
+    await step(name, 'Tab (“Show less”, button)', () => press('Tab'));
+    await step(name, 'Tab (“Clear”, button)', () => press('Tab'));
+    await step(name, 'Tab (“Clear notification”, button, “rainbow.jpg is in the cloud”: the first card of the group)', () => press('Tab'));
+    await note(name, 'groups after expanding', await js(`return [...document.querySelectorAll('${panel} .cloudlet-center-group')].map((g) => g.dataset.expanded)`));
+    await step(name, 'focus the clear button of «Storm warning lifted» (“Clear notification”, button)', () => js(`const card = [...document.querySelectorAll('${panel} .cloudlet-card')].find((c) => c.textContent.includes('Storm warning lifted'));
+      card.querySelector('[data-cloudlet-control="clear"]').focus();`));
+    await step(name, 'Enter — clear one (focus on the next item or the heading)', () => press('Enter'));
+    await note(name, 'cards after clearing one', await js(`return [...document.querySelectorAll('${panel} .cloudlet-card .cloudlet-title')].map((t) => t.textContent)`));
+    await step(name, 'focus «Clear all» (“Clear all”, button)', () => focus(`${panel} [data-cloudlet-control="clear-all"]`));
+    await step(name, 'Enter — arm (“Clear 3”, status)', () => press('Enter'));
+    await step(name, 'Enter again within 3 s — clear (silent; “Notifications”, heading level 2)', () => press('Enter'));
+    await note(name, 'panel after Clear all', await js(`return document.querySelector('${panel} .cloudlet-center-empty')?.textContent ?? null`));
+    await step(name, 'Escape (“Notifications”, collapsed, pop-up button)', () => press('Escape'));
+    await note(name, 'bell after Escape', await js(`const b = document.querySelector('${bell}'); return { focused: b === document.activeElement, expanded: b.getAttribute('aria-expanded'), panels: document.querySelectorAll('[data-cloudlet-center]').length }`));
+  },
   'long-body': async (name) => {
     const rect = await wd('GET', at('/window/rect'));
     await wd('POST', at('/window/rect'), { width: 420, height: 820 });
@@ -264,7 +305,7 @@ for (const name of selected) if (!scenarios[name]) throw new Error(`Unknown scen
 const children = [];
 async function main() {
   await mkdir(dir, { recursive: true });
-  if (selected.includes('picker') || selected.includes('palette')) {
+  if (selected.includes('picker') || selected.includes('palette') || selected.includes('center')) {
     let site = values.site;
     if (!site) {
       const { serve } = await import('../apps/site/scripts/serve-out.mjs');
@@ -275,6 +316,7 @@ async function main() {
     const components = `${site.replace(/\/$/u, '')}/docs/components`;
     pickerPage = `${components}/color-picker`;
     palettePage = `${components}/color-palette`;
+    centerPage = `${components}/notification-center`;
   }
   const driver = spawn('safaridriver', ['-p', String(port)], { stdio: 'ignore' });
   children.push(driver);
