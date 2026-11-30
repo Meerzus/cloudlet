@@ -5,10 +5,10 @@ import type {
   FocusRequest, FocusRequestToken, ControllerDependencies, FormErrors, HostLease, OperationAnnouncementPhase, PresentationToken,
   RendererSnapshot,
 } from '../contracts/internal.js';
-import type { AdmissionResult, CloseReason, FormAction, NotificationContent, NotificationKind, NotificationPatch, NotificationSpec, OperationAdmissionResult, Priority } from '../contracts/notifications.js';
+import type { AdmissionResult, CloseReason, FormAction, NotificationContent, NotificationData, NotificationKind, NotificationPatch, NotificationSpec, OperationAdmissionResult, Priority } from '../contracts/notifications.js';
 import type { AttemptStartResult, CancellationSignal, CancelResult, OperationAttempt, OperationContext, OperationHandle, OperationSnapshot, OperationSource, OperationStatus, TrackOptions } from '../contracts/operations.js';
 import type { ActionSnapshot, ControllerSnapshot, IslandReason, IslandSnapshot, PauseReason } from '../contracts/snapshots.js';
-import { copyContent, patchContent, validateContent, validateOptions, validatePatch, validateSpec, validateTrackOptions } from './validation.js';
+import { copyContent, copyData, patchContent, validateContent, validateOptions, validatePatch, validateSpec, validateTrackOptions } from './validation.js';
 
 export interface OperationBinding {
   readonly getSnapshot: () => OperationSnapshot;
@@ -29,6 +29,8 @@ export interface RecordState<Slot> {
   /** Group key and center flag from the spec; the notification center reads them, nothing else does. */
   readonly group: string | undefined;
   readonly center: boolean | undefined;
+  /** A frozen copy of the spec's `data`, for the notification center. */
+  readonly data: NotificationData | undefined;
   content: Readonly<NotificationContent<Slot>>;
   kind: NotificationKind;
   priority: Priority;
@@ -754,6 +756,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       onClose: spec.onClose,
       group: spec.group,
       center: spec.center,
+      data: spec.data === undefined ? undefined : copyData(spec.data),
       content: copyContent(spec),
       kind: spec.kind ?? 'info',
       priority: spec.priority ?? 'normal',

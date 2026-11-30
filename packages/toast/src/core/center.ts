@@ -202,12 +202,13 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
   const entryOf = (record: RecordState<Slot>, arrival: Arrival, toast: boolean): NotificationCenterEntry<Slot> => {
     const operation = record.operation?.getSnapshot() ?? null;
     const group = record.group ?? null;
+    const data = record.data ?? null;
     const previous = entries.get(record);
-    if (previous && previous.kind === record.kind && previous.content === record.content && previous.priority === record.priority
+    if (previous && previous.data === data && previous.kind === record.kind && previous.content === record.content && previous.priority === record.priority
         && previous.occurrences === record.occurrences && previous.operation === operation && previous.action === record.action
         && previous.toast === toast) return previous;
     const entry = freeze({ handle: record.handle, kind: record.kind, content: record.content, priority: record.priority,
-      occurrences: record.occurrences, operation, action: record.action, group, time: arrival.time, toast });
+      occurrences: record.occurrences, operation, action: record.action, group, time: arrival.time, data, toast });
     entries.set(record, entry);
     return entry;
   };

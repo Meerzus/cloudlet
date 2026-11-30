@@ -76,9 +76,9 @@ import {
   type NotificationCenterProps, type NotificationCenterSpec, type UseNotificationCenter, type UseNotificationCenterResult,
 } from '@cloudlet/toast/center';
 const center: NotificationCenterController<ReactNode> = createNotificationCenter(createCloudlet());
-const backend: NotificationCenterSpec<ReactNode> = { id: 'invoice', title: 'Invoice paid', group: 'billing', time: 0 };
+const backend: NotificationCenterSpec<ReactNode> = { id: 'invoice', title: 'Invoice paid', group: 'billing', time: 0, data: { invoice: 'INV-1' } };
 void center.add(backend);
-void center.getSnapshot().entries.map((entry) => [entry.group, entry.time, entry.toast]);
+void center.getSnapshot().entries.map((entry) => [entry.group, entry.time, entry.toast, entry.data]);
 // Groups come in the order they are shown; the app may gather entries by a key of its own.
 const stacks: readonly NotificationCenterGroup<ReactNode>[] = center.getSnapshot().groups;
 void stacks.map((group): [string | null, number, boolean] => [group.key, group.entries.length, group.expanded]);

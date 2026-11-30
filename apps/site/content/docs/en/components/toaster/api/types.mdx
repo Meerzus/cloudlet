@@ -31,6 +31,7 @@ Handles and tokens are capabilities minted by the controller. They are never bui
 | `Attention` | `'auto' \| 'open' \| 'stack'` | `show`, [Notifications & time](/docs/components/toaster/notifications#attention) |
 | `NotificationContent` | `title`, `description?`, `icon?`, `progress?`, `action?`, `announcementPriority?`, `duration?`, `attention?` | What a notification shows; the content of [`track`](/docs/components/toaster/api/controller#track)'s `pending`, `success`, `error` and `cancelled`. |
 | `NotificationSpec` | `NotificationContent` and `id?`, `kind?`, `priority?`, `dedupeKey?`, `onClose?` | [`show`](/docs/components/toaster/api/controller#show) |
+| `NotificationData` | `null \| boolean \| number \| string \| NotificationData[] \| { [key: string]: NotificationData }` | The app's own JSON in the optional `data` of [`show`](/docs/components/toaster/api/controller#show) and [`track`](/docs/components/toaster/api/controller#track), at most 4096 characters as `JSON.stringify` writes it. The notification keeps a frozen copy, no `update` changes it, and the Toaster's snapshot does not show it. |
 | `NotificationPatch` | the changeable fields, `null` removes | [`update`](/docs/components/toaster/api/controller#update) |
 | `AdmissionResult`, `AdmissionRejection` | `created`, `deduplicated` or `rejected` | [`show`](/docs/components/toaster/api/controller#admissionresult) |
 | `OperationAdmissionResult` | `AdmissionResult` without `deduplicated` | [`OperationHandle.admission`](/docs/components/toaster/api/controller#operationhandle) |

@@ -1,6 +1,6 @@
 import type { ClearResult, MutationResult } from './controller.js';
 import type { NotificationHandle, Unsubscribe } from './identity.js';
-import type { AdmissionResult, NotificationContent, NotificationKind, NotificationSpec, Priority } from './notifications.js';
+import type { AdmissionResult, NotificationContent, NotificationData, NotificationKind, NotificationSpec, Priority } from './notifications.js';
 import type { OperationSnapshot } from './operations.js';
 import type { ActionSnapshot } from './snapshots.js';
 
@@ -23,6 +23,8 @@ export interface NotificationCenterEntry<Slot = never> {
   readonly group: string | null;
   /** Wall-clock time in milliseconds since the epoch: when the controller admitted the notification, or the `time` given to `add`. */
   readonly time: number;
+  /** A frozen copy of the spec's `data`; null for a notification without it. */
+  readonly data: NotificationData | null;
   /** The notification's toast is still in the Toaster. */
   readonly toast: boolean;
 }

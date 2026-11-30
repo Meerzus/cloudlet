@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- `show`, `track` and the center's `add` take an optional `data` field: the app's own JSON data
+  about the notification (`NotificationData`, exported from the root), such as which record of the
+  app it stands for. It is a plain JSON value of at most 4096 characters as `JSON.stringify` writes
+  it; anything else (a function, `NaN`, a `Date`, a cycle, an accessor) is rejected as
+  `invalid-input` with a path under `data`. The notification keeps a frozen copy, so changing the
+  app's object afterwards changes nothing; an `update` patch cannot change it. The notification
+  center shows it as `entry.data` (null without it); the Toaster's snapshot does not carry it.
 - `show` and `track` take two optional fields, `group` (a nonempty key that gathers notifications
   into one group of the notification center) and `center` (`true` sends the notification to the
   center, `false` keeps it out, omitted lets the center's rule decide). Both are validated with
