@@ -9,6 +9,8 @@ Cloudlet works under a policy that forbids inline style attributes. It writes th
 
 Pass the current request's nonce to every Toaster ([`nonce`](/docs/components/toaster/api/toaster#props)) so the browser accepts its style blocks; the [Next.js App Router](#nextjs-app-router) setup below shows where it comes from.
 
+The notification center's panel takes the same nonce ([Content Security Policy](/docs/components/notification-center#content-security-policy) on its page).
+
 ## A policy that works
 
 ```text

@@ -31,3 +31,279 @@ The `notification-center` item copies two files into your project and adds `@clo
 - **`components/ui/notification-center.css`**: the bridge from your shadcn tokens to the panel's, and the bell's styles.
 
 Neither file creates the center: the client component that creates your controller creates the center too, right after it, since notifications admitted before never reach the center. With the `toaster` item already installed, its files stay as they are and `package.json` does not change: both items use the same package.
+
+## Usage
+
+The client component that owns your controller creates the center in the same effect, right after the controller, and renders the `NotificationCenter` panel next to the Toaster. The center lives as long as its controller and nothing disconnects it, so disposing the controller is the only cleanup. The bell lives wherever your header is; a context hands it the center:
+
+```tsx title="components/notification-owner.tsx"
+'use client';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { CloudletProvider, createCloudlet, Toaster, type ReactCloudletController } from '@cloudlet/toast';
+import { createNotificationCenter, type NotificationCenterController } from '@cloudlet/toast/center';
+import { NotificationCenter } from '@/components/ui/notification-center';
+
+type Center = NotificationCenterController<ReactNode>;
+
+const CenterContext = createContext<Center | null>(null);
+
+/** The application's center: null on the server and until the owner's effect has run. */
+export function useCenter() {
+  return useContext(CenterContext);
+}
+
+export function NotificationOwner({ children }: { children: ReactNode }) {
+  const [owner, setOwner] = useState<{ controller: ReactCloudletController; center: Center } | null>(null);
+
+  useEffect(() => {
+    const controller = createCloudlet();
+    // Right after the controller: notifications admitted before never reach the center.
+    setOwner({ controller, center: createNotificationCenter(controller) });
+    // The center goes with its controller. Dispose this instance, not whichever is current.
+    return () => controller.dispose();
+  }, []);
+
+  const center = owner?.center ?? null;
+  return (
+    <CloudletProvider controller={owner?.controller ?? null}>
+      <CenterContext.Provider value={center}>
+        {children}
+        <Toaster />
+        <NotificationCenter center={center} />
+      </CenterContext.Provider>
+    </CloudletProvider>
+  );
+}
+```
+
+`NotificationCenterButton` opens and closes the center as the person and counts what arrived while it was closed:
+
+```tsx title="components/site-header.tsx"
+'use client';
+import { NotificationCenterButton } from '@/components/ui/notification-center';
+import { useCenter } from './notification-owner';
+
+export function SiteHeader() {
+  return (
+    <header>
+      <a href="/">Weather station</a>
+      <NotificationCenterButton center={useCenter()} />
+    </header>
+  );
+}
+```
+
+```tsx title="app/layout.tsx"
+import '@cloudlet/toast/styles.css';
+import type { ReactNode } from 'react';
+import { NotificationOwner } from '../components/notification-owner';
+import { SiteHeader } from '../components/site-header';
+
+export default function RootLayout({ children }: { children: ReactNode }) {
+  return (
+    <html lang="en">
+      <body>
+        <NotificationOwner>
+          <SiteHeader />
+          {children}
+        </NotificationOwner>
+      </body>
+    </html>
+  );
+}
+```
+
+Your components keep showing notifications through the Toaster's controller, as in [SSR & Next.js](/docs/components/toaster/ssr#nextjs-app-router): a toast with a description, an action or an operation reaches the center on its own.
+
+### Your own button
+
+Without the registry item, spread the `triggerProps` of `useNotificationCenter` on your own button and give it a name that carries the count. The hook needs a center, so until the owner creates one, render the same button disabled. `NotificationCenter` of `@cloudlet/toast/center` needs one too: render it once the center exists.
+
+```tsx title="components/bell.tsx"
+'use client';
+import type { ReactNode } from 'react';
+import { useNotificationCenter, type NotificationCenterController } from '@cloudlet/toast/center';
+
+type Center = NotificationCenterController<ReactNode>;
+
+function LiveBell({ center }: { center: Center }) {
+  const { unseen, triggerProps } = useNotificationCenter(center);
+  return (
+    <button type="button" {...triggerProps} aria-label={unseen > 0 ? `Notifications, ${unseen} new` : 'Notifications'}>
+      Inbox{unseen > 0 && <span aria-hidden="true"> {unseen}</span>}
+    </button>
+  );
+}
+
+export function Bell({ center }: { center: Center | null }) {
+  if (center) return <LiveBell center={center} />;
+  // Before the center exists: the markup the live button has while closed, so hydration agrees.
+  return (
+    <button type="button" disabled aria-label="Notifications" aria-expanded={false} aria-haspopup="dialog">
+      Inbox
+    </button>
+  );
+}
+```
+
+Focus returns to the hook's button when the center closes, and a press on it toggles the center rather than counting as a press outside the panel.
+
+### What goes to the center
+
+A notification goes to the center when it has a description, an action or an operation: "Saved" stays a toast and is gone when it closes. `center: true` sends any notification, `center: false` keeps one out; [`attention`](/docs/components/toaster/notifications#attention) does not decide. A toast and its entry in the center are one notification with one handle:
+
+- With a center connected, a toast that goes to it and has no `duration` stays 8 seconds in the Toaster, then moves to the center. That move is not a close: there is no `closed` event and no `onClose`. `duration: null` keeps it in the Toaster until the center opens, and a toast whose operation is still running waits for the outcome.
+- Opening the center takes every live toast that goes to it, persistent ones included; a form takes its draft along. While it is open, a new notification that goes to the center appears there at once, without a toast.
+- A toast the person closes in the Toaster is closed for good and never reaches the center. `controller.clear()` and Clear all in the Island leave the center's entries alone; `center.clear()` closes them all.
+- The center keeps up to 100 notifications that left the Toaster; the next one closes the oldest.
+
+`handle` keeps working after the move: `update` changes the entry in the center and `dismiss` removes it.
+
+### Groups
+
+Notifications with the same `group` stand as one stack: the newest on top, up to two edges under it, and a button that expands the stack into its cards. A new notification of the group lifts the stack to the top. Every stack folds again when the center opens.
+
+```ts title="lib/deploys.ts"
+import type { ReactCloudletController } from '@cloudlet/toast';
+
+export function deployFinished(controller: ReactCloudletController, service: string) {
+  controller.show({
+    title: `${service} is live`,
+    description: { kind: 'text', text: 'Deployed to production.' },
+    group: 'Deploys',
+  });
+}
+```
+
+To group by your own rule instead, give `groupBy` to the first `createNotificationCenter` call: it receives each entry and returns its key, or `null` to let it stand alone. It is asked once for a new or changed entry, and a later call on the same controller keeps the first settings.
+
+```ts title="lib/connect-grouped.ts"
+import type { ReactCloudletController } from '@cloudlet/toast';
+import { createNotificationCenter } from '@cloudlet/toast/center';
+
+export function connectGrouped(controller: ReactCloudletController) {
+  // Entries with a group keep it; the rest gather by their kind, errors stand alone.
+  return createNotificationCenter(controller, {
+    groupBy: (entry) => entry.group ?? (entry.kind === 'error' ? null : entry.kind),
+  });
+}
+```
+
+Clearing a whole group takes two presses: Clear in an expanded group's heading, or the × of a collapsed stack, arms the button, and a second press within 3 seconds clears every notification of the group. Clear all in the panel's header, shown from two notifications, works the same way for the whole center.
+
+### Notifications from your backend
+
+`center.add` puts a notification straight into the center, open or closed, without a toast. It takes the fields of `show` and the notification's own `time`, in milliseconds since the epoch; without `time` it is the moment of the call. Give each one your server's stable `id`: adding the same list again returns `id-conflict` for the ones already there and changes nothing.
+
+```ts title="lib/load-notifications.ts"
+import type { ReactNode } from 'react';
+import type { NotificationCenterController } from '@cloudlet/toast/center';
+
+type ServerNotification = { id: string; title: string; body: string; createdAt: string };
+
+export async function loadNotifications(center: NotificationCenterController<ReactNode>) {
+  const response = await fetch('/api/notifications');
+  const notifications = (await response.json()) as ServerNotification[];
+  for (const notification of notifications) {
+    center.add({
+      id: notification.id,
+      title: notification.title,
+      description: { kind: 'text', text: notification.body },
+      time: Date.parse(notification.createdAt),
+    });
+  }
+}
+```
+
+The entries stand by their time, newest first, and count as new while the center is closed. `add` answers like `show`: `created` with a handle, or `rejected` with the reason.
+
+### Keep notifications across reloads
+
+`persist` keeps the center in the browser's storage under your key: after a reload the entries come back with their time, group and new mark. It goes to the first `createNotificationCenter` call; without it the center never touches storage.
+
+```ts title="lib/connect-center.ts"
+import type { CommandAction, ReactCloudletController } from '@cloudlet/toast';
+import { createNotificationCenter } from '@cloudlet/toast/center';
+
+function remindMe(controller: ReactCloudletController): CommandAction {
+  return { kind: 'command', label: 'Remind me', run: () => void controller.show({ title: 'Reminder set', kind: 'success' }) };
+}
+
+export function showForecast(controller: ReactCloudletController) {
+  controller.show({
+    title: 'Rain on the way',
+    description: { kind: 'text', text: 'Showers reach the coast around 4 pm.' },
+    action: remindMe(controller),
+    // Storage keeps the button's label only: `data` tells `revive` which command to give back.
+    data: 'forecast',
+  });
+}
+
+/** Called in the owner's effect in place of `createNotificationCenter(controller)`. */
+export function connectCenter(controller: ReactCloudletController, userId: string) {
+  return createNotificationCenter(controller, {
+    persist: {
+      // One key per user, in your app's namespace.
+      key: `acme:notifications:${userId}`,
+      revive: (stored) => (stored.data === 'forecast' ? { action: remindMe(controller) } : undefined),
+    },
+  });
+}
+```
+
+- **What is stored.** The id, time, kind, priority, title, the text of the description (of rich content, its announcement), the `group`, a link in full, the label of a button or a form, `data` and the new mark. Icons, rich content, functions, a form's fields and the values typed into them are never stored, and neither is a notification whose operation is still running.
+- **`revive`** runs once for each entry coming back and returns what storage could not keep: `description`, `icon` or `action`. Return `undefined` to take the entry as stored (a link still works; a button or a form is gone, rich content shows its announcement as text) or `null` to drop it. An entry that came back without its button is stored again that way, so recognise entries by `data`, as above, not by their action.
+- **Your own storage.** `storage` takes anything with `getItem` and `setItem` (and `removeItem`): `sessionStorage` keeps the entries for the tab only. Each method may return a promise, for a storage over IndexedDB or your server: the center brings its entries back when `getItem` fulfils and writes one value at a time, the latest last. A promise that never settles holds back every write after it.
+- **Privacy.** The text of stored notifications stays in the browser, where the next person on a shared computer can read it. Keep secrets out of them, use a key per user, and call `center.clear()` when the person signs out: an empty center removes its key. Disposing the controller alone leaves the stored entries in place.
+- **Tabs.** Every open tab writes its own entries under the same key, and the last tab to write wins; tabs do not sync.
+- **Server notifications.** With a stable `id`, a stored entry and the same notification from `center.add` are one: whichever reaches the center first stays, and the other is left out (`add` answers `id-conflict`).
+
+Failed reads and writes, and stored text the center cannot read, come as diagnostics from `center.storage` and `center.persist`; the center goes on in memory.
+
+### SSR and Next.js
+
+The center works in the browser only, and nothing about it reaches the server's HTML:
+
+- On the server, and anywhere without a `document`, the center never calls the storage.
+- `NotificationCenter` renders nothing on the server and in the first client render, even for an open center, so hydration never mismatches. The server snapshot is empty and closed, with `unseen: 0`; stored entries arrive right after hydration.
+- In the App Router, create the center in the owner's effect together with the controller, as in [Usage](#usage). `@cloudlet/toast/center` can be imported on the server, but a center belongs to one controller, and a controller to one browser session.
+- Until the effect runs, the button has no center: `NotificationCenterButton` renders the same button disabled, closed and without a count, and so does [your own button](#your-own-button).
+
+React Strict Mode replays the owner's effect: the first controller is disposed with its center, and the second gets a center of its own. In the Pages Router the same owner wraps the pages in `pages/_app.tsx`, which also takes the registry item's two CSS imports, in their order ([SSR & Next.js](/docs/components/toaster/ssr#nextjs-pages-router)).
+
+### Backdrop and performance
+
+`backdrop` decides what lies under the panel's column and a band past it. `blur`, the default, blurs the page progressively, strongest at the screen's edge, under a tone of the panel's background. Its cost depends on where it runs:
+
+- **Chrome, Edge and Firefox** draw the progressive blur from several layers. It is the richest look and the most work: the browser blurs the page under each layer again whenever that part of the page changes, as it scrolls or animates under the open center.
+- **Safari and every browser on iOS and iPadOS** draw one blur layer.
+- **A window narrower than 48rem**, and a browser without `backdrop-filter`, get the tone of `tint` and no blur.
+
+`tint` draws only the tone, even under the column and fading out across the band: no blur to compute, and the better choice for a heavy page or a slow machine. `none` draws nothing: the panel's header and the "No notifications" line then stand on your page, and their contrast is yours to keep. The backdrop does not slide with the drawer, it fades in and out with it, and a closed center blurs nothing. Changing `backdrop` redraws it without reopening the panel.
+
+### Reduced motion and transparency
+
+The center follows the system's settings and lets your app ask for the same:
+
+- **Reduced motion.** Under `prefers-reduced-motion: reduce`, with `reducedMotion`, or with `data-reduced-motion` on `<body>` or `<html>`, the drawer does not slide: the panel fades in and out, the list jumps into place, cards fade, and swipes are off while the buttons and the keyboard do everything. The panel is portalled into `<body>`, so the attribute on a wrapper inside your app does not reach it. Its root then carries `data-reduced-motion`.
+- **Reduced transparency.** Under `prefers-reduced-transparency: reduce`, the blur gives way to the tone of `tint`. Chrome and Edge report that setting; Safari does not give it to pages, so an app with its own setting puts `data-reduced-transparency` on `<body>` or `<html>`, with any value and live. `backdrop="none"` stays as it is. The panel's root says the app's result in `data-backdrop`: `tint` under the attribute.
+
+Your app cannot bring motion or the blur back against the system's setting. In forced-colors mode the column is solid `Canvas` with system colors, and with `backdrop="none"` nothing is drawn under it.
+
+### Content Security Policy
+
+The center runs under the same strict policy as the Toaster ([Content Security Policy](/docs/components/toaster/csp)): it writes its motion as CSSOM rules in its own `<style>` block and sets no style attributes. Pass the request's nonce to `NotificationCenter` as `nonce`, the same one your Toaster gets; it is read when the panel opens. The panel's styles are in the external `@cloudlet/toast/styles.css`, and the registry item's `notification-center.css` is one more external stylesheet.
+
+### Styling
+
+The panel is a Cloudlet host, `.cloudlet-host.cloudlet-center` in a portal in `<body>`, so the Toaster's color, font, radius and `--cloudlet-z-index` tokens style it too ([Tokens](/docs/components/toaster/styling#tokens)), and its cards are the Island's surface. The center adds its own tokens on `.cloudlet-host`:
+
+- `--cloudlet-center-width` (`392px`): the column's width, within the viewport;
+- `--cloudlet-center-tint` (`70%`): how much of `--cloudlet-background` the tone of `tint` has under the column;
+- `--cloudlet-center-blur-tint` (`65%`): the same for the tone over the blur;
+- `--cloudlet-center-blur` (`24px`): the strongest blur radius, at the edge;
+- `--cloudlet-center-backdrop-reach` (`220px`): how far the band reaches past the column.
+
+The tones keep the header and the lines on the backdrop readable over a busy page; lowering them makes that contrast yours. `classNames` adds your classes per part (`center`, `header`, `card`, `group`, `clear-all` and the rest) next to the own `cloudlet-*` classes. `theme` takes `system`, `light` or `dark`: pass your app's resolved theme, as to the Toaster; the root keeps it in `data-theme` and the active one in `data-resolved-theme`. `dir` follows the document's `dir` unless you give one. `side` is physical: the panel stays at the right edge in right-to-left pages too, until you pass `side="left"`.
+
+The registry item's `notification-center.css` maps your shadcn tokens (`--popover`, `--popover-foreground`, `--muted-foreground`, `--border`, `--ring`, `--accent`, `--font-sans`) onto the panel's. The bell takes a `className`, and `--notification-center-button-radius`, `--notification-center-badge` and `--notification-center-badge-foreground` on it change its corners and its badge.
