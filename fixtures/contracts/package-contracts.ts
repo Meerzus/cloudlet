@@ -4,6 +4,7 @@ import type {
   CloudletProviderComponent,
   CreateCloudlet,
   NotificationController,
+  NotificationData,
   NotificationHandle,
   NotificationSpec,
   ReactCloudletController,
@@ -74,6 +75,7 @@ import {
   type NotificationCenterLabels, type NotificationCenterOptions, type NotificationCenterPart,
   type NotificationCenterMotionConstants, type NotificationCenterMotionOverrides,
   type NotificationCenterProps, type NotificationCenterSpec, type UseNotificationCenter, type UseNotificationCenterResult,
+  type NotificationCenterPersist, type NotificationCenterRevived, type NotificationCenterStorage, type NotificationCenterStoredEntry,
 } from '@cloudlet/toast/center';
 const center: NotificationCenterController<ReactNode> = createNotificationCenter(createCloudlet());
 const backend: NotificationCenterSpec<ReactNode> = { id: 'invoice', title: 'Invoice paid', group: 'billing', time: 0, data: { invoice: 'INV-1' } };
@@ -89,6 +91,35 @@ void createNotificationCenter(createCloudlet(), { groupBy: () => null });
 void createNotificationCenter(createCloudlet(), { groupBy: () => 1 });
 // @ts-expect-error A center has no other settings.
 void createNotificationCenter(createCloudlet(), { limit: 10 });
+// A center keeps its entries under the app's key: in localStorage, sessionStorage or a storage
+// shaped like localforage, whose methods are generic and return promises.
+interface Forage {
+  getItem<T>(key: string, callback?: (error: unknown, value: T | null) => void): Promise<T | null>;
+  setItem<T>(key: string, value: T, callback?: (error: unknown, value: T) => void): Promise<T>;
+  removeItem(key: string, callback?: (error: unknown) => void): Promise<void>;
+}
+declare const forage: Forage;
+const storages: readonly NotificationCenterStorage[] = [localStorage, sessionStorage, forage, { getItem: () => null, setItem: () => {} }];
+void storages;
+const revive = (stored: NotificationCenterStoredEntry): NotificationCenterRevived<ReactNode> | null | undefined => {
+  const fields: [string, number, string, boolean, string | undefined, boolean, NotificationData | null] =
+    [stored.id, stored.time, stored.title, stored.rich, stored.group, stored.unseen, stored.data];
+  void fields;
+  if (stored.action?.kind === 'link') return { action: stored.action };
+  if (stored.action?.kind === 'form') return null;
+  return stored.action ? { action: { kind: 'command', label: stored.action.label, run: () => {} }, icon: 'bell' } : undefined;
+};
+const persisted: NotificationCenterPersist<ReactNode> = { key: 'acme:notifications', storage: sessionStorage, revive };
+void createNotificationCenter(createCloudlet(), { persist: persisted });
+void createNotificationCenter(createCloudlet(), { persist: { key: 'acme:notifications' } });
+// @ts-expect-error The key is required.
+void createNotificationCenter(createCloudlet(), { persist: { storage: localStorage } });
+// @ts-expect-error A storage has getItem and setItem.
+void createNotificationCenter(createCloudlet(), { persist: { key: 'acme', storage: { setItem: () => {} } } });
+// @ts-expect-error A storage keeps strings.
+void createNotificationCenter(createCloudlet(), { persist: { key: 'acme', storage: { getItem: () => 1, setItem: () => {} } } });
+// @ts-expect-error revive gives back content, not a whole spec with a title.
+void createNotificationCenter(createCloudlet(), { persist: { key: 'acme', revive: () => ({ title: 'Back' }) } });
 // @ts-expect-error Expanding is the person's, not the app's: the center has no such method.
 void center.expand('billing');
 // @ts-expect-error A record added to the center takes no dedupe key.

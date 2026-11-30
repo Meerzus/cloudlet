@@ -1,6 +1,8 @@
 import type { ClearResult, MutationResult } from './controller.js';
 import type { NotificationHandle, Unsubscribe } from './identity.js';
-import type { AdmissionResult, NotificationContent, NotificationData, NotificationKind, NotificationSpec, Priority } from './notifications.js';
+import type {
+  AdmissionResult, Description, NavigationAction, NotificationContent, NotificationData, NotificationKind, NotificationSpec, PrimaryAction, Priority,
+} from './notifications.js';
 import type { OperationSnapshot } from './operations.js';
 import type { ActionSnapshot } from './snapshots.js';
 
@@ -59,6 +61,90 @@ export interface NotificationCenterSnapshot<Slot = never> {
   readonly unseen: number;
 }
 
+/**
+ * Where a center keeps its entries: `localStorage`, `sessionStorage` and storages shaped like
+ * localforage fit as they are. Values are strings. Each method may return a promise; what a
+ * promise of `setItem` or `removeItem` fulfils with is ignored.
+ */
+export interface NotificationCenterStorage {
+  getItem(key: string): string | null | PromiseLike<string | null>;
+  setItem(key: string, value: string): void | PromiseLike<unknown>;
+  /** Called when the center is empty; without it the center writes an empty list instead. */
+  removeItem?(key: string): void | PromiseLike<unknown>;
+}
+
+/**
+ * One entry as the center stores it: data only. What the store cannot hold (the icon, rich
+ * content, functions, a form's fields and values) the app gives back through `revive`.
+ */
+export interface NotificationCenterStoredEntry {
+  /** The notification's id: the spec's `id`, or the one the controller gave it. */
+  readonly id: string;
+  /** The entry's wall-clock time in milliseconds since the epoch. */
+  readonly time: number;
+  /** The kind the notification ended with; an entry still loading is not stored. */
+  readonly kind: NotificationKind;
+  readonly priority: Priority;
+  readonly title: string;
+  /** The text of the description: its `text`, or the `announcement` of a rich one. */
+  readonly description?: string;
+  /** The description was rich content; `description` holds its announcement. */
+  readonly rich: boolean;
+  /** The spec's `group`; a center's `groupBy` is asked again. */
+  readonly group?: string;
+  /** A link in full; of a command or a form, only what it was and its label. */
+  readonly action?: NavigationAction | { readonly kind: 'command' | 'form'; readonly label: string };
+  /** The spec's `data`; null without it. */
+  readonly data: NotificationData | null;
+  /** The entry counted as unseen. */
+  readonly unseen: boolean;
+}
+
+/** What `revive` gives back to a stored entry: laid over its stored content. */
+export interface NotificationCenterRevived<Slot = never> {
+  readonly description?: Description<Slot>;
+  readonly icon?: Slot;
+  readonly action?: PrimaryAction;
+}
+
+/**
+ * Keeping a center's entries across page loads, in the browser only.
+ *
+ * After every change of its entries the center writes them under `key` (once per microtask, and
+ * only when the written text would differ) as `{"version":1,"entries":[…]}`, newest first; an
+ * empty center removes the key, so `clear()` leaves nothing behind. An entry still loading (an
+ * operation in progress or the kind `loading`) is not stored; a settled one is stored as it ended.
+ * Values typed into a form are never stored. Where there is no `document` (on the server) the
+ * storage is never called. A write that fails (the quota, a blocked storage, a rejected promise)
+ * reports one `callback-error` diagnostic from `center.storage` until a write succeeds again, and
+ * the center goes on in memory.
+ *
+ * The text of the notifications stays in the browser: on a shared computer the next person can
+ * read it. Keep secrets out of notifications that are stored, or use `sessionStorage` to keep them
+ * for the tab only.
+ *
+ * Every open tab writes its own entries under the same key; the last tab to write wins. A version
+ * of the package with an older format does not read entries written by a newer one, so going back
+ * to it loses them. Give a notification loaded from a server its own stable `id`, so a stored copy
+ * and the live one are the same notification.
+ */
+export interface NotificationCenterPersist<Slot = never> {
+  /**
+   * The storage key, used as it is: name it in your app's namespace, such as
+   * `'acme:notifications'`. Two centers with one key write over each other.
+   */
+  readonly key: string;
+  /** Omitted, `globalThis.localStorage`; where reading it throws, the center keeps nothing and reports one `callback-error` from `center.storage`. */
+  readonly storage?: NotificationCenterStorage;
+  /**
+   * Gives a stored entry back what the storage could not keep: called once for each entry coming
+   * back, synchronously. Return the parts to lay over the stored content, `undefined` (or `{}`) to
+   * take the entry as stored (a link works, a command or a form is gone, rich content shows its
+   * announcement), or `null` to drop the entry.
+   */
+  readonly revive?: (stored: NotificationCenterStoredEntry) => NotificationCenterRevived<Slot> | null | undefined;
+}
+
 /** Settings of a center, given to its first `createNotificationCenter` call. */
 export interface NotificationCenterOptions<Slot = never> {
   /**
@@ -68,6 +154,8 @@ export interface NotificationCenterOptions<Slot = never> {
    * the center reports one `callback-error` diagnostic from `center.groupBy`.
    */
   readonly groupBy?: (entry: NotificationCenterEntry<Slot>) => string | null | undefined;
+  /** Keeps the center's entries in the browser's storage under a key of the app; omitted, nothing is stored. */
+  readonly persist?: NotificationCenterPersist<Slot>;
 }
 
 /** A notification added to the center without a toast, such as one loaded from a server. */

@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- `createNotificationCenter` takes a `persist` setting, `{ key, storage?, revive? }`: after every
+  change of its entries the center writes them to `localStorage` (or the `storage` given: anything
+  with `getItem` and `setItem`, such as `sessionStorage` or localforage) under `key`, at most once
+  per microtask and only when the text differs, as `{"version":1,"entries":[…]}`, newest first. An
+  entry is stored as data only (id, time, kind, priority, title, the text of its description, the
+  spec's `group`, a link in full or the kind and label of a command or a form, `data` and whether
+  it is unseen); an entry still loading is not stored, and values typed into a form never are. An
+  empty center removes the key. Without `persist`, and on the server, no storage is touched; a
+  failed write reports one `callback-error` diagnostic from `center.storage` and the center goes on
+  in memory. The types `NotificationCenterPersist`, `NotificationCenterStorage`,
+  `NotificationCenterStoredEntry` and `NotificationCenterRevived` come from
+  `@cloudlet/toast/center`.
 - `show`, `track` and the center's `add` take an optional `data` field: the app's own JSON data
   about the notification (`NotificationData`, exported from the root), such as which record of the
   app it stands for. It is a plain JSON value of at most 4096 characters as `JSON.stringify` writes

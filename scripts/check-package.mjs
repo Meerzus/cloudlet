@@ -226,9 +226,9 @@ const TOAST_RUNTIME = ['CloudletProvider', 'Toaster', 'createCloudlet', 'useClou
 const REACT_PEERS = ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/server'];
 // The adapter and its port: whoever imports only the package root must not load them.
 const AGENT_MODULES = ['dist/agent.js', 'dist/core/agent-port.js'];
-// The notification center's entry, its core module, its client facade, its panel and the panel's
-// backdrop: likewise never loaded by the root.
-const CENTER_MODULES = ['dist/center.js', 'dist/core/center.js', 'dist/center-react.js', 'dist/react/center.js', 'dist/react/center-backdrop.js'];
+// The notification center's entry, its core module, its storage, its client facade, its panel and
+// the panel's backdrop: likewise never loaded by the root.
+const CENTER_MODULES = ['dist/center.js', 'dist/core/center.js', 'dist/core/center-persist.js', 'dist/center-react.js', 'dist/react/center.js', 'dist/react/center-backdrop.js'];
 const CENTER_EXPORTS = ['NotificationCenter', 'createNotificationCenter', 'useNotificationCenter'];
 
 async function checkToast(directory, archive) {
@@ -417,6 +417,27 @@ async function checkToast(directory, archive) {
     assert.equal(centerHtml, '<div><button type="button" aria-expanded="false" aria-haspopup="dialog">Bell</button></div>', 'The center renders no panel on the server');
     stopCenter();
     kept.dispose();
+    // A center that keeps its entries never calls its storage on the server. It looks for a
+    // \`document\` to know it runs in a page, so here the document is absent, as on a real server,
+    // rather than guarded; \`localStorage\` stays guarded.
+    delete globalThis.document;
+    const storageCalls = [];
+    const trap = { getItem: (key) => { storageCalls.push(['getItem', key]); return null; },
+      setItem: (key) => { storageCalls.push(['setItem', key]); }, removeItem: (key) => { storageCalls.push(['removeItem', key]); } };
+    const stored = namespace.createCloudlet();
+    const storedCenter = centerEntry.createNotificationCenter(stored, { persist: { key: 'probe:center', storage: trap } });
+    storedCenter.add({ title: 'Stored', time: 0 });
+    stored.show({ title: 'Live', description: { kind: 'text', text: 'For the center' } });
+    await Promise.resolve();
+    storedCenter.clear();
+    await Promise.resolve();
+    stored.dispose();
+    assert.deepEqual(storageCalls, [], 'The center calls no storage on the server');
+    const local = namespace.createCloudlet();
+    centerEntry.createNotificationCenter(local, { persist: { key: 'probe:local' } }).add({ title: 'Local', time: 0 });
+    await Promise.resolve();
+    local.dispose();
+    Object.defineProperty(globalThis, 'document', { configurable: true, get: fail('document') });
     assert.deepEqual(resourceCalls, [], 'Cloudlet first import, SSR, unmounted lifecycle, the agent read and the center read must not read DOM or allocate timers/listeners');
   `;
   run(directory, 'module', probe);

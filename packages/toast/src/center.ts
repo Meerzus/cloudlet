@@ -13,8 +13,12 @@ export type {
   NotificationCenterEntry,
   NotificationCenterGroup,
   NotificationCenterOptions,
+  NotificationCenterPersist,
+  NotificationCenterRevived,
   NotificationCenterSnapshot,
   NotificationCenterSpec,
+  NotificationCenterStorage,
+  NotificationCenterStoredEntry,
 } from './contracts/center.js';
 export { NotificationCenter, useNotificationCenter } from './center-react.js';
 export type {
@@ -37,7 +41,10 @@ export type {
  * returns the same center with the settings of the first call (so a remount or a hot reload with a
  * new `groupBy` changes nothing), and nothing disconnects it; it lives as long as the controller.
  * Throws a TypeError for a controller this package instance did not create, for settings that are
- * not a plain object or name an unknown field, and for a `groupBy` that is not a function.
+ * not a plain object or name an unknown field, for a `groupBy` that is not a function, and for a
+ * `persist` that is not a plain object with a nonempty `key`, an optional `storage` with `getItem`
+ * and `setItem` functions (and `removeItem`, if given, a function) and an optional `revive`
+ * function.
  */
 export function createNotificationCenter<Slot = never, Signal extends CancellationSignal = CancellationSignal>(
   controller: Omit<CloudletController<Slot, Signal>, 'track'>,

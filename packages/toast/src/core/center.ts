@@ -10,6 +10,7 @@ import type { OperationBinding, RecordState } from './controller.js';
 import { APPLIED, UNCHANGED, getControllerKernel, reject, type ControllerKernel } from './controller.js';
 import { invokeAction, setFormValue } from './actions.js';
 import { validateSpec } from './validation.js';
+import { checkPersist, createStorageWriter, encodeStored, inPage, storedEntry } from './center-persist.js';
 
 // The notification center's side of a controller. Only the `center` entry imports this module, so
 // the root entry and the renderer chunk never carry it. The core keeps one slot for it (`center`
@@ -41,6 +42,12 @@ import { validateSpec } from './validation.js';
 // and a group that leaves or shrinks to one entry forgets it. The center reads its snapshot after
 // every commit, so `groupBy` runs while the commit is delivered rather than in a renderer's read,
 // and a group forgets it was expanded in the commit that shrank it.
+//
+// With `persist`, the center writes its entries to the app's storage after every commit that
+// changed them (`center-persist.ts` holds the format and the writer). What it writes is taken in
+// the commit itself, so the commit of `dispose()`, which closes every record, writes nothing and
+// the entries written last stay. Without `persist`, or where there is no `document`, no storage is
+// ever touched.
 
 const freeze = Object.freeze;
 const EMPTY: readonly never[] = freeze([]);
@@ -54,6 +61,12 @@ const CAPACITY = 100;
 interface Arrival {
   readonly time: number;
   readonly order: number;
+}
+
+/** An entry of the snapshot with the spec's own group, and when it arrived. */
+interface Row {
+  readonly entry: NotificationCenterEntry<unknown>;
+  readonly arrival: Arrival;
 }
 
 // One center per kernel, so a second call on the same controller returns the first center.
@@ -141,11 +154,16 @@ function settings<Slot>(value: unknown): NotificationCenterOptions<Slot> {
     throw new TypeError('options: Expected a plain object');
   }
   const issues: string[] = [];
-  for (const key of Reflect.ownKeys(value)) if (key !== 'groupBy') issues.push(`${String(key)}: Unknown field`);
-  const { groupBy } = value as { readonly groupBy?: unknown };
+  for (const key of Reflect.ownKeys(value)) if (key !== 'groupBy' && key !== 'persist') issues.push(`${String(key)}: Unknown field`);
+  const { groupBy, persist } = value as { readonly groupBy?: unknown; readonly persist?: unknown };
   if (groupBy !== undefined && typeof groupBy !== 'function') issues.push('groupBy: Expected a function');
+  const stored = persist === undefined ? undefined : checkPersist(persist);
+  if (stored) issues.push(...stored.issues);
   if (issues.length) throw new TypeError(issues.join('; '));
-  return groupBy === undefined ? {} : { groupBy: groupBy as NonNullable<NotificationCenterOptions<Slot>['groupBy']> };
+  return {
+    ...(groupBy === undefined ? {} : { groupBy: groupBy as NonNullable<NotificationCenterOptions<Slot>['groupBy']> }),
+    ...(stored?.persist ? { persist: stored.persist as NonNullable<NotificationCenterOptions<Slot>['persist']> } : {}),
+  };
 }
 
 /**
@@ -154,7 +172,7 @@ function settings<Slot>(value: unknown): NotificationCenterOptions<Slot> {
  */
 export function createNotificationCenter<Slot>(controller: object, options?: unknown): NotificationCenterController<Slot> {
   const k = getControllerKernel<Slot>(controller);
-  const { groupBy } = settings<Slot>(options);
+  const { groupBy, persist } = settings<Slot>(options);
   const existing = centers.get(k as ControllerKernel<unknown>);
   if (existing) return existing as NotificationCenterController<Slot>;
 
@@ -167,6 +185,8 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
   let open = false;
   let source: unknown;
   let snapshot: NotificationCenterSnapshot<Slot> = SERVER;
+  // The entries of the last snapshot as the center made them, before `groupBy`, with their arrival.
+  let rows: readonly Row[] = EMPTY;
   // The time of the record `add` is admitting; any other record takes the time it is admitted. The
   // record's admission takes it, so a listener that shows a toast while the add commits does not.
   let stamp: number | undefined;
@@ -277,15 +297,18 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     const next = k.rendererSnapshot;
     if (next === source) return snapshot;
     source = next;
-    const kept: { readonly entry: NotificationCenterEntry<Slot>; readonly arrival: Arrival }[] = [];
+    const kept: { readonly entry: NotificationCenterEntry<Slot>; readonly own: NotificationCenterEntry<Slot>; readonly arrival: Arrival }[] = [];
     for (const record of k.records.values()) {
       const arrival = arrivals.get(record);
-      if (arrival && goesToCenter(record as RecordState<unknown>)) kept.push({ entry: place(entryOf(record, arrival, true)), arrival });
+      if (!arrival || !goesToCenter(record as RecordState<unknown>)) continue;
+      const own = entryOf(record, arrival, true);
+      kept.push({ entry: place(own), own, arrival });
     }
     // A record that has left the Toaster stays in the center whatever its content says now.
     for (const record of k.centerRecords.values()) {
       const arrival = arrivals.get(record)!;
-      kept.push({ entry: place(entryOf(record, arrival, false)), arrival });
+      const own = entryOf(record, arrival, false);
+      kept.push({ entry: place(own), own, arrival });
     }
     kept.sort((a, b) => b.arrival.time - a.arrival.time || b.arrival.order - a.arrival.order);
     const unseen = kept.filter(({ arrival }) => arrival.order > seen).length;
@@ -297,6 +320,7 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     if (snapshot.open !== open || snapshot.unseen !== unseen || !sameEntries || !sameGroups) {
       snapshot = freeze({ open, entries: sameEntries ? snapshot.entries : freeze(list),
         groups: sameGroups ? snapshot.groups : freeze(groups), unseen });
+      if (!sameEntries) rows = kept.map(({ own, arrival }) => ({ entry: own as NotificationCenterEntry<unknown>, arrival }));
     }
     return snapshot;
   };
@@ -469,5 +493,19 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
   inners.set(center, { setOpen, clear, port });
   // Read after every commit: `groupBy` runs and a shrunk group forgets it was expanded there.
   k.subscribe(() => { getSnapshot(); });
+  if (persist && inPage()) {
+    const writer = createStorageWriter(persist.key, persist.storage, (error) => k.failure('callback-error', 'center.storage', error));
+    // What is stored changes with the entries, or with the unseen count: seen only moves forward,
+    // so an entry stops being unseen exactly when the count drops.
+    let written = snapshot;
+    k.subscribe(() => {
+      const next = getSnapshot();
+      if (k.disposed || (next.entries === written.entries && next.unseen === written.unseen)) return;
+      written = next;
+      const taken = rows;
+      const last = seen;
+      writer.schedule(() => encodeStored(taken.flatMap(({ entry, arrival }) => storedEntry(entry, arrival.order > last) ?? [])));
+    });
+  }
   return center;
 }
