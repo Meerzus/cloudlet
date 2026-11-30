@@ -457,7 +457,8 @@
 }
 .cloudlet-center .cloudlet-center-group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cloudlet-center .cloudlet-center-group-count { flex: none; color: var(--cloudlet-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
-.cloudlet-center .cloudlet-center-show-less { flex: none; min-height: 28px; padding: 3px 11px; font-size: .75rem; }
+/* "Show less" is an action pill the size of the group's Clear beside it: 32 px, the smaller text. */
+.cloudlet-host.cloudlet-center .cloudlet-center-show-less { flex: none; font-size: .75rem; }
 /* The text buttons of a group keep the 44 px hit area the other controls have. */
 .cloudlet-center :is(.cloudlet-center-group-title, .cloudlet-center-more)::before {
   content: ""; position: absolute; inset-block: -10px; inset-inline: 0;
