@@ -9,6 +9,7 @@ import { getCenterPort } from '../core/center.js';
 import type { NotificationCenterLabels, NotificationCenterPart, NotificationCenterProps, UseNotificationCenterResult } from '../center-react.js';
 import { content as announcementText, liveRegion } from './announcer.js';
 import { Body, defaultLabels as toasterLabels, glyph, Heading, partClasses, slotRenderer } from './card.js';
+import { attachCenterGestures } from './center-gestures.js';
 import { createCenterMotion, LAG_CARDS, resolveCenterMotion } from './center-motion.js';
 import type { CenterMotion } from './center-motion.js';
 import { focusIfVisible } from './focus.js';
@@ -26,6 +27,9 @@ import type { PartClass } from './card.js';
 // as an inert copy while the others move to their places. Every frame is written through the
 // panel's own CSSOM rules, never a style attribute. A closing panel is inert and hidden from
 // assistive technology at once; it leaves the document when its drawer has left.
+//
+// Two fingers or a finger towards the edge drag the drawer shut; away from the edge on a card they
+// clear it (react/center-gestures.ts). The list scrolls natively.
 //
 // While it is open the panel owns Escape (focus in it, on the hook's button or on the body) and a
 // primary press outside it and the button closes it, letting the press through to the page. Focus
@@ -336,7 +340,11 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
   const exitsRef = useRef<HTMLDivElement>(null);
   const latest = useRef(props);
   const motionRef = useRef<CenterMotion | null>(null);
-  const live = useRef<{ rules: Rules; positions: Map<string, number>; measured: boolean; leaving: Leaving[]; sync: () => void } | null>(null);
+  const live = useRef<{
+    rules: Rules; positions: Map<string, number>; measured: boolean; leaving: Leaving[]; sync: () => void;
+    /** Release speeds (px per second) of swiped cards, for the copies that leave in their place. */
+    flings: Map<string, number>; width: () => number; travel: () => number; cancelSwipe: () => void;
+  } | null>(null);
   useLayoutEffect(() => { latest.current = props; });
 
   useLayoutEffect(() => {
@@ -368,11 +376,16 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       put(rules.get('header', ' .cloudlet-center-header'), 'opacity', header >= 1 ? '' : String(round(header * 1000) / 1000));
     };
     const writeCard = (key: string) => {
+      const x = motion.value(`x:${key}`);
       const y = motion.value(`y:${key}`);
       const scale = motion.value(`s:${key}`);
-      const opacity = motion.value(`o:${key}`);
+      // A card swiped sideways fades with its travel, down to 30 %.
+      const opacity = motion.value(`o:${key}`) * (1 - Math.min(0.7, Math.abs(x) / Math.max(1, width)));
       const style = rules.get(`card${key}`, ` [data-cloudlet-motion-key="${key}"]`);
-      put(style, 'transform', Math.abs(y) < 0.01 && scale === 1 ? '' : `translateY(${round(y)}px) scale(${Math.round(scale * 10000) / 10000})`);
+      const still = Math.abs(x) < 0.01 && Math.abs(y) < 0.01 && scale === 1;
+      put(style, 'transform', still ? '' : Math.abs(x) < 0.01
+        ? `translateY(${round(y)}px) scale(${Math.round(scale * 10000) / 10000})`
+        : `translate(${round(x)}px, ${round(y)}px) scale(${Math.round(scale * 10000) / 10000})`);
       put(style, 'opacity', opacity >= 1 ? '' : String(Math.round(opacity * 1000) / 1000));
       // A card growing in at the top stays over the cards still moving down out of its way.
       put(style, 'z-index', scale !== 1 && !key.startsWith('x') ? '1' : '');
@@ -388,8 +401,11 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       }
       for (const key of cards) writeCard(key);
     };
+    let gestures: ReturnType<typeof attachCenterGestures> | null = null;
     const calm = watchReducedMotion(root, () => latest.current.reducedMotion === true, next => {
       root.dataset.reducedMotion = String(next);
+      // Calm turns the swipes off, a running one too.
+      if (next) gestures?.cancel();
       motion.setReducedMotion(next);
     });
     root.dataset.reducedMotion = String(calm.reduced);
@@ -405,7 +421,18 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     // The first frame: the drawer at its starting place, before anything paints (under reduced
     // motion it stays in place and fades instead).
     if (!calm.reduced) writeDrawer();
+    const flings = new Map<string, number>();
+    gestures = attachCenterGestures(root, {
+      motion, width: () => width, travel: () => constants.travel,
+      edge: () => latest.current.side === 'left' ? -1 : 1,
+      open: () => latest.current.center.getSnapshot().open,
+      port: port(latest.current.center),
+      handleOf: key => latest.current.center.getSnapshot().entries.find(entry => motionKey(entry.handle) === key)?.handle ?? null,
+      fling: (key, velocity) => { if (velocity === null) flings.delete(key); else flings.set(key, velocity); },
+      now: () => view.performance.now(),
+    });
     const state = {
+      flings, width: () => width, travel: () => constants.travel, cancelSwipe: () => gestures?.cancel(),
       rules, positions: new Map<string, number>(), measured: false, leaving: [] as Leaving[],
       sync: () => {
         const next = latest.current.motion?.overrides;
@@ -425,6 +452,8 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     if (stackRef.current) observer?.observe(stackRef.current);
     return () => {
       observer?.disconnect();
+      gestures?.dispose();
+      gestures = null;
       calm.dispose();
       motion.dispose();
       motionRef.current = null;
@@ -439,6 +468,8 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
   const { open, onClosed } = props;
   useLayoutEffect(() => {
     rootRef.current?.toggleAttribute('inert', !open);
+    // Closed from elsewhere under a finger: the finger lets go of nothing.
+    if (!open) live.current?.cancelSwipe();
     motionRef.current?.setOpen(open, open ? undefined : onClosed);
   }, [open, onClosed, rootRef]);
 
@@ -453,7 +484,12 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       // Still in the document: StrictMode's simulated unmount, not a card that left.
       if (leaving.item.isConnected || !exits) continue;
       const key = `x${leaving.key}`;
-      const from = { y: motion.value(`y:${leaving.key}`), scale: motion.value(`s:${leaving.key}`), opacity: motion.value(`o:${leaving.key}`) };
+      const from = { x: motion.value(`x:${leaving.key}`), y: motion.value(`y:${leaving.key}`), scale: motion.value(`s:${leaving.key}`), opacity: motion.value(`o:${leaving.key}`) };
+      // A swiped card flies on away from the edge, past the column, with the speed it was let go with.
+      const velocity = state.flings.get(leaving.key);
+      state.flings.delete(leaving.key);
+      const fling = velocity === undefined || !from.x ? undefined
+        : { to: Math.sign(from.x) * (state.width() + state.travel()), velocity };
       motion.forget(leaving.key);
       state.rules.drop(`card${leaving.key}`);
       leaving.copy.setAttribute('data-cloudlet-motion-key', key);
@@ -466,7 +502,7 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         leaving.copy.remove();
         motion.forget(key);
         state.rules.drop(`card${key}`);
-      });
+      }, fling);
     }
     const next = places(listRef.current);
     if (state.measured) {

@@ -686,3 +686,252 @@ describe('NotificationCenter motion', () => {
   });
 });
 let stubbed: { restore(): void } | undefined;
+
+describe('NotificationCenter gestures', () => {
+  const root = () => document.querySelector<HTMLElement>('[data-cloudlet-center]');
+  const heading = () => root()!.querySelector<HTMLElement>('.cloudlet-center-heading')!;
+  function rules(): Record<string, string> {
+    const sheet = document.querySelector<HTMLStyleElement>('style[data-cloudlet-center-motion]')?.sheet;
+    const result: Record<string, string> = {};
+    for (const rule of sheet?.cssRules ?? []) {
+      const style = rule as CSSStyleRule;
+      result[style.selectorText.replace(/^#cloudlet-center-\d+\s*/u, '') || ':root'] = style.style.cssText;
+    }
+    return result;
+  }
+  /** The drawer's lead card offset (px, signed: + towards the right). */
+  const offset = () => Number(/translate: (-?[\d.]+)px/u.exec(rules()['[data-cloudlet-lag="0"]'] ?? '')?.[1] ?? 0);
+  const keyOf = (card: Element) => card.getAttribute('data-cloudlet-motion-key')!;
+  const cardRule = (key: string) => rules()[`[data-cloudlet-motion-key="${key}"]`] ?? '';
+  /** The sideways offset a card's rule writes (0 without one). */
+  const cardX = (key: string) => Number(/translate\((-?[\d.]+)px/u.exec(cardRule(key))?.[1] ?? 0);
+  const step = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  let stamp = 0;
+  /** One trackpad wheel event, 16 ms after the previous one. Fingers moving right send negative deltaX. */
+  function wheel(target: Element, deltaX: number, deltaY = 0) {
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaX, deltaY });
+    Object.defineProperty(event, 'timeStamp', { value: stamp += 16 });
+    act(() => { target.dispatchEvent(event); });
+    return event;
+  }
+  const stream = (target: Element, deltaX: number, count: number) => Array.from({ length: count }, () => wheel(target, deltaX));
+  /** Pointer events as jsdom lacks PointerEvent: pointerId, isPrimary and timeStamp on a MouseEvent. */
+  function pointer(type: string, target: EventTarget, x: number, at = (stamp += 16)) {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX: x, clientY: 0, button: 0, detail: 1 });
+    Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true }, timeStamp: { value: at } });
+    act(() => { target.dispatchEvent(event); });
+    return event;
+  }
+  const captures = new Set<number>();
+  function opened(props: Omit<NotificationCenterProps, 'center'> = {}) {
+    const { controller, center, events } = setup();
+    act(() => {
+      controller.show({ id: 'a', title: 'First', description: text('One') });
+      controller.show({ id: 'b', title: 'Second', description: text('Two') });
+    });
+    render(<App center={center} {...props} />);
+    act(() => { center.open(); });
+    return { controller, center, events };
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+    captures.clear();
+    // jsdom has no pointer capture.
+    HTMLElement.prototype.setPointerCapture = (id: number) => { captures.add(id); };
+    HTMLElement.prototype.hasPointerCapture = (id: number) => captures.has(id);
+    HTMLElement.prototype.releasePointerCapture = (id: number) => { captures.delete(id); };
+  });
+  afterEach(() => {
+    const prototype = HTMLElement.prototype as Partial<HTMLElement>;
+    delete prototype.setPointerCapture;
+    delete prototype.hasPointerCapture;
+    delete prototype.releasePointerCapture;
+  });
+
+  it('drags the drawer towards its edge with two fingers: short of the threshold it springs back, past it it closes', async () => {
+    const { center } = opened();
+    await step(1000);
+    // Slow travel (3 px per frame): the first 8 px decide the axis, then the drawer follows the fingers.
+    const slow = stream(heading(), -3, 12);
+    expect(slow.every((event) => event.defaultPrevented)).toBe(true);
+    expect(offset()).toBe(36);
+    expect(root()).toHaveAttribute('data-dragging', 'x');
+    // Let go (the stream goes idle): back open on the position spring.
+    await step(160);
+    expect(root()).not.toHaveAttribute('data-dragging');
+    await step(1000);
+    expect(offset()).toBe(0);
+    expect(center.getSnapshot().open).toBe(true);
+
+    // Past 30 % of the column (352 px) the drawer closes as the person, while the fingers still move.
+    stream(heading(), -3, 35);
+    expect(center.getSnapshot().open).toBe(true);
+    wheel(heading(), -3);
+    expect(center.getSnapshot().open).toBe(false);
+    expect(root()).toHaveAttribute('inert');
+    // The momentum that follows is swallowed, now over the page under the inert panel too, and opens nothing.
+    expect([wheel(heading(), -3), wheel(document.body, -2), wheel(document.body, -1)].every((event) => event.defaultPrevented)).toBe(true);
+    await step(48);
+    expect(offset()).toBeGreaterThan(108);
+    await step(1000);
+    expect(root()).toBeNull();
+    expect(center.getSnapshot().open).toBe(false);
+    // Once that stream is over, the page's own wheel events are its own again.
+    expect(wheel(document.body, -30).defaultPrevented).toBe(false);
+  });
+
+  it('clears a card swiped away from the edge: it follows and fades, then flies on while the others move up', async () => {
+    const { center, events } = opened();
+    await step(1000);
+    const [second, first] = cards();
+    const key = keyOf(second!);
+    const body = within(second!).getByText('Two');
+    stream(body, 3, 12);
+    expect(cardX(key)).toBe(-36);
+    expect(cardRule(key)).toMatch(/opacity: 0\.8\d/u);
+    expect(offset()).toBe(0);
+    await step(160);
+    await step(1000);
+    expect(cardRule(key)).toBe('');
+    expect(titles()).toEqual(['Second', 'First']);
+
+    // Past 30 % of the card's width it is cleared as the person, with reason swipe.
+    stream(body, 3, 36);
+    expect(titles()).toEqual(['First']);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'closed', reason: 'swipe', source: 'user' }));
+    expect(center.getSnapshot().open).toBe(true);
+    const copy = root()!.querySelector('.cloudlet-center-exits')!.firstElementChild!;
+    expect(copy).toHaveTextContent('Second');
+    const copyKey = keyOf(copy);
+    const release = cardX(copyKey);
+    expect(release).toBe(-108);
+    expect(cardX(keyOf(first!))).toBe(0);
+    await step(48);
+    // The copy keeps flying away from the edge from where it was let go.
+    expect(cardX(copyKey)).toBeLessThan(release);
+    // The rest of the stream is swallowed: the card that moved under the fingers stays.
+    expect(stream(within(cards()[0]!).getByText('One'), 3, 10).every((event) => event.defaultPrevented)).toBe(true);
+    expect(titles()).toEqual(['First']);
+    expect(cardX(keyOf(cards()[0]!))).toBe(0);
+    await step(1000);
+    expect(root()!.querySelector('.cloudlet-center-exits')!.children).toHaveLength(0);
+  });
+
+  it('moves nothing away from the edge outside a card, yet keeps sideways streams from the browser; vertical scrolling stays native', async () => {
+    const { center } = opened();
+    await step(1000);
+    expect(stream(heading(), 3, 12).every((event) => event.defaultPrevented)).toBe(true);
+    expect(offset()).toBe(0);
+    expect(cards().map((card) => cardRule(keyOf(card)))).toEqual(['', '']);
+    await step(200);
+    // A vertical stream over the list scrolls it; its events go on to the browser.
+    const body = within(cards()[0]!).getByText('Two');
+    expect([wheel(body, 0, 40), wheel(body, 0, 40), wheel(body, 1, 40)].map((event) => event.defaultPrevented)).toEqual([false, false, false]);
+    expect(offset()).toBe(0);
+    await step(200);
+    // The page outside the panel is not the center's.
+    expect([wheel(document.body, -40), wheel(document.body, -40)].map((event) => event.defaultPrevented)).toEqual([false, false]);
+    expect(center.getSnapshot().open).toBe(true);
+  });
+
+  it('follows a finger: the drawer towards the edge, a card away from it; buttons start nothing and the click after a drag is suppressed', async () => {
+    const { center, events } = opened();
+    await step(1000);
+    pointer('pointerdown', heading(), 100);
+    expect(pointer('pointermove', heading(), 106).defaultPrevented).toBe(false);
+    expect(pointer('pointermove', heading(), 160, stamp += 300).defaultPrevented).toBe(true);
+    expect(captures.has(1)).toBe(true);
+    expect(offset()).toBe(60);
+    pointer('pointerup', heading(), 160, stamp += 200);
+    expect(captures.size).toBe(0);
+    const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+    act(() => { heading().dispatchEvent(click); });
+    expect(click.defaultPrevented).toBe(true);
+    await step(1000);
+    expect(offset()).toBe(0);
+    expect(center.getSnapshot().open).toBe(true);
+
+    // The clear button (any control) starts no swipe.
+    const clear = within(cards()[0]!).getByRole('button', { name: 'Clear notification' });
+    pointer('pointerdown', clear, 300);
+    pointer('pointermove', clear, 200);
+    pointer('pointerup', clear, 200);
+    expect(cards().map((card) => cardX(keyOf(card)))).toEqual([0, 0]);
+    expect(titles()).toEqual(['Second', 'First']);
+
+    // A card dragged away from the edge past the threshold is cleared.
+    const body = within(cards()[0]!).getByText('Two');
+    pointer('pointerdown', body, 300);
+    pointer('pointermove', body, 280, stamp += 200);
+    pointer('pointermove', body, 180, stamp += 200);
+    expect(cardX(keyOf(cards()[0]!))).toBe(-120);
+    pointer('pointerup', body, 180, stamp += 200);
+    expect(titles()).toEqual(['First']);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'closed', reason: 'swipe', source: 'user' }));
+
+    // A flick towards the edge closes the drawer, which goes on with the finger's speed.
+    pointer('pointerdown', heading(), 100);
+    pointer('pointermove', heading(), 130);
+    pointer('pointermove', heading(), 180);
+    pointer('pointerup', heading(), 180);
+    expect(center.getSnapshot().open).toBe(false);
+    await step(16);
+    expect(offset()).toBeGreaterThan(80);
+  });
+
+  it('lets go of nothing when the center closes under a finger', async () => {
+    const { center } = opened();
+    await step(1000);
+    pointer('pointerdown', heading(), 100);
+    pointer('pointermove', heading(), 140, stamp += 300);
+    expect(offset()).toBe(40);
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(center.getSnapshot().open).toBe(false);
+    expect(captures.size).toBe(0);
+    pointer('pointermove', heading(), 100, stamp += 300);
+    pointer('pointerup', heading(), 100, stamp += 300);
+    await step(1000);
+    expect(center.getSnapshot().open).toBe(false);
+    expect(root()).toBeNull();
+  });
+
+  it('counts directions from the physical edge: side="left" in RTL closes leftwards and clears rightwards', async () => {
+    const { center, events } = opened({ side: 'left', dir: 'rtl' });
+    await step(1000);
+    // Away from the left edge (fingers moving right) on a card: the card follows and is cleared.
+    const body = within(cards()[0]!).getByText('Two');
+    const key = keyOf(cards()[0]!);
+    stream(body, -3, 12);
+    expect(cardX(key)).toBe(36);
+    stream(body, -3, 24);
+    expect(titles()).toEqual(['First']);
+    expect(events).toContainEqual(expect.objectContaining({ type: 'closed', reason: 'swipe', source: 'user' }));
+    await step(1000);
+    // Towards the left edge (fingers moving left) anywhere: the drawer follows and closes.
+    stream(heading(), 3, 12);
+    expect(offset()).toBe(-36);
+    expect(center.getSnapshot().open).toBe(true);
+    stream(heading(), 3, 24);
+    expect(center.getSnapshot().open).toBe(false);
+  });
+
+  it('turns the swipes off under reduced motion; the buttons stay', async () => {
+    const { center } = opened({ reducedMotion: true });
+    await step(200);
+    expect(stream(heading(), -3, 40).every((event) => event.defaultPrevented)).toBe(true);
+    expect(center.getSnapshot().open).toBe(true);
+    await step(200);
+    const body = within(cards()[0]!).getByText('Two');
+    stream(body, 3, 40);
+    pointer('pointerdown', body, 300);
+    pointer('pointermove', body, 100);
+    pointer('pointerup', body, 100);
+    expect(titles()).toEqual(['Second', 'First']);
+    expect(Object.values(rules()).filter((rule) => /translate/u.test(rule))).toEqual([]);
+    fireEvent.click(within(cards()[0]!).getByRole('button', { name: 'Clear notification' }));
+    expect(titles()).toEqual(['First']);
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Close notifications' }));
+    expect(center.getSnapshot().open).toBe(false);
+  });
+});

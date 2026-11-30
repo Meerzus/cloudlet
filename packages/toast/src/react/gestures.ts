@@ -39,13 +39,19 @@ export interface SwipeSession {
   readonly end: (offset: number, velocity: number) => void;
   /** Lost capture, a second pointer, orientation change or an external cancel. */
   readonly cancel: () => void;
+  /**
+   * Whether a release now would commit; a trackpad stream ends as soon as it does. Without it the
+   * stream commits past `MOTION.swipe` of the root's width in either direction.
+   */
+  readonly decide?: (offset: number, velocity: number) => boolean;
 }
 
 /** What may start from one pointerdown or wheel stream; `release` ends the intent window. */
 export interface SwipeCandidate {
   readonly x: boolean;
   readonly y: boolean;
-  readonly start: (axis: SwipeAxis) => SwipeSession | null;
+  /** `direction` is the sign of the travel that decided the axis (+1 right or down). */
+  readonly start: (axis: SwipeAxis, direction: 1 | -1) => SwipeSession | null;
   readonly release: () => void;
 }
 
@@ -58,6 +64,13 @@ interface SwipeOptions {
    * even where no swipe can start (an end of the slider, reduced motion, outside the slides).
    */
   readonly claimsWheel?: (target: Element) => boolean;
+  /**
+   * A wheel stream that started over the root stays the root's until it goes idle, wherever the
+   * pointer is now: the rest of a committed swipe is swallowed even when the root has left the hit
+   * test (the notification center's panel turns inert as a swipe closes it). Streams still start
+   * only over the root.
+   */
+  readonly holdsStream?: boolean;
   readonly now: () => number;
 }
 
@@ -191,7 +204,8 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
       if (Math.max(horizontal, vertical) < swipe.intent) return;
       // The first directional intent wins; an axis the target does not own stays native.
       const axis: SwipeAxis = horizontal > vertical ? 'x' : 'y';
-      const session = gesture.candidate[axis] ? gesture.candidate.start(axis) : null;
+      const travel = axis === 'x' ? gesture.x : gesture.y;
+      const session = gesture.candidate[axis] ? gesture.candidate.start(axis, travel < 0 ? -1 : 1) : null;
       if (!session || current !== gesture) { cancel(); return; }
       gesture.session = session;
       gesture.axis = axis;
@@ -236,6 +250,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
   const scroll = (event: WheelEvent) => {
     // Pinch zoom (ctrl+wheel) and a running pointer swipe stay untouched.
     if (disposed || current || event.ctrlKey) return;
+    if (options.holdsStream && !wheel && !(event.target instanceof view.Node && root.contains(event.target))) return;
     // Pixel deltas are viewport px; lines and pages are counted in the host's own CSS px.
     const zoom = wheel?.zoom ?? cssZoom(root);
     const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? root.clientWidth || 1 : 1 / zoom;
@@ -278,7 +293,8 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
         stream.axis = horizontal > vertical ? 'x' : 'y';
         const target = event.target;
         const candidate = stream.axis === 'x' && target instanceof view.Element ? options.begin(target, 'wheel') : null;
-        const session = candidate?.x ? candidate.start('x') : null;
+        // Fingers moving left scroll right (positive deltaX): the travel is the opposite of the deltas.
+        const session = candidate?.x ? candidate.start('x', stream.travelX > 0 ? -1 : 1) : null;
         if (candidate && !session) candidate.release();
         if (session) {
           stream.candidate = candidate;
@@ -305,7 +321,10 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     stream.session.move(stream.offset);
     // A trackpad swipe commits as soon as its release would: macOS momentum keeps
     // sending wheel events for a second or more, which otherwise holds the preview in place.
-    if (decideRelease(stream.offset, stream.velocity, root.clientWidth || 0, { negative: true, positive: true })) {
+    const commits = stream.session.decide
+      ? stream.session.decide(stream.offset, stream.velocity)
+      : decideRelease(stream.offset, stream.velocity, root.clientWidth || 0, { negative: true, positive: true }) !== 0;
+    if (commits) {
       const session = stream.session;
       stream.session = null;
       stream.spent = true;
@@ -325,7 +344,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     [root, 'click', click as EventListener, true],
     [root, 'dragstart', native, false],
     [root, 'selectstart', native, false],
-    [root, 'wheel', scroll as EventListener, false],
+    [options.holdsStream ? view : root, 'wheel', scroll as EventListener, false],
     [view, 'orientationchange', cancel, false],
   ];
   if (view.screen?.orientation) listeners.push([view.screen.orientation, 'change', cancel, false]);

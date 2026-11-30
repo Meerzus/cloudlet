@@ -99,6 +99,19 @@
   ancestor still win) and `nonce` for the panel's own `<style>`, whose CSSOM rules carry every
   frame (no style attribute). Under reduced motion, set live by any of the three, the drawer and the
   list do not move: the panel and the cards fade for 80 ms and the progress spinner stands still.
+- The notification center follows the fingers. Two fingers on a trackpad, or a finger, moving
+  towards the drawer's edge anywhere on its column drag the drawer with them (it resists outwards
+  past open); let go past 30 % of the column's width, or with a flick, it closes as the person and
+  keeps the speed it was let go with, short of that it springs back open with that speed. Moving
+  away from the edge on a card drags the card, which fades as it goes; past the same threshold it is
+  cleared as the person with reason `swipe` and flies on while the others move up, short of it the
+  card springs back. The thresholds, the 140 ms pause that ends a trackpad swipe and the 400 ms lock
+  on its momentum are the Toaster's. The list and the page outside the panel scroll vertically as
+  before; a sideways trackpad stream over the panel never reaches the browser's back and forward
+  swipe, and the momentum of a swipe that closed or cleared is swallowed to its end. Buttons and
+  fields start no swipe, the click after a drag is suppressed, sides count from the physical edge
+  (also in RTL), and reduced motion turns the swipes off while the buttons stay. The Toaster's
+  swipes do not change.
 
 ## 1.4.1 — 2026-11-29
 

@@ -222,6 +222,38 @@ describe('the notification center list motion', () => {
     expect(calmGone).toHaveBeenCalledTimes(1);
   });
 
+  it('lets a finger move a card sideways and gives it back on the reflow spring with the release speed', () => {
+    const { motion, step, settle } = harness();
+    motion.dragCard('a', -60);
+    expect(motion.value('x:a')).toBe(-60);
+    // Released while still moving away: the speed carries it a little further before it comes back.
+    motion.releaseCard('a', -800);
+    step(16);
+    expect(motion.value('x:a')).toBeLessThan(-60);
+    settle();
+    expect(motion.value('x:a')).toBe(0);
+    motion.dragCard('a', Number.NaN);
+    expect(motion.value('x:a')).toBe(0);
+  });
+
+  it('flies a swiped card on from where it was let go with its speed, fading, and reports when it is gone', () => {
+    const { motion, step, settle } = harness();
+    const gone = vi.fn();
+    motion.exit('x1', { x: -120, y: 0, scale: 1, opacity: 1 }, gone, { to: -408, velocity: -1500 });
+    expect(motion.value('x:x1')).toBe(-120);
+    const path = [-120];
+    for (let frame = 0; frame < 6; frame++) { step(16); path.push(motion.value('x:x1')); }
+    // Always away from the edge, without a stop at the start, and it does not shrink.
+    for (let index = 1; index < path.length; index++) expect(path[index]).toBeLessThan(path[index - 1]!);
+    expect(path[1]! - path[0]!).toBeLessThan(-15);
+    expect(motion.value('s:x1')).toBe(1);
+    expect(motion.value('o:x1')).toBeLessThan(1);
+    settle();
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(motion.value('x:x1')).toBe(-408);
+    expect(motion.value('o:x1')).toBe(0);
+  });
+
   it('jumps the list into place under reduced motion and fades arrivals', () => {
     const { motion, step } = harness({ reducedMotion: true });
     motion.shift('c', 80);

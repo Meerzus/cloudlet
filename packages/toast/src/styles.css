@@ -280,7 +280,7 @@
 .cloudlet-center[data-side="left"] .cloudlet-center-tone { right: auto; left: 0; background: linear-gradient(to right, color-mix(in oklab, var(--cloudlet-background) 45%, transparent), transparent); }
 .cloudlet-center .cloudlet-center-column {
   position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; pointer-events: auto;
-  padding-top: var(--cloudlet-safe-top);
+  padding-top: var(--cloudlet-safe-top); touch-action: pan-y;
 }
 .cloudlet-center[data-side="right"] .cloudlet-center-column { padding-right: var(--cloudlet-safe-right); }
 .cloudlet-center[data-side="left"] .cloudlet-center-column { padding-left: var(--cloudlet-safe-left); }
@@ -291,10 +291,20 @@
 .cloudlet-host.cloudlet-center .cloudlet-close { position: relative; top: auto; inset-inline-end: auto; flex: none; }
 .cloudlet-center .cloudlet-center-scroll {
   flex: 1; min-height: 0; overflow-y: auto; overflow-x: clip; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
+  pointer-events: none;
+}
+/*
+ * A card swiped away from the edge, and the copy flying off for it, are not cut at the column's inner
+ * edge: the scroll box reaches a column's width further into the page and lets the pointer through
+ * there; the stack inside it catches the pointer as the column did.
+ */
+.cloudlet-center[data-side="right"] .cloudlet-center-scroll { margin-left: calc(-1 * var(--cloudlet-center-width)); padding-left: var(--cloudlet-center-width); }
+.cloudlet-center[data-side="left"] .cloudlet-center-scroll { margin-right: calc(-1 * var(--cloudlet-center-width)); padding-right: var(--cloudlet-center-width); }
+/* The list's places are measured from this box; copies of cleared cards leave over it, outside the list. */
+.cloudlet-center .cloudlet-center-stack {
+  position: relative; pointer-events: auto;
   padding-block: 4px calc(12px + var(--cloudlet-safe-bottom)); padding-inline: 12px;
 }
-/* The list's places are measured from this box; copies of cleared cards leave over it, outside the list. */
-.cloudlet-center .cloudlet-center-stack { position: relative; }
 .cloudlet-center .cloudlet-center-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .cloudlet-center .cloudlet-center-exits { position: absolute; inset: 0; pointer-events: none; }
 .cloudlet-center .cloudlet-center-exits > .cloudlet-card { position: absolute; margin: 0; }

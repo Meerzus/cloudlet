@@ -83,11 +83,12 @@ interface ChannelState {
 
 /**
  * Channels: `p` (drawer position in thousandths), `fade` (the panel's opacity, reduced motion only)
- * and per card `y:<key>` (offset from its layout place, px), `s:<key>` (scale), `o:<key>` (opacity).
+ * and per card `x:<key>` (sideways offset under a finger, px), `y:<key>` (offset from its layout
+ * place, px), `s:<key>` (scale), `o:<key>` (opacity).
  */
-const resting = (key: string) => key === 'p' ? 0 : key.startsWith('y:') ? 0 : 1;
+const resting = (key: string) => key === 'p' || key.startsWith('x:') || key.startsWith('y:') ? 0 : 1;
 /** Spatial channels jump under reduced motion; opacity channels fade for `reduced` ms. */
-const spatial = (key: string) => key === 'p' || key.startsWith('y:') || key.startsWith('s:');
+const spatial = (key: string) => key === 'p' || key.startsWith('x:') || key.startsWith('y:') || key.startsWith('s:');
 
 interface CenterMotionOptions {
   readonly now: () => number;
@@ -268,22 +269,44 @@ export function createCenterMotion(options: CenterMotionOptions) {
         to(`y:${key}`, 0, m.reflow, time);
       });
     },
-    /** Starts a leaving card (its inert copy) from a card's current look, then fades and shrinks it. */
-    exit(key: string, from: { y: number; scale: number; opacity: number }, done: () => void) {
+    /**
+     * Starts a leaving card (its inert copy) from a card's current look, then fades and shrinks it.
+     * A swiped card (`fling`) instead keeps flying sideways to `fling.to` px from where the finger let
+     * it go, with the release speed (px per second), and fades.
+     */
+    exit(key: string, from: { x?: number; y: number; scale: number; opacity: number }, done: () => void,
+      fling?: { readonly to: number; readonly velocity: number }) {
       request(time => {
-        jump(`y:${key}`, from.y); jump(`s:${key}`, from.scale); jump(`o:${key}`, from.opacity);
+        jump(`x:${key}`, from.x ?? 0); jump(`y:${key}`, from.y); jump(`s:${key}`, from.scale); jump(`o:${key}`, from.opacity);
         // Calm: the copy only fades where it stands.
-        if (!reduced) {
+        if (!reduced && fling) {
+          channel(`x:${key}`).velocity = Number.isFinite(fling.velocity) ? fling.velocity : 0;
+          to(`x:${key}`, fling.to, m.reflow, time);
+          to(`y:${key}`, 0, m.reflow, time);
+        } else if (!reduced) {
+          to(`x:${key}`, 0, m.reflow, time);
           to(`y:${key}`, 0, m.reflow, time);
           to(`s:${key}`, m.enter.scale, exitSpring(), time);
         }
         to(`o:${key}`, 0, exitSpring(), time);
-        after(`exit:${key}`, [`y:${key}`, `s:${key}`, `o:${key}`], done);
+        after(`exit:${key}`, [`x:${key}`, `y:${key}`, `s:${key}`, `o:${key}`], done);
+      });
+    },
+    /** A finger moves a card sideways to `x` px. */
+    dragCard(key: string, x: number) {
+      request(() => { if (Number.isFinite(x)) jump(`x:${key}`, x); });
+    },
+    /** The finger lets a card go short of clearing it: back to its place with its speed (px per second). */
+    releaseCard(key: string, velocity: number) {
+      request(time => {
+        const state = channel(`x:${key}`);
+        state.velocity = Number.isFinite(velocity) ? velocity : 0;
+        to(`x:${key}`, 0, m.reflow, time);
       });
     },
     /** Drops a card's channels (it left the list, or its copy finished leaving). */
     forget(key: string) {
-      for (const prefix of ['y:', 's:', 'o:']) channels.delete(prefix + key);
+      for (const prefix of ['x:', 'y:', 's:', 'o:']) channels.delete(prefix + key);
       groups.delete(`exit:${key}`);
     },
     setReducedMotion(next: boolean) {
