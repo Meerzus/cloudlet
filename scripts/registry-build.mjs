@@ -20,7 +20,7 @@ const validateItem = ajv.getSchema('https://ui.shadcn.com/schema/registry-item.j
 const source = await readJSON('registry/registry.json');
 const candidate = await readJSON('packages/toast/package.json');
 assert(validateCatalog(source), JSON.stringify(validateCatalog.errors));
-assert.deepEqual(source.items.map((entry) => entry.name), ['toaster', 'color-picker', 'color-palette', 'onboarding']);
+assert.deepEqual(source.items.map((entry) => entry.name), ['toaster', 'color-picker', 'color-palette', 'onboarding', 'notification-center']);
 assert.deepEqual(source.items[0].dependencies, [`${candidate.name}@${candidate.version}`]);
 assert.equal(source.items[1].dependencies, undefined);
 // The palette brings the picker through the @cloudlet namespace (the shadcn directory), no npm dependencies.
@@ -29,6 +29,9 @@ assert.deepEqual(source.items[2].registryDependencies, ['@cloudlet/color-picker'
 // The tour: source files only, no npm or registry dependencies.
 assert.equal(source.items[3].dependencies, undefined);
 assert.equal(source.items[3].registryDependencies, undefined);
+// The notification center's wrapper: the same package and version as the Toaster's, no registry dependencies.
+assert.deepEqual(source.items[4].dependencies, [`${candidate.name}@${candidate.version}`]);
+assert.equal(source.items[4].registryDependencies, undefined);
 const result = spawnSync(process.execPath, [resolve(root, 'registry/tooling/node_modules/shadcn/dist/index.js'), 'build', 'registry/registry.json', '--output', 'registry/r'], { cwd: root, stdio: 'inherit' });
 assert.equal(result.status, 0, 'shadcn build failed');
 const item = await readJSON('registry/r/toaster.json');
@@ -112,15 +115,32 @@ for (const file of ['onboarding.tsx', 'geometry.ts', 'spring-channel.ts', 'stora
 }
 assert(onboarding.files.every((file) => !/color-picker/.test(importsOf(file).join(' '))));
 assert(onboardingFile('onboarding.css').content.includes('var(--ring'));
+// The notification center's wrapper and its stylesheet. The wrapper may import React (types only), the
+// package's center entry, the package's styles and its own CSS: never the root entry's controller, the
+// Toaster's wrapper or @cloudlet/agent.
+const center = await readJSON('registry/r/notification-center.json');
+assert(validateItem(center), JSON.stringify(validateItem.errors));
+assert.deepEqual(center.files.map((file) => [file.path.split('/').pop(), file.type]), [['notification-center.tsx', 'registry:ui'], ['notification-center.css', 'registry:ui']]);
+assert.deepEqual(center.dependencies, [`${candidate.name}@${candidate.version}`]);
+assert.equal(center.registryDependencies, undefined);
+const centerWrapper = center.files[0];
+assert(centerWrapper.content.startsWith("'use client';"));
+assert(centerWrapper.content.includes("import '@cloudlet/toast/styles.css';"));
+assert(centerWrapper.content.includes("import './notification-center.css';"));
+assert(!/createCloudlet|packages\/toast|src\//.test(centerWrapper.content));
+assertImports(centerWrapper, ['react', '@cloudlet/toast/center', '@cloudlet/toast/styles.css', './notification-center.css']);
+for (const file of center.files) assert(file.content === (await readFile(resolve(root, file.path), 'utf8')), `${file.path} differs from the site's file`);
+assert(center.files[1].content.includes('var(--ring'));
+assert(center.files[1].content.includes('var(--popover'));
 // The catalog lists items without their source: the CLI reads `content` from `/r/<item>.json`, and the
 // shadcn registry index rejects a catalog whose files carry `content`.
-const catalog = { ...source, items: [item, picker, palette, onboarding].map((entry) => ({ ...entry, files: entry.files.map(({ content, ...file }) => file) })) };
+const catalog = { ...source, items: [item, picker, palette, onboarding, center].map((entry) => ({ ...entry, files: entry.files.map(({ content, ...file }) => file) })) };
 assert(validateCatalog(catalog), JSON.stringify(validateCatalog.errors));
 assert(catalog.items.every((entry) => entry.files.every((file) => !('content' in file))));
 await writeFile(resolve(root, 'registry/r/registry.json'), JSON.stringify(catalog, null, 2) + '\n');
 // The site serves the built catalog at `/r/*.json`; tests/unit/site-registry.test.ts keeps the copies equal.
 await mkdir(resolve(root, 'apps/site/public/r'), { recursive: true });
-for (const name of ['registry.json', 'toaster.json', 'color-picker.json', 'color-palette.json', 'onboarding.json']) await copyFile(resolve(root, `registry/r/${name}`), resolve(root, `apps/site/public/r/${name}`));
+for (const name of ['registry.json', 'toaster.json', 'color-picker.json', 'color-palette.json', 'onboarding.json', 'notification-center.json']) await copyFile(resolve(root, `registry/r/${name}`), resolve(root, `apps/site/public/r/${name}`));
 const evidence = {
   date: '2026-10-16',
   shadcn: (await readJSON('registry/tooling/node_modules/shadcn/package.json')).version,
@@ -129,7 +149,7 @@ const evidence = {
     `https://ui.shadcn.com/schema/${name}.json`,
     createHash('sha256').update(await readFile(resolve(root, `registry/schema/${name}.json`))).digest('hex'),
   ]))),
-  checks: { officialCatalogSchema: 'passed', officialItemSchema: 'passed', shadcnBuild: 'passed', clientDirective: 'passed', publicRuntimeOnly: 'passed', explicitCssImports: 'passed', colorPickerFiles: 'passed', colorPickerImports: 'passed', colorPaletteFiles: 'passed', colorPaletteImports: 'passed', colorPickerAdapterImports: 'passed', colorPaletteAdapterImports: 'passed', onboardingFiles: 'passed', onboardingImports: 'passed', onboardingAdapterImports: 'passed', onboardingChecklistImports: 'passed', onboardingChecklistAdapterImports: 'passed', noAgentPackageImports: 'passed' },
+  checks: { officialCatalogSchema: 'passed', officialItemSchema: 'passed', shadcnBuild: 'passed', clientDirective: 'passed', publicRuntimeOnly: 'passed', explicitCssImports: 'passed', colorPickerFiles: 'passed', colorPickerImports: 'passed', colorPaletteFiles: 'passed', colorPaletteImports: 'passed', colorPickerAdapterImports: 'passed', colorPaletteAdapterImports: 'passed', onboardingFiles: 'passed', onboardingImports: 'passed', onboardingAdapterImports: 'passed', onboardingChecklistImports: 'passed', onboardingChecklistAdapterImports: 'passed', notificationCenterFiles: 'passed', notificationCenterImports: 'passed', notificationCenterDependency: 'passed', noAgentPackageImports: 'passed' },
 };
 await mkdir(resolve(root, 'artifacts/integration/registry'), { recursive: true });
 await writeFile(resolve(root, 'artifacts/integration/registry/build.json'), JSON.stringify(evidence, null, 2) + '\n');

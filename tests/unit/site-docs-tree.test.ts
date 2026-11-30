@@ -172,7 +172,7 @@ describe('site docs tree', () => {
 
   it("has the kit's Introduction and Installation, with commands in the forms of site.ts", () => {
     const intro = frontmatter('index').body;
-    for (const link of ['/docs/components/toaster', '/docs/components/color-picker', '/docs/components/color-palette', '/docs/components/onboarding', '/docs/installation']) {
+    for (const link of ['/docs/components/toaster', '/docs/components/color-picker', '/docs/components/color-palette', '/docs/components/onboarding', '/docs/components/notification-center', '/docs/installation']) {
       expect(intro, `index: link to ${link}`).toContain(`](${link})`);
     }
     // The Markdown of every page and llms.txt are said once, for the whole docs, here.
@@ -228,7 +228,7 @@ describe('site docs tree', () => {
     expect(installation, 'Installation: the version that has the center').toContain('`@cloudlet/toast` 1.5.0 or newer');
     expect(installation, 'Installation: the entry it is imported from').toContain('`@cloudlet/toast/center`');
     const commands = [...installation.matchAll(/<InstallCommand command="([^"]+)" \/>/gu)].map((match) => match[1]);
-    expect(commands).toEqual([INSTALL_COMMAND, 'npx shadcn@latest add https://cloudlet.dev/r/notification-center.json']);
+    expect(commands).toEqual([INSTALL_COMMAND, registryUrlCommand('notification-center')]);
     for (const file of ['components/ui/notification-center.tsx', 'components/ui/notification-center.css']) expect(installation, file).toContain(`\`${file}\``);
   });
 

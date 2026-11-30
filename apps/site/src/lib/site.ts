@@ -74,6 +74,14 @@ export const COMPONENTS: readonly SiteComponent[] = [
     path: ONBOARDING_DOCS_PATH,
     docs: ONBOARDING_DOCS_PATH,
   },
+  {
+    id: 'notification-center',
+    name: 'Notification center',
+    description: 'Keeps what the Toaster let go, in a panel behind a bell.',
+    // No landing: the Components panel and the footers lead to its docs.
+    path: NOTIFICATION_CENTER_DOCS_PATH,
+    docs: NOTIFICATION_CENTER_DOCS_PATH,
+  },
 ];
 /** `pathname` is `path` or a page under it. */
 export function isUnder(pathname: string, path: string): boolean {
@@ -115,7 +123,7 @@ export function isQuietPath(pathname: string): boolean {
 /** Stable versions are npm's `latest`; prereleases would go under `next`. */
 export const INSTALL_COMMAND = 'npm install @cloudlet/toast';
 /** The kit's registry items, in the order the docs list them; `registry/registry.json` names them the same. */
-export const REGISTRY_ITEMS = ['toaster', 'color-picker', 'color-palette', 'onboarding'] as const;
+export const REGISTRY_ITEMS = ['toaster', 'color-picker', 'color-palette', 'onboarding', 'notification-center'] as const;
 export type RegistryItem = (typeof REGISTRY_ITEMS)[number];
 /** The namespace the shadcn CLI resolves through its registry directory. */
 export const REGISTRY_NAMESPACE = '@cloudlet';

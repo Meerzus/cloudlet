@@ -32,6 +32,7 @@ line is yours.
 | [Color picker](https://cloudlet.dev/color-picker) | Hex, rgb, hsl and oklch, an eyedropper and full keyboard support. | [Docs](https://cloudlet.dev/docs/components/color-picker) |
 | [Color palette](https://cloudlet.dev/color-picker#palette) | Up to four colors, built on the color picker. | [Docs](https://cloudlet.dev/docs/components/color-palette) |
 | [Onboarding](https://cloudlet.dev/docs/components/onboarding) | A product tour whose cutout springs from target to target. | [Docs](https://cloudlet.dev/docs/components/onboarding) |
+| [Notification center](https://cloudlet.dev/docs/components/notification-center) | Keeps what the Toaster let go, in a panel behind a bell. | [Docs](https://cloudlet.dev/docs/components/notification-center) |
 
 ## Installation
 
@@ -40,6 +41,7 @@ npx shadcn@latest add @cloudlet/toaster
 npx shadcn@latest add @cloudlet/color-picker
 npx shadcn@latest add @cloudlet/color-palette
 npx shadcn@latest add @cloudlet/onboarding
+npx shadcn@latest add @cloudlet/notification-center
 ```
 
 The Toaster's registry item is a thin wrapper over its npm package, which also works on its own:

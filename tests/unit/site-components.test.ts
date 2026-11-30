@@ -18,7 +18,7 @@ import {
 const app = (path: string) => new URL(`../../apps/site/src/app/${path}`, import.meta.url);
 
 describe('site components (COLOR_PICKER §8.1, §8.7, §9)', () => {
-  it("lists the kit's four components in the kit's order, each with a landing (or its docs page until it has one) and a docs page", () => {
+  it("lists the kit's five components in the kit's order, each with a landing (or its docs page until it has one) and a docs page", () => {
     expect(COMPONENTS.map(({ id, name, path, docs }) => ({ id, name, path, docs }))).toEqual([
       { id: 'toaster', name: 'Toaster', path: '/toaster', docs: '/docs/components/toaster' },
       { id: 'color-picker', name: 'Color picker', path: '/color-picker', docs: '/docs/components/color-picker' },
@@ -26,6 +26,13 @@ describe('site components (COLOR_PICKER §8.1, §8.7, §9)', () => {
       { id: 'color-palette', name: 'Color palette', path: '/color-picker#palette', docs: '/docs/components/color-palette' },
       // The tour has no landing yet: the panel and the footers lead to its docs.
       { id: 'onboarding', name: 'Onboarding', path: '/docs/components/onboarding', docs: '/docs/components/onboarding' },
+      // Nor does the notification center: it is a part of the Toaster's package with a page in the docs.
+      {
+        id: 'notification-center',
+        name: 'Notification center',
+        path: '/docs/components/notification-center',
+        docs: '/docs/components/notification-center',
+      },
     ]);
     expect(COMPONENTS.map((component) => component.id)).toEqual([...REGISTRY_ITEMS]);
     expect([COLOR_PALETTE_PATH, COLOR_PALETTE_DOCS_PATH]).toEqual(['/color-picker#palette', '/docs/components/color-palette']);
@@ -48,6 +55,7 @@ describe('site components (COLOR_PICKER §8.1, §8.7, §9)', () => {
     // The palette shares the picker's landing, so that page is the picker's; its docs page is its own.
     expect(owner(COLOR_PALETTE_DOCS_PATH)).toBe('color-palette');
     expect(owner('/docs/components/onboarding')).toBe('onboarding');
+    expect(owner('/docs/components/notification-center')).toBe('notification-center');
     expect(owner('/')).toBeUndefined();
     expect(owner(DOCS_PATH)).toBeUndefined();
     expect(owner(`${DOCS_PATH}/installation`)).toBeUndefined();

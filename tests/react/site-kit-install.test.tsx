@@ -1,4 +1,5 @@
-import { act, fireEvent, render } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { InstallSection } from '../../apps/site/src/components/kit/install-section';
@@ -29,7 +30,12 @@ beforeEach(() => {
     },
   );
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  // Unmount first: the theme's listener lets go of matchMedia on its way out.
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
 
 const section = () => {
   const view = render(<InstallSection />);
@@ -74,7 +80,7 @@ describe('the install section on the kit landing', () => {
     expect(view.active().querySelector('.color-palette')).not.toBeNull();
     // The others stay in place for the height, out of reach.
     const hidden = [...view.container.querySelectorAll<HTMLElement>('.ki-snippet:not([data-active])')];
-    expect(hidden).toHaveLength(3);
+    expect(hidden).toHaveLength(4);
     for (const snippet of hidden) expect(snippet.hasAttribute('inert')).toBe(true);
     act(() => view.byLabel('Color picker').click());
     expect(view.active().querySelector('.color-picker')).not.toBeNull();
@@ -82,6 +88,47 @@ describe('the install section on the kit landing', () => {
     expect(view.byLabel(`Copy command: ${registryUrlCommand('onboarding')}`)).toBeDefined();
     expect(view.active().textContent).toContain('<Onboarding steps={steps} open={open} onOpenChange={setOpen} />');
     expect(view.active().textContent).toContain('Start tour');
+    act(() => view.byLabel('Notification center').click());
+    expect(view.byLabel(`Copy command: ${registryUrlCommand('notification-center')}`)).toBeDefined();
+    expect(view.active().textContent).toContain('const center = createNotificationCenter(controller);');
+    expect(view.active().textContent).toContain('<NotificationCenter center={center} />');
+  });
+
+  it("adds the center's notification on Run and Enter, the bell counts it and opens the snippet's own center, and the page's Toaster is never asked", async () => {
+    const user = userEvent.setup();
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const view = section();
+    const bell = () => view.active().querySelector<HTMLButtonElement>('.notification-center-button');
+    const status = () => view.container.querySelector('[role="status"]')!;
+    // Before its segment is chosen there is no center: the bell waits, disabled, and Run with it.
+    expect(view.container.querySelector('.notification-center-button')).toBeDisabled();
+    await user.click(view.byLabel('Notification center'));
+    expect(bell()).toBeEnabled();
+    expect(bell()).toHaveAccessibleName('Notifications');
+    const run = [...view.active().querySelectorAll('button')].find((button) => button.textContent === 'Run')!;
+    expect(run).toBeEnabled();
+    const title = view.byLabel(/notification for the center/) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: 'Backup done' } });
+    expect(view.active().textContent).toContain('center.add({ title: "" });');
+    await user.click(run);
+    expect(bell()).toHaveAccessibleName('Notifications, 1 new');
+    expect(status()).toHaveTextContent('Added to the notification center, 1 new');
+    fireEvent.keyDown(title, { key: 'Enter' });
+    expect(bell()).toHaveAccessibleName('Notifications, 2 new');
+    // No toast: the line adds straight to the center, which the page's controller never sees.
+    expect(page.show).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(bell()!);
+    const dialog = screen.getByRole('dialog', { name: 'Notifications' });
+    expect(within(dialog).getAllByText('Backup done')).toHaveLength(2);
+    expect(bell()).toHaveAttribute('aria-expanded', 'true');
+    expect(bell()).toHaveAccessibleName('Notifications');
+    // Leaving the segment closes its center.
+    await user.click(view.byLabel('Toaster'));
+    expect(view.container.querySelector('.notification-center-button')).toHaveAttribute('aria-expanded', 'false');
+    // The section's end disposes the snippet's controller with its center.
+    view.unmount();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });
 

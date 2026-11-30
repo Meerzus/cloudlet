@@ -1,10 +1,14 @@
 'use client';
 
+import { createCloudlet } from '@cloudlet/toast';
+import { createNotificationCenter, type NotificationCenterController } from '@cloudlet/toast/center';
 import { Check, Copy, Play } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useCopy, usePageNotifications } from '@/components/site/notifications';
+import { useTheme } from '@/components/site/theme';
 import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { ColorPicker } from '@/components/ui/color-picker/color-picker';
+import { NotificationCenter, NotificationCenterButton } from '@/components/ui/notification-center';
 import { Onboarding, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
 import { highlight } from '@/lib/highlight';
 import { pageStill } from '@/lib/reduced-motion';
@@ -25,6 +29,33 @@ import { flyToast } from './toast-flight';
 
 /** How long the code's Copy shows its check. */
 const COPIED_FOR = 1600;
+
+/** The center the snippet's lines create: on a controller of its own, never the page's. */
+type SnippetCenter = NotificationCenterController<ReactNode>;
+
+/**
+ * The notification center the snippet describes, created the first time its segment is chosen: a
+ * controller of its own with a center connected right after it, disposed with the section. The
+ * page's Toaster and its controller never see it, and nothing is kept in the browser's storage.
+ */
+function useSnippetCenter(wanted: boolean): SnippetCenter | null {
+  const [center, setCenter] = useState<SnippetCenter | null>(null);
+  useEffect(() => {
+    if (!wanted) return;
+    const controller = createCloudlet();
+    setCenter(createNotificationCenter(controller));
+    return () => {
+      controller.dispose();
+      setCenter(null);
+    };
+  }, [wanted]);
+  return center;
+}
+
+/** What a screen reader hears after the center's Run: the bell's badge says it only to the eye. */
+function addedMessage(unseen: number): string {
+  return unseen > 0 ? `Added to the notification center, ${unseen} new` : 'Added to the notification center';
+}
 
 /** Code as the site's code blocks highlight it. */
 function Src({ children }: { children: string }) {
@@ -58,7 +89,9 @@ function Line({ children, live, lineRef }: { children: ReactNode; live?: ReactNo
  * title is editable and Run (or Enter in the title) sends the notification out of the `<Toaster />`
  * line into the page's Island; after `<ColorPicker />` is the real picker, after `<ColorPalette />` the
  * real palette, and the code's values follow them; after `<Onboarding />`, Start tour runs the tour the
- * code describes over this very block. Nothing runs by itself.
+ * code describes over this very block. In the notification center's code the bell after
+ * `<NotificationCenterButton />` opens a center of the snippet's own, and Run (or Enter in the title)
+ * adds the line's notification to it without a toast. Nothing runs by itself.
  */
 export function InstallLive() {
   const [item, setItem] = useState<RegistryItem>('toaster');
@@ -77,6 +110,16 @@ export function InstallLive() {
   );
   const set = (change: Partial<SnippetValues>) => setValues((current) => ({ ...current, ...change }));
   const name = COMPONENTS.find((component) => component.id === item)?.name ?? item;
+  const { resolved } = useTheme();
+  // The center comes with its segment's first choice and stays for the section's life.
+  const [centerWanted, setCenterWanted] = useState(false);
+  const center = useSnippetCenter(centerWanted);
+  const [added, setAdded] = useState('');
+
+  // Leaving the segment closes its center: the bell that would take focus back is out of reach.
+  useEffect(() => {
+    if (item !== 'notification-center') center?.close();
+  }, [item, center]);
 
   useEffect(() => {
     if (!copied) return;
@@ -95,6 +138,12 @@ export function InstallLive() {
       return;
     }
     flyToast(line.getBoundingClientRect(), spec.title, spec.kind, () => controller.show(spec));
+  };
+
+  const add = () => {
+    if (!center) return;
+    center.add({ title: values.note.trim() || SNIPPET_START.note });
+    setAdded(addedMessage(center.getSnapshot().unseen));
   };
 
   const imports = (of: RegistryItem) =>
@@ -206,12 +255,68 @@ export function InstallLive() {
         </>
       );
     })(),
+    'notification-center': (() => {
+      const [owner, connect, bell, panel] = usageLines('notification-center', values);
+      return (
+        <>
+          {imports('notification-center')}
+          <span className="ki-gap" />
+          <Line>
+            <Src>{owner!}</Src>
+          </Line>
+          <Line>
+            <Src>{connect!}</Src>
+          </Line>
+          <Line live={<NotificationCenterButton center={center} className="ki-bell" />}>
+            <Src>{bell!}</Src>
+          </Line>
+          <Line>
+            <Src>{panel!}</Src>
+          </Line>
+          <Line
+            live={
+              <button type="button" className="ki-run" onClick={add} disabled={!center}>
+                <Play className="ki-run-icon" aria-hidden="true" />
+                Run
+              </button>
+            }
+          >
+            <Src>{'center.add({ title: '}</Src>
+            <span className="tok-string">
+              &quot;
+              <input
+                className="ki-edit"
+                value={values.note}
+                size={Math.max(1, values.note.length)}
+                maxLength={40}
+                spellCheck={false}
+                autoComplete="off"
+                enterKeyHint="send"
+                aria-label="Title of the notification for the center. Enter runs the code"
+                onChange={(event) => set({ note: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') add();
+                }}
+              />
+              &quot;
+            </span>
+            <Src>{' });'}</Src>
+          </Line>
+        </>
+      );
+    })(),
   };
 
   return (
     <div className="ki-grid">
       <div className="ki-commands">
-        <InstallCommand item={item} onItemChange={setItem} />
+        <InstallCommand
+          item={item}
+          onItemChange={(next) => {
+            setItem(next);
+            if (next === 'notification-center') setCenterWanted(true);
+          }}
+        />
         <p key={item} className="ki-adds kit-swap">
           {INSTALL_SNIPPETS[item].adds}
         </p>
@@ -242,6 +347,10 @@ export function InstallLive() {
         </div>
       </figure>
       <Onboarding steps={tourSteps} open={touring} onOpenChange={setTouring} />
+      <NotificationCenter center={center} theme={resolved} />
+      <span role="status" className="ki-status">
+        {added}
+      </span>
     </div>
   );
 }

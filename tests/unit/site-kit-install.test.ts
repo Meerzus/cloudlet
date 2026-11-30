@@ -49,6 +49,9 @@ describe('kit install section', () => {
     expect(INSTALL_SNIPPETS['color-picker'].adds).toMatch(/Nothing goes into package\.json/);
     expect(itemOf('color-palette').registryDependencies).toEqual(['@cloudlet/color-picker']);
     expect(INSTALL_SNIPPETS['color-palette'].adds).toMatch(/color picker/);
+    expect(itemOf('notification-center').dependencies).toEqual(itemOf('toaster').dependencies);
+    expect(itemOf('notification-center').registryDependencies).toBeUndefined();
+    expect(INSTALL_SNIPPETS['notification-center'].adds).toContain('@cloudlet/toast');
   });
 
   it('imports only what the item, or its npm dependency, exports', () => {
@@ -59,9 +62,10 @@ describe('kit install section', () => {
         if (from === 'react') {
           expect(names, item).toEqual(['useState']);
           continue;
-        } else if (from === '@cloudlet/toast') {
-          expect(itemOf(item).dependencies?.some((dependency) => dependency.startsWith(`${from}@`)), item).toBe(true);
-          source = read('packages/toast/src/index.ts');
+        } else if (from === '@cloudlet/toast' || from === '@cloudlet/toast/center') {
+          // The package's root entry or its center entry: the item asks for the package itself.
+          expect(itemOf(item).dependencies?.some((dependency) => dependency.startsWith('@cloudlet/toast@')), item).toBe(true);
+          source = read(from === '@cloudlet/toast' ? 'packages/toast/src/index.ts' : 'packages/toast/src/center.ts');
         } else {
           // The CLI puts a `registry:ui` file under components/ui, keeping its folder under ui/ (the docs' tables).
           const rest = from.replace('@/components/ui/', '');
@@ -88,6 +92,7 @@ describe('kit install section', () => {
     expect(snippetCode('toaster', values)).toContain('controller.show({ title: "Say \\"hi\\"", kind: "error" });');
     expect(snippetCode('color-picker', values)).toContain('useState("oklch(70% 0.19 48)")');
     expect(snippetCode('color-palette', values)).toContain('useState(["#000000"])');
+    expect(snippetCode('notification-center', { ...values, note: 'Say "hi"' })).toContain('center.add({ title: "Say \\"hi\\"" });');
     for (const item of REGISTRY_ITEMS) {
       const code = snippetCode(item, SNIPPET_START);
       expect(highlight(code).map((token) => token.text).join('')).toBe(code);

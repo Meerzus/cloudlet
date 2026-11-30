@@ -31,7 +31,7 @@ describe('scene transitions', () => {
   });
 
   it('is no scene for the kit page, the docs, the frame or anything else', () => {
-    for (const href of ['/', '/#faq', '/docs', '/docs/components/toaster', '/docs/components/onboarding', '/toaster/frame', '/nope']) {
+    for (const href of ['/', '/#faq', '/docs', '/docs/components/toaster', '/docs/components/onboarding', '/docs/components/notification-center', '/toaster/frame', '/nope']) {
       expect(sceneOf(href)).toBeNull();
     }
   });

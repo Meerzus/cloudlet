@@ -28,6 +28,8 @@ export interface SnippetValues {
   readonly kind: SnippetKind;
   readonly accent: string;
   readonly colors: readonly string[];
+  /** The title of the notification the center's line adds. */
+  readonly note: string;
 }
 
 export const SNIPPET_START: SnippetValues = {
@@ -35,6 +37,7 @@ export const SNIPPET_START: SnippetValues = {
   kind: 'success',
   accent: '#4c94db',
   colors: ['#4c94db', '#f5b83d', '#e5484d'],
+  note: 'Synced to the cloud',
 };
 
 export const INSTALL_SNIPPETS: Readonly<Record<RegistryItem, InstallSnippet>> = {
@@ -64,6 +67,14 @@ export const INSTALL_SNIPPETS: Readonly<Record<RegistryItem, InstallSnippet>> = 
     imports: [
       { names: ['useState'], from: 'react' },
       { names: ['Onboarding'], from: '@/components/ui/onboarding/onboarding' },
+    ],
+  },
+  'notification-center': {
+    adds: 'A panel wrapper and a bell you own, and @cloudlet/toast from npm as their dependency.',
+    imports: [
+      { names: ['createCloudlet'], from: '@cloudlet/toast' },
+      { names: ['createNotificationCenter'], from: '@cloudlet/toast/center' },
+      { names: ['NotificationCenter', 'NotificationCenterButton'], from: '@/components/ui/notification-center' },
     ],
   },
 };
@@ -104,6 +115,14 @@ export function usageLines(item: RegistryItem, values: SnippetValues): string[] 
         'const [open, setOpen] = useState(false);',
         `const steps = [${SNIPPET_STEPS.map((step) => `{ id: ${quoted(step.id)}${'target' in step ? `, target: ${quoted(step.target)}` : ''}, title: ${quoted(step.title)} }`).join(', ')}];`,
         '<Onboarding steps={steps} open={open} onOpenChange={setOpen} />',
+      ];
+    case 'notification-center':
+      return [
+        'const controller = createCloudlet();',
+        'const center = createNotificationCenter(controller);',
+        '<NotificationCenterButton center={center} />',
+        '<NotificationCenter center={center} />',
+        `center.add({ title: ${quoted(values.note)} });`,
       ];
   }
 }
