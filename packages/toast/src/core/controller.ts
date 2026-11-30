@@ -1,4 +1,4 @@
-import type { ClearResult, CloudletController, ControllerOptions, FocusTarget } from '../contracts/controller.js';
+import type { ClearResult, CloudletController, ControllerOptions, FocusTarget, MutationResult } from '../contracts/controller.js';
 import type { ChangeSource, Diagnostic, SemanticEvent } from '../contracts/events.js';
 import type { ActionAttemptToken, ControllerIdentity, Generation, HandleRejection, NotificationHandle, OperationAttemptToken, Unsubscribe } from '../contracts/identity.js';
 import type { NotificationCenterSnapshot } from '../contracts/center.js';
@@ -157,13 +157,14 @@ export interface CenterHook<Slot> {
    */
   readonly excess: () => RecordState<Slot> | null;
   /**
-   * What the agent adapter reads of the center. The agent port (core/agent-port.ts) reaches the
-   * center only through these, so the agent entry never loads the center's modules.
+   * What the agent adapter reads of the center, and the steps it takes there. The agent port
+   * (core/agent-port.ts) reaches the center only through these, so the agent entry never loads the
+   * center's modules.
    */
   readonly reader: CenterReader<Slot>;
 }
 
-/** The center as the agent port reads it, through the core. */
+/** The center as the agent port reads and drives it, through the core. */
 export interface CenterReader<Slot> {
   /** The center's public object: a center handed to the agent adapter is checked against it. */
   readonly owner: object;
@@ -177,6 +178,12 @@ export interface CenterReader<Slot> {
   readonly mounted: () => boolean;
   /** Who opened the center and who expanded each group, as of now. */
   readonly memory: () => CenterMemory;
+  /** Opens or closes the center on behalf of `by`, as its own `open` and `close` do for the app. */
+  readonly setOpen: (open: boolean, by: ChangeSource) => MutationResult;
+  /** Expands or collapses a group of two entries or more on behalf of `by`; any other key is stale. */
+  readonly setExpanded: (key: string, value: boolean, by: ChangeSource) => MutationResult;
+  /** Opens the center and expands the entry's group, in one commit on behalf of `by`; never moves focus. */
+  readonly reveal: (handle: NotificationHandle, by: ChangeSource) => MutationResult;
 }
 
 export const ATTENTION_DELAY = 600;

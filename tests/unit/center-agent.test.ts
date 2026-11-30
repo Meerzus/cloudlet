@@ -138,7 +138,7 @@ describe('toasterAgent with a notification center', () => {
     });
     t.add('Shared', { description: { kind: 'rich', content: { type: 'b' }, announcement: 'Shared with Anna' } });
     expect(t.find('center-notification', 'Deploy failed')).toEqual({
-      ref: 'toaster:2', component: 'center-notification', actions: [],
+      ref: 'toaster:2', component: 'center-notification', actions: ['dismiss'],
       label: 'Deploy failed', text: 'More', kind: 'error', priority: 'high', occurrences: 1,
       progress: { kind: 'determinate', value: 0.25, label: 'Quarter' }, draft: false, operation: null,
       action: { kind: 'command', label: 'Retry', status: 'idle', message: null, agent: 'allow' },

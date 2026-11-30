@@ -6,7 +6,9 @@ import type { FormErrors } from './contracts/internal.js';
 import type { CommandAction, FormAction, FormFieldKind, FormInputMode, NotificationContent, NotificationKind, Priority } from './contracts/notifications.js';
 import type { CancellationSignal, OperationSnapshot, OperationStatus } from './contracts/operations.js';
 import type { ActionSnapshot, NotificationLocation, NotificationSnapshot, PauseReason } from './contracts/snapshots.js';
-import { createToasterPort, type CenterReading, type FormReading, type PortCommit, type ToasterReading } from './core/agent-port.js';
+import {
+  createToasterPort, type CenterReading, type CenterSteps, type FormReading, type PortCommit, type ToasterPort, type ToasterReading,
+} from './core/agent-port.js';
 
 // The Toaster's side of the agent bridge. Its protocol types are declared here structurally:
 // this package never imports the bridge package, not even its types.
@@ -439,13 +441,13 @@ export interface ToasterCenterAgent extends AgentComponentShape<ToasterCenterAge
    * notifications a group holds give no records: they follow from `present`, `place` and `open`.
    */
   subscribe(listener: (changes?: readonly AgentChangeShape[]) => void): () => void;
-  /** As {@link ToasterAgent.check}. */
+  /** As {@link ToasterAgent.check}, with the steps of the center's records. */
   readonly check: (step: AgentStepCallShape) => AgentStepCheckShape;
-  /** As {@link ToasterAgent.run}. */
+  /** As {@link ToasterAgent.run}: the controller and the center are read again before the step runs. */
   readonly run: (step: AgentStepCallShape, context: AgentRunContextShape) => AgentRunOutcomeShape | PromiseLike<AgentRunOutcomeShape>;
   /** As {@link ToasterAgent.summon}. */
   readonly summon: (step: AgentStepCallShape) => AgentSummonOutcomeShape;
-  /** As {@link ToasterAgent.verbs}. */
+  /** What each verb of the `toaster`, `notification`, `center`, `center-group` and `center-notification` records does, for an agent. */
   readonly verbs: AgentVerbsShape;
 }
 
@@ -479,11 +481,37 @@ const VERBS: AgentVerbsShape = freeze({
     retry: 'No arguments. Starts the failed operation again; result "started".',
   }),
 });
+const CENTER_VERBS: ReadonlySet<string> = new Set(['open', 'close']);
+const GROUP_VERBS: ReadonlySet<string> = new Set(['expand', 'collapse']);
+const CENTER_NOTIFICATION_VERBS: ReadonlySet<string> = new Set(['dismiss', 'show', 'fill', 'cancel', 'retry']);
+// Clearing a group or the whole center is a person's step; an agent reads that where it would
+// try to get around it.
+const PERSON_CLEARS = "Clearing a group or the whole center is a person's step: dismissing its notifications one by one does not get around it.";
+// The same verbs, with the center's records, for the adapter given a center.
+const CENTER_VERB_TEXTS: AgentVerbsShape = freeze({
+  ...VERBS,
+  center: freeze({
+    open: 'No arguments. Opens the notification center: every group opens collapsed, and toasts that go to the center leave the Toaster for it. Needs a mounted NotificationCenter; refused while the person is using the Toaster.',
+    close: 'No arguments. Closes the notification center; refused while one of its forms holds text the person typed.',
+  }),
+  'center-group': freeze({
+    expand: `No arguments. Expands the group's stack in the open center, so each of its notifications shows; a group of one does not expand. ${PERSON_CLEARS}`,
+    collapse: "No arguments. Collapses the group's stack in the open center back to its newest notification.",
+  }),
+  'center-notification': freeze({
+    dismiss: `No arguments. Clears this notification from the center, as its close button does; its record leaves the snapshot. Refused when the person typed in its form. ${PERSON_CLEARS}`,
+    show: "No arguments. Opens the center and expands this notification's group, without moving focus. Needs a mounted NotificationCenter; refused while the person is using the Toaster.",
+    fill: VERBS.notification!.fill!,
+    cancel: VERBS.notification!.cancel!,
+    retry: VERBS.notification!.retry!,
+  }),
+});
 const STRICTNESS = { allow: 0, confirm: 1, deny: 2 } as const;
 // The furthest a `Date` reaches either way; a center's `add` takes any finite time.
 const FURTHEST = 8.64e15;
 const iso = (time: number): string => new Date(Math.max(-FURTHEST, Math.min(FURTHEST, time))).toISOString();
 const DONE: AgentRunOutcomeShape = freeze({ status: 'done' });
+const STARTED: AgentRunOutcomeShape = freeze({ status: 'done', result: 'started' });
 const GONE: AgentRunOutcomeShape = freeze({ status: 'done', gone: true });
 const STALE: AgentRunOutcomeShape = freeze({ status: 'stale' });
 const UNAVAILABLE: AgentRunOutcomeShape = freeze({ status: 'unavailable' });
@@ -516,6 +544,11 @@ const texts = {
   islandOpen: 'The Island is open on it.',
   islandLater: 'The Island will open on it once they stop using it.',
   noToaster: 'No Toaster is on screen, so tell them what it does.',
+  noCenter: (action: string) => `No notification center is on screen: ${quote(action)} needs one.`,
+  centerClosed: (action: string) => `The notification center is closed: ${quote(action)} needs it open. "show" on one of the group's notifications opens it there.`,
+  groupOfOne: (label: string) => `The group ${quote(label)} holds one notification, so it does not expand.`,
+  centerTyping: 'The person is typing in a form in the notification center. Try again later.',
+  personWrote: (field: string) => `The person typed in ${quote(field)}. Dismissing the notification would lose it.`,
 };
 
 /** A step as the adapter sees it right now: refused, or allowed under a class with a way to run it. */
@@ -566,9 +599,18 @@ const outcome = (result: PortResult, done: AgentRunOutcomeShape, words: Readonly
  * too: its record (`<name>:center`), a record for each group with a key (`<name>:group:<n>`) and a
  * `center-notification` record for each notification that has left the Toaster for it; a toast's
  * record says where it stands in the center (`center`). A notification keeps one `ref` for its
- * whole life: the toast's record and, once the toast has left, its record in the center. The
- * center's records offer no steps yet. Neither the notifications' `data` nor a form's values reach
- * the snapshot.
+ * whole life: the toast's record and, once the toast has left, its record in the center. Neither
+ * the notifications' `data` nor a form's values reach the snapshot.
+ *
+ * The center's steps, each taken as the agent and allowed unless the bridge's `allow` says no:
+ * `open` and `close` on the center's record; `expand` and `collapse` on a group of two
+ * notifications or more, in the open center; `dismiss`, `show`, `fill`, `cancel` and `retry` on a
+ * `center-notification`. `open` and `show` need a mounted `NotificationCenter` and are refused while
+ * the person is using the Toaster; `show` opens the center and expands the notification's group,
+ * without moving focus. `close` is refused while a form in the center holds text the person typed,
+ * and `dismiss` (as the card's close button, whatever action or operation runs) while its own form
+ * does; `fill` never writes over the person's text. Clearing a group or the whole center is a
+ * person's step, and `verbs` says that dismissing notifications one by one does not get around it.
  *
  * @throws TypeError for a controller that this copy of `@cloudlet/toast` did not create, and for a
  * `center` that is not the notification center of that controller.
@@ -631,12 +673,20 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
   let entries: readonly (ToasterAgentEntry | ToasterCenterAgentEntry)[] = EMPTY;
   // The notifications of the current snapshot by ref, for steps.
   let targets: ReadonlyMap<string, { readonly item: NotificationSnapshot<Slot>; readonly entry: NotificationEntry }> = new Map();
+  // The center's records of the current snapshot by ref, for steps: its own, its groups' and those of
+  // the notifications that have left the Toaster for it.
+  let centerTarget: CenterEntry | null = null;
+  let groupTargets = new Map<string, { readonly key: string; readonly entry: CenterGroupEntry }>();
+  let centerTargets = new Map<string, { readonly item: NotificationCenterEntry<Slot>; readonly entry: CenterNotificationEntry }>();
 
   const snapshot = (): readonly (ToasterAgentEntry | ToasterCenterAgentEntry)[] => {
     const reading = port.read();
     if (reading === source) return entries;
     source = reading;
     const state = reading.controller;
+    centerTarget = null;
+    groupTargets = new Map();
+    centerTargets = new Map();
     if (state.disposed) { targets = new Map(); return entries = EMPTY; }
     const byHandle = new Map(state.notifications.map((item) => [item.handle, item] as const));
     const island = state.island;
@@ -677,23 +727,37 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
   /** The center's record, then its groups as they are shown, each with its notifications that have left the Toaster. */
   const centerEntries = (center: CenterReading<Slot>, places: ReadonlyMap<NotificationHandle, CenterPlace>): readonly (CenterEntry | CenterGroupEntry | CenterNotificationEntry)[] => {
     const { snapshot: state } = center;
-    const records: (CenterEntry | CenterGroupEntry | CenterNotificationEntry)[] = [freeze({
-      ref: `${name}:center`, component: 'center' as const, actions: EMPTY,
-      open: state.open, mounted: center.mounted, count: state.entries.length, unseen: state.unseen,
-    })];
-    const left = (entry: NotificationCenterEntry<Slot>) => {
-      // A live toast stands among the Toaster's notifications; its group lists its ref.
-      if (!entry.toast) records.push(centerNotification(entry, refOf(entry.handle), places.get(entry.handle)!, center));
-    };
+    const { open } = state;
+    const own: CenterEntry = centerTarget = freeze({
+      ref: `${name}:center`, component: 'center' as const,
+      actions: freeze([...(!open && center.mounted ? ['open'] : []), ...(open ? ['close'] : [])]),
+      open, mounted: center.mounted, count: state.entries.length, unseen: state.unseen,
+    });
+    const records: (CenterEntry | CenterGroupEntry | CenterNotificationEntry)[] = [own];
     for (const group of state.groups) {
-      if (group.key !== null) records.push(groupEntry(group, group.key, center));
-      for (const entry of group.entries) left(entry);
+      const { key } = group;
+      if (key !== null) {
+        const entry = groupEntry(group, key, center);
+        groupTargets.set(entry.ref, { key, entry });
+        records.push(entry);
+      }
+      // A notification shows in the open center on its own, in a group of one or in an expanded one.
+      const shown = open && (key === null || group.entries.length < 2 || group.expanded);
+      for (const item of group.entries) {
+        // A live toast stands among the Toaster's notifications; its group lists its ref.
+        if (item.toast) continue;
+        const entry = centerNotification(item, refOf(item.handle), places.get(item.handle)!, center, shown);
+        centerTargets.set(entry.ref, { item, entry });
+        records.push(entry);
+      }
     }
     return records;
   };
 
   const groupEntry = (group: NotificationCenterGroup<Slot>, key: string, center: CenterReading<Slot>): CenterGroupEntry => freeze({
-    ref: groupRefOf(key), component: 'center-group' as const, actions: EMPTY,
+    ref: groupRefOf(key), component: 'center-group' as const,
+    // In the open center only: opening collapses every group.
+    actions: freeze(!center.snapshot.open ? [] : group.expanded ? ['collapse'] : group.entries.length > 1 ? ['expand'] : []),
     label: key, count: group.entries.length,
     unseen: group.entries.filter((entry) => center.unseen.has(entry.handle)).length,
     expanded: group.expanded,
@@ -720,10 +784,19 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
         default: return allowed(() => outcome(port.acknowledge(), DONE));
       }
     }
+    const center = source?.center;
+    const steps = port.center;
+    if (center && steps) {
+      if (step.ref === centerTarget?.ref) return centerPlan(step, center, steps, centerTarget);
+      const group = groupTargets.get(step.ref);
+      if (group) return groupPlan(step, center, steps, group.key, group.entry);
+      const listed = centerTargets.get(step.ref);
+      if (listed) return listedPlan(step, center, steps, listed.item, listed.entry);
+    }
     const target = targets.get(step.ref);
     if (!target || !NOTIFICATION_VERBS.has(action)) return NOT_AVAILABLE;
     const { item, entry } = target;
-    if (action === 'fill') return fillPlan(step, item);
+    if (action === 'fill') return fillPlan(step, item, source!.forms.get(item.handle), port.fill);
     if (step.args.length) return refuse(texts.noArguments(step));
     const { handle } = item;
     switch (action) {
@@ -738,19 +811,10 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
         const form = item.content.action;
         return form?.kind === 'form' ? pressPlan(item, form) : NOT_AVAILABLE;
       }
-      case 'cancel': {
-        const operation = item.operation;
-        if (!operation) return NOT_AVAILABLE;
-        if (operation.status !== 'pending') return refuse(texts.finished);
-        if (operation.cancelRequested) return refuse(texts.cancelRequested);
-        if (!operation.canCancel) return refuse(texts.notCancellable);
-        break;
-      }
+      case 'cancel':
       case 'retry': {
-        const operation = item.operation;
-        if (!operation) return NOT_AVAILABLE;
-        if (operation.status === 'pending') return refuse(texts.stillRunning);
-        if (!operation.canRetry) return refuse(texts.notRetryable);
+        const refusal = operationRefusal(action, item.operation);
+        if (refusal) return refusal;
         break;
       }
     }
@@ -759,16 +823,90 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     switch (action) {
       case 'show': return allowed(() => outcome(port.show(handle), DONE, { 'no-host': texts.noScreen(action), busy: texts.busy }));
       case 'dismiss': return allowed(() => outcome(port.dismiss(handle), GONE));
-      case 'cancel': return allowed(() => {
-        const result = port.cancel(handle);
-        return result.status === 'requested' ? freeze({ status: 'done', result: 'requested' })
-          : outcome(result.status === 'unchanged' ? { status: 'rejected', reason: result.reason } : result, DONE, {
-            settled: texts.finished, 'already-requested': texts.cancelRequested, 'not-cancellable': texts.notCancellable,
-          });
-      });
-      default: return allowed(() => outcome(port.retry(handle), freeze({ status: 'done', result: 'started' }), {
-        'already-pending': texts.stillRunning, 'not-retryable': texts.notRetryable,
-      }));
+      case 'cancel': return allowed(() => cancelled(port.cancel(handle)));
+      default: return allowed(() => retried(port.retry(handle)));
+    }
+  };
+
+  /** Why a cancel or a retry can't be taken on this operation; undefined when it can. */
+  const operationRefusal = (action: 'cancel' | 'retry', operation: OperationSnapshot | null): Plan | undefined => {
+    if (!operation) return NOT_AVAILABLE;
+    if (action === 'cancel') {
+      if (operation.status !== 'pending') return refuse(texts.finished);
+      if (operation.cancelRequested) return refuse(texts.cancelRequested);
+      if (!operation.canCancel) return refuse(texts.notCancellable);
+    } else {
+      if (operation.status === 'pending') return refuse(texts.stillRunning);
+      if (!operation.canRetry) return refuse(texts.notRetryable);
+    }
+    return undefined;
+  };
+  const cancelled = (result: ReturnType<ToasterPort<Slot>['cancel']>): AgentRunOutcomeShape => result.status === 'requested'
+    ? freeze({ status: 'done', result: 'requested' })
+    : outcome(result.status === 'unchanged' ? { status: 'rejected', reason: result.reason } : result, DONE, {
+      settled: texts.finished, 'already-requested': texts.cancelRequested, 'not-cancellable': texts.notCancellable,
+    });
+  const retried = (result: ReturnType<ToasterPort<Slot>['retry']>): AgentRunOutcomeShape => outcome(result, STARTED, {
+    'already-pending': texts.stillRunning, 'not-retryable': texts.notRetryable,
+  });
+
+  /** The center's own record: `open` and `close`. */
+  const centerPlan = (step: AgentStepCallShape, center: CenterReading<Slot>, steps: CenterSteps, entry: CenterEntry): Plan => {
+    const { action } = step;
+    if (!CENTER_VERBS.has(action)) return NOT_AVAILABLE;
+    if (step.args.length) return refuse(texts.noArguments(step));
+    if (action === 'open' && !center.mounted) return refuse(texts.noCenter(action));
+    if (!entry.actions.includes(action)) return NOT_AVAILABLE;
+    // A person busy with the Toaster is not interrupted; one typing in the center is not shut out.
+    if (action === 'open' && source!.busy) return refuse(texts.busy);
+    if (action === 'close' && typing(center)) return refuse(texts.centerTyping);
+    return action === 'open'
+      ? allowed(() => outcome(steps.open(), DONE, { 'no-panel': texts.noCenter(action), busy: texts.busy }))
+      : allowed(() => outcome(steps.close(), DONE, { busy: texts.centerTyping }));
+  };
+
+  /** A form in the center holds text the person typed. */
+  const typing = (center: CenterReading<Slot>): boolean =>
+    [...center.drafts].some((handle) => [...(center.forms.get(handle)?.authors.values() ?? [])].includes('user'));
+
+  /** A group's record: `expand` and `collapse`, in the open center. */
+  const groupPlan = (step: AgentStepCallShape, center: CenterReading<Slot>, steps: CenterSteps, key: string, entry: CenterGroupEntry): Plan => {
+    const { action } = step;
+    if (!GROUP_VERBS.has(action)) return NOT_AVAILABLE;
+    if (step.args.length) return refuse(texts.noArguments(step));
+    if (!center.snapshot.open) return refuse(texts.centerClosed(action));
+    if (action === 'expand' && entry.count < 2) return refuse(texts.groupOfOne(entry.label));
+    if (!entry.actions.includes(action)) return NOT_AVAILABLE;
+    return allowed(() => outcome(steps.expand(key, action === 'expand'), DONE));
+  };
+
+  /** A notification that has left the Toaster for the center. */
+  const listedPlan = (step: AgentStepCallShape, center: CenterReading<Slot>, steps: CenterSteps, item: NotificationCenterEntry<Slot>, entry: CenterNotificationEntry): Plan => {
+    const { action } = step;
+    if (!CENTER_NOTIFICATION_VERBS.has(action)) return NOT_AVAILABLE;
+    const { handle } = item;
+    const form = center.forms.get(handle);
+    if (action === 'fill') return fillPlan(step, item, form, steps.fill);
+    if (step.args.length) return refuse(texts.noArguments(step));
+    if (action === 'show' && !center.mounted) return refuse(texts.noCenter(action));
+    if (action === 'cancel' || action === 'retry') {
+      const refusal = operationRefusal(action, item.operation);
+      if (refusal) return refusal;
+    }
+    if (!entry.actions.includes(action)) return NOT_AVAILABLE;
+    switch (action) {
+      case 'show':
+        if (source!.busy) return refuse(texts.busy);
+        return allowed(() => outcome(steps.show(handle), DONE, { 'no-panel': texts.noCenter(action), busy: texts.busy }));
+      case 'dismiss': {
+        // As the card's close button, whatever runs, but never over what the person typed.
+        const own = item.content.action;
+        const typed = own?.kind === 'form' ? own.fields.find((field) => form?.authors.get(field.name) === 'user') : undefined;
+        if (typed) return refuse(texts.personWrote(typed.label));
+        return allowed(() => outcome(steps.dismiss(handle), GONE));
+      }
+      case 'cancel': return allowed(() => cancelled(steps.cancel(handle)));
+      default: return allowed(() => retried(steps.retry(handle)));
     }
   };
 
@@ -781,7 +919,8 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
 
   // An agent's value goes in like a person's keystrokes, except over what the person typed. The
   // step's text names the field, never a value.
-  const fillPlan = (step: AgentStepCallShape, item: NotificationSnapshot<Slot>): Plan => {
+  const fillPlan = (step: AgentStepCallShape, item: ActionSource<Slot> & { readonly handle: NotificationHandle }, reading: FormReading | undefined,
+    write: ToasterPort<Slot>['fill']): Plan => {
     const form = item.content.action;
     if (form?.kind !== 'form') return NOT_AVAILABLE;
     const [name, value] = step.args;
@@ -796,8 +935,8 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     };
     if (item.action.status === 'pending') return refuse(words['already-pending']);
     if (field.maxLength !== undefined && value.length > field.maxLength) return refuse(words['too-long']);
-    if (source!.forms.get(item.handle)?.authors.get(name) === 'user') return refuse(words['person-typed']);
-    return allowed(() => outcome(port.fill(item.handle, name, value), DONE, words));
+    if (reading?.authors.get(name) === 'user') return refuse(words['person-typed']);
+    return allowed(() => outcome(write(item.handle, name, value), DONE, words));
   };
 
   /** A command's press or a form's submit: both follow the action's marker and wait for its run. */
@@ -1069,7 +1208,7 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
   };
 
   // One object for both overloads: with a center its snapshot holds the center's records too.
-  return freeze({ protocol: 1 as const, name, snapshot, subscribe, check, run, summon, verbs: VERBS }) as ToasterAgent | ToasterCenterAgent;
+  return freeze({ protocol: 1 as const, name, snapshot, subscribe, check, run, summon, verbs: withCenter ? CENTER_VERB_TEXTS : VERBS }) as ToasterAgent | ToasterCenterAgent;
 }
 
 /**
@@ -1133,14 +1272,20 @@ function notification<Slot>(item: NotificationSnapshot<Slot>, ref: string, shown
   });
 }
 
-function centerNotification<Slot>(entry: NotificationCenterEntry<Slot>, ref: string, place: CenterPlace, center: CenterReading<Slot>): CenterNotificationEntry {
+function centerNotification<Slot>(entry: NotificationCenterEntry<Slot>, ref: string, place: CenterPlace, center: CenterReading<Slot>, shown: boolean): CenterNotificationEntry {
   const { content } = entry;
   const description = content.description;
   const progress = content.progress;
   const operation = entry.operation;
   return freeze({
     ref, component: 'center-notification' as const,
-    actions: EMPTY,
+    actions: freeze([
+      'dismiss',
+      ...(!shown && center.mounted ? ['show'] : []),
+      ...(content.action?.kind === 'form' && entry.action.status !== 'pending' ? ['fill'] : []),
+      ...(operation?.canCancel ? ['cancel'] : []),
+      ...(operation?.canRetry ? ['retry'] : []),
+    ]),
     label: content.title,
     text: description ? description.kind === 'text' ? description.text : description.announcement : null,
     kind: entry.kind,

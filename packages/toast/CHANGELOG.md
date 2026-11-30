@@ -13,8 +13,8 @@
   have left the Toaster (`component: 'center-notification'`, the fields of a toast's record without
   `location`, `remainingMs` and `pauseReasons`, with `time` in ISO 8601 UTC, `unseen` and `group`).
   A notification keeps one `ref` for its whole life: a toast that leaves for the center becomes a
-  `center-notification` record under the same ref. The center's records offer no steps yet;
-  neither `data` nor a form's values reach the snapshot. `mounted` says that a `NotificationCenter`
+  `center-notification` record under the same ref. Neither `data` nor a form's values reach the
+  snapshot. `mounted` says that a `NotificationCenter`
   panel is mounted. Without `center` the adapter is unchanged, and an app that does not import the
   center loads none of its code. New types: `ToasterCenterAgent`, `ToasterCenterAgentEntry`,
   `CenterEntry`, `CenterGroupEntry`, `CenterNotificationEntry` and `CenterPlace`.
@@ -32,6 +32,18 @@
   its own `listener-error`, not only the first, and a second subscriber that subscribes while a
   change is still being delivered no longer hears that change again (it gets an empty array, as
   the first subscriber always did).
+- `toasterAgent(controller, { center })` takes steps in the center, each as the agent (`source:
+  'agent'` in the change records) and allowed unless the bridge's `allow` says no: `open` and
+  `close` on the center's record; `expand` and `collapse` on a group of two notifications or more
+  while the center is open; `dismiss`, `show`, `fill` (`args: [name, value]`), `cancel` and `retry`
+  on a `center-notification`. `open` and `show` need a mounted `NotificationCenter` and are refused
+  while the person is using the Toaster; `show` opens the center and expands the notification's
+  group without moving focus. `close` is refused while a form in the center holds text the person
+  typed; `dismiss` closes the notification for the reason `programmatic` (a running action or
+  operation does not stop it) and is refused when the person typed in its form; `fill` never writes
+  over the person's text. `verbs` describes the `center`, `center-group` and `center-notification`
+  records, and says that dismissing notifications one by one is no way around a person clearing a
+  group or the whole center. Without `center`, `verbs` and every step are unchanged.
 - `createNotificationCenter` takes a `persist` setting, `{ key, storage?, revive? }`: after every
   change of its entries the center writes them to `localStorage` (or the `storage` given: anything
   with `getItem` and `setItem`, such as `sessionStorage` or localforage) under `key`, at most once

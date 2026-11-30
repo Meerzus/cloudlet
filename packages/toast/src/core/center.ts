@@ -4,10 +4,10 @@ import type {
 } from '../contracts/center.js';
 import type { ClearResult, MutationResult } from '../contracts/controller.js';
 import type { ChangeSource, Diagnostic } from '../contracts/events.js';
-import type { InputIssue, OperationAttemptToken } from '../contracts/identity.js';
+import type { InputIssue, NotificationHandle, OperationAttemptToken } from '../contracts/identity.js';
 import type { CenterCloseReason, CenterPort, FormDraft } from '../contracts/internal.js';
 import type { AdmissionResult, CloseReason, NotificationContent, NotificationSpec } from '../contracts/notifications.js';
-import type { CenterMemory, CenterReader, GroupMemory, OperationBinding, RecordState } from './controller.js';
+import type { CenterMemory, CenterReader, Delivery, GroupMemory, OperationBinding, RecordState } from './controller.js';
 import { APPLIED, UNCHANGED, getControllerKernel, reject, type ControllerKernel } from './controller.js';
 import { invokeAction, setFormValue } from './actions.js';
 import { copyData, validateSpec } from './validation.js';
@@ -235,6 +235,9 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       },
       mounted: () => panels > 0,
       memory: () => getMemory(),
+      setOpen: (next, by) => setOpen(next, by),
+      setExpanded: (key, value, by) => setExpanded(key, value, by),
+      reveal: (handle, by) => reveal(handle, by),
     }),
   });
   // Panels of `NotificationCenter` mounted now; each one counts until it unmounts.
@@ -382,27 +385,61 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     if (k.disposed) return reject('disposed');
     if (open === next) return UNCHANGED;
     return k.mutate((deliveries) => {
-      open = next;
+      if (next) { opening(by, deliveries); return; }
+      open = false;
       openedBy = by;
       memory = undefined;
-      if (!next) return;
-      seen = arrived;
-      // Every group opens collapsed, by whoever opened the center; closing leaves them as they are
-      // while the drawer leaves.
-      for (const key of expanded) remember(key, false, by);
-      expanded.clear();
-      // Every live toast that goes to the center leaves the Toaster in this one commit, with its
-      // form values, its action and its operation, whatever holds its time. The core moves the
-      // Island, attention, an agent's request and focus off each, as when a toast's time runs out.
-      for (const record of [...k.records.values()]) if (takes(record)) k.toCenter(record, by, deliveries);
     });
+  }
+
+  /** Opens the center inside the caller's transaction, on behalf of `by`. */
+  function opening(by: ChangeSource, deliveries: Delivery[]): void {
+    open = true;
+    openedBy = by;
+    memory = undefined;
+    seen = arrived;
+    // Every group opens collapsed, by whoever opened the center; closing leaves them as they are
+    // while the drawer leaves.
+    for (const key of expanded) remember(key, false, by);
+    expanded.clear();
+    // Every live toast that goes to the center leaves the Toaster in this one commit, with its
+    // form values, its action and its operation, whatever holds its time. The core moves the
+    // Island, attention, an agent's request and focus off each, as when a toast's time runs out.
+    for (const record of [...k.records.values()]) if (takes(record)) k.toCenter(record, by, deliveries);
   }
 
   /** Expands or collapses a group the snapshot shows with two entries or more, on behalf of `by`. */
   function setExpanded(key: string, value: boolean, by: ChangeSource): MutationResult {
+    if (k.disposed) return reject('disposed');
+    const group = getSnapshot().groups.find((item) => item.key === key);
+    // A group that left or shrank to one entry is gone for whoever still shows it.
+    if (!group || group.entries.length < 2) return reject('stale-handle');
+    if (group.expanded === value) return UNCHANGED;
     return k.mutate(() => {
       if (value) expanded.add(key); else expanded.delete(key);
       remember(key, value, by);
+    });
+  }
+
+  /**
+   * Brings an entry in front of the person on behalf of `by`, in one commit: opens the center if
+   * it is closed, and expands the entry's group if it has two entries or more. Never moves focus.
+   */
+  function reveal(handle: NotificationHandle, by: ChangeSource): MutationResult {
+    if (k.disposed) return reject('disposed');
+    const state = getSnapshot();
+    const entry = state.entries.find((item) => item.handle === handle);
+    if (!entry) return reject('stale-handle');
+    const key = entry.group;
+    const group = key === null ? undefined : state.groups.find((item) => item.key === key);
+    // Opening collapses every group, so a group expanded in a closed center is expanded again.
+    const expand = key !== null && group !== undefined && group.entries.length >= 2 && (!open || !group.expanded);
+    if (open && !expand) return UNCHANGED;
+    return k.mutate((deliveries) => {
+      if (!open) opening(by, deliveries);
+      if (!expand) return;
+      expanded.add(key);
+      remember(key, true, by);
     });
   }
 
@@ -531,10 +568,6 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     setExpanded(key: string, value: boolean): MutationResult {
       if (k.disposed) return reject('disposed');
       if (typeof key !== 'string' || typeof value !== 'boolean') return reject('invalid-input');
-      const group = getSnapshot().groups.find((item) => item.key === key);
-      // A group that left or shrank to one entry is gone for the interface that still shows it.
-      if (!group || group.entries.length < 2) return reject('stale-handle');
-      if (group.expanded === value) return UNCHANGED;
       return setExpanded(key, value, 'user');
     },
     clearGroup(key: string): ClearResult {

@@ -7,7 +7,8 @@ import type { NotificationContent } from '../contracts/notifications.js';
 import type { ActionSnapshot, ControllerSnapshot } from '../contracts/snapshots.js';
 import { fillFormValue, invokeAction } from './actions.js';
 import {
-  UNCHANGED, getControllerKernel, reject, type CenterMemory, type CenterMove, type ControllerKernel, type EventPayload, type FieldAuthor, type RecordState,
+  APPLIED, UNCHANGED, getControllerKernel, reject, type CenterMemory, type CenterMove, type CenterReader, type ControllerKernel, type EventPayload, type FieldAuthor,
+  type RecordState,
 } from './controller.js';
 
 // The agent adapter's way into a controller. Only the `agent` entry imports it, so the root entry
@@ -145,6 +146,31 @@ export interface ToasterPort<Slot> {
    */
   readonly press: (handle: NotificationHandle, grant: StepGrant, signal: CancellationSignal)
     => Promise<PressOutcome> | Rejection<HandleReason | 'no-command' | 'already-pending' | 'stale'>;
+  /** The agent's steps in the center the port was given; null without one. */
+  readonly center: CenterSteps | null;
+}
+
+/**
+ * An agent's steps in a notification center, each on behalf of `agent`. A step on a notification
+ * reaches only one that has left the Toaster for the center; a live toast is the Toaster's.
+ */
+export interface CenterSteps {
+  /** Opens the center, unless no panel is mounted or a person is busy with the Toaster. */
+  readonly open: () => Changed | Rejection<'disposed' | 'no-panel' | 'busy'>;
+  /** Closes the center, unless one of its forms holds what the person typed. */
+  readonly close: () => Changed | Rejection<'disposed' | 'busy'>;
+  /** Expands or collapses a group of two notifications or more; any other key is stale. */
+  readonly expand: (key: string, value: boolean) => Changed | Rejection<'disposed' | 'stale-handle'>;
+  /**
+   * Opens the center, if closed, and expands the notification's group, unless no panel is mounted
+   * or a person is busy with the Toaster. Never moves focus.
+   */
+  readonly show: (handle: NotificationHandle) => Changed | Rejection<HandleReason | 'no-panel' | 'busy'>;
+  /** Closes the notification for the reason `programmatic`. */
+  readonly dismiss: (handle: NotificationHandle) => Changed | Rejection<HandleReason>;
+  readonly cancel: ToasterPort<unknown>['cancel'];
+  readonly retry: ToasterPort<unknown>['retry'];
+  readonly fill: ToasterPort<unknown>['fill'];
 }
 
 const STRICTNESS = { allow: 0, confirm: 1, deny: 2 } as const;
@@ -202,6 +228,52 @@ export function createToasterPort<Slot>(controller: object, center?: object): To
   };
 
   const withRecord = k.withRecord;
+  const cancel = (record: RecordState<Slot>) => record.operation ? record.operation.cancel(undefined, 'agent') : reject('no-operation');
+  const retry = (record: RecordState<Slot>) => {
+    if (!record.operation) return reject('no-operation');
+    const result = record.operation.retry('agent');
+    return result.status === 'started' ? freeze({ status: 'started' as const }) : reject(result.reason);
+  };
+  const fill = (record: RecordState<Slot>, name: string, value: string) => fillFormValue(k, record, name, value);
+
+  const centerSteps = (center: CenterReader<Slot>): CenterSteps => {
+    // A record that has left the Toaster for the center; a live toast that goes there is the Toaster's.
+    const inCenter = <Args extends unknown[], Result>(action: (record: RecordState<Slot>, ...args: Args) => Result) =>
+      withRecord((record: RecordState<Slot>, ...args: Args) => k.centerRecords.get(record.handle.id) === record ? action(record, ...args) : reject('stale-handle'), true);
+    // A form in the center holds text the person typed: closing the drawer would interrupt them.
+    const typing = () => [...k.centerRecords.values()].some((record) => {
+      const form = k.formOf(record);
+      return form !== null && k.dirty(record) && Object.values(form.authors).includes('user');
+    });
+    return freeze<CenterSteps>({
+      open() {
+        if (k.disposed) return reject('disposed');
+        if (!center.mounted()) return reject('no-panel');
+        if (center.snapshot().open) return UNCHANGED;
+        if (k.interacting()) return reject('busy');
+        return center.setOpen(true, 'agent') as Changed;
+      },
+      close() {
+        if (k.disposed) return reject('disposed');
+        if (!center.snapshot().open) return UNCHANGED;
+        if (typing()) return reject('busy');
+        return center.setOpen(false, 'agent') as Changed;
+      },
+      expand: (key, value) => center.setExpanded(key, value, 'agent') as Changed | Rejection<'disposed' | 'stale-handle'>,
+      show: inCenter((record) => {
+        if (!center.mounted()) return reject('no-panel');
+        if (k.interacting()) return reject('busy');
+        return center.reveal(record.handle, 'agent') as Changed | Rejection<'stale-handle'>;
+      }),
+      dismiss: inCenter((record) => {
+        k.close(record, 'programmatic', 'agent');
+        return APPLIED;
+      }),
+      cancel: inCenter(cancel),
+      retry: inCenter(retry),
+      fill: inCenter(fill),
+    });
+  };
 
   return freeze<ToasterPort<Slot>>({
     read,
@@ -258,14 +330,11 @@ export function createToasterPort<Slot>(controller: object, center?: object): To
     clear: () => k.clear('clear', 'agent'),
     acknowledge: () => k.acknowledgeOverflow('agent'),
     // The current attempt's own capability: no token leaves the port.
-    cancel: withRecord((record) => record.operation ? record.operation.cancel(undefined, 'agent') : reject('no-operation')),
-    retry: withRecord((record) => {
-      if (!record.operation) return reject('no-operation');
-      const result = record.operation.retry('agent');
-      return result.status === 'started' ? freeze({ status: 'started' as const }) : reject(result.reason);
-    }),
-    fill: withRecord((record, name: string, value: string) => fillFormValue(k, record, name, value)),
+    cancel: withRecord(cancel),
+    retry: withRecord(retry),
+    fill: withRecord(fill),
     press: withRecord((record, grant: StepGrant, signal: CancellationSignal) => press(k, record, grant, signal)),
+    center: reader ? centerSteps(reader) : null,
   });
 }
 
