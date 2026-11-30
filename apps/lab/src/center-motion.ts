@@ -17,7 +17,11 @@ export const centerBaseline: NotificationCenterMotionConstants = {
   reflow: { stiffness: 448, damping: critical(448), mass: 1 },
   swap: 180, swapBlur: 4,
   reduced: 80,
-  stack: { step: 8, shrink: 0.05 },
+  stack: {
+    expand: { stiffness: 448, damping: critical(448), mass: 1 },
+    collapse: { stiffness: 448, damping: critical(448), mass: 1 },
+    step: 8, shrink: 0.05, reveal: 160, blur: 4, cascade: 0,
+  },
 };
 
 /** A spring as the panel edits it: "critical" derives the damping from stiffness and mass. */
@@ -95,16 +99,19 @@ const same = (a: number, b: number) => Math.abs(a - b) < 1e-9;
 
 /** Only what differs from the baseline, in the shape of `motion.overrides`. */
 export function centerOverrides(tuning: CenterTuning): NotificationCenterMotionOverrides {
-  const values = centerConstants(tuning) as unknown as Record<string, number | Record<string, number>>;
-  const base = centerBaseline as unknown as Record<string, number | Record<string, number>>;
-  const result: Record<string, number | Record<string, number>> = {};
-  for (const [key, value] of Object.entries(values)) {
-    const reference = base[key]!;
-    if (typeof value === 'number') { if (!same(value, reference as number)) result[key] = value; continue; }
-    const changed = Object.fromEntries(Object.entries(value).filter(([field, number]) => !same(number, (reference as Record<string, number>)[field]!)));
-    if (Object.keys(changed).length) result[key] = changed;
-  }
-  return result as NotificationCenterMotionOverrides;
+  // Nested to any depth: the stack's springs sit inside `stack`.
+  type Tree = { readonly [key: string]: number | Tree };
+  const diff = (values: Tree, base: Tree): Record<string, unknown> => {
+    const result: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(values)) {
+      const reference = base[key]!;
+      if (typeof value === 'number') { if (!same(value, reference as number)) result[key] = value; continue; }
+      const changed = diff(value, reference as Tree);
+      if (Object.keys(changed).length) result[key] = changed;
+    }
+    return result;
+  };
+  return diff(centerConstants(tuning) as unknown as Tree, centerBaseline as unknown as Tree) as NotificationCenterMotionOverrides;
 }
 
 /** The preset whose constants the tuning gives, or null for numbers of one's own. */

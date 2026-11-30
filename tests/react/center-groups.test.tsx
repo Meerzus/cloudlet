@@ -100,14 +100,22 @@ describe('NotificationCenter groups', () => {
     expect(expanded(center)).toBe(false);
   });
 
-  it('shows at most two edges: a stack of two has one, a stack of five two and the rest in its count', () => {
+  it('shows at most two edges: a stack of two has one, a stack of five two and the rest hidden behind them and in its count', () => {
     opened({}, 2);
     expect(stack('Deploys, 2 notifications').querySelectorAll('[data-cloudlet-place="edge"]')).toHaveLength(1);
     expect(stack('Deploys, 2 notifications').closest('li')).toHaveAttribute('data-peeks', '1');
     expect(more()).toHaveTextContent('Deploys · 1 more');
     cleanup();
     opened({}, 5);
-    expect(stack('Deploys, 5 notifications').querySelectorAll('.cloudlet-center-group-list > li')).toHaveLength(3);
+    const cards = [...stack('Deploys, 5 notifications').querySelectorAll<HTMLElement>('.cloudlet-center-group-list > li')];
+    expect(cards.map((card) => card.getAttribute('data-cloudlet-place'))).toEqual(['top', 'edge', 'edge', 'hidden', 'hidden']);
+    // The cards behind the edges are there to spread out of the stack, but nothing to read or reach.
+    for (const card of cards.slice(3)) {
+      expect(card).toHaveAttribute('aria-hidden', 'true');
+      expect(card).toHaveAttribute('inert');
+      expect(card).not.toHaveClass('cloudlet-center-edge');
+    }
+    expect(within(stack('Deploys, 5 notifications')).getAllByRole('listitem')).toEqual([cards[0]]);
     expect(stack('Deploys, 5 notifications').closest('li')).toHaveAttribute('data-peeks', '2');
     expect(more()).toHaveTextContent('Deploys · 4 more');
   });
@@ -240,8 +248,9 @@ describe('NotificationCenter groups', () => {
     expect(items()).toHaveLength(1);
     expect(within(items()[0]!).getByRole('heading', { level: 3, name: 'Two' })).toBeInTheDocument();
     expect(within(panel()).getByRole('heading', { level: 2, name: 'Notifications' })).toHaveFocus();
-    expect(panel().querySelector('.cloudlet-center-exits')!.children).toHaveLength(1);
-    expect(panel().querySelector('.cloudlet-center-exits')!.firstElementChild).toHaveTextContent('One');
+    const copies = panel().querySelectorAll('.cloudlet-center-exits > .cloudlet-card');
+    expect(copies).toHaveLength(1);
+    expect(copies[0]).toHaveTextContent('One');
   });
 
   it('hands focus from a cleared card of an expanded group to the next card, and from the last one to what follows the group', async () => {
@@ -355,19 +364,125 @@ describe('NotificationCenter groups: places and swipes', () => {
     expect(panel().querySelector('.cloudlet-center-exits')!.children).toHaveLength(0);
   });
 
-  it('expands and collapses at once: nothing in the list moves and no card grows in', async () => {
+  /** A card's written transform as numbers (no rule: at rest). */
+  function transform(card: Element) {
+    const declarations = rules()[`[data-cloudlet-motion-key="${card.getAttribute('data-cloudlet-motion-key')}"]`] ?? '';
+    const match = /translateY\((-?[\d.]+)px\) scale\(([\d.]+)\)/u.exec(declarations);
+    return match ? { y: Number(match[1]), s: Number(match[2]) } : { y: 0, s: 1 };
+  }
+  const deployCards = (name?: string) => [...stack(name).querySelectorAll<HTMLElement>('.cloudlet-center-group-list > li')];
+
+  it('spreads the cards out of the stack on its spring and gathers them back, turning mid-way without a jerk', async () => {
+    // The test DOM has no layout: every box is 0 px tall at 0, so an edge's place differs from the
+    // list's by its own step and narrowing only.
     const { center } = opened();
     await step(1000);
+    const [top, first, second] = deployCards();
     act(() => { (more() as HTMLButtonElement).click(); });
-    expect(Object.entries(rules()).filter(([selector, declarations]) => selector.includes('motion-key') && declarations !== '')).toEqual([]);
-    await step(1000);
+    // The first frame still shows the stack: each edge where it lay, then they move to the list.
+    expect(transform(top!)).toEqual({ y: 0, s: 1 });
+    expect(transform(first!)).toEqual({ y: 8, s: 0.95 });
+    expect(transform(second!)).toEqual({ y: 16, s: 0.9 });
+    await step(64);
+    const midway = transform(second!);
+    expect(midway.y).toBeGreaterThan(0);
+    expect(midway.y).toBeLessThan(16);
+    // "Show less" mid-way: the second card is an edge again, its CSS lowers it 16 px and narrows it
+    // to 90 % from its bottom, and its channels pick it up where it looks.
     act(() => { (showLess() as HTMLButtonElement).click(); });
-    expect(Object.entries(rules()).filter(([selector, declarations]) => selector.includes('motion-key') && declarations !== '')).toEqual([]);
     expect(expanded(center)).toBe(false);
+    // (The turn samples the spring at the click, a few ms after the last frame: within a pixel.)
+    const turned = transform(second!);
+    expect(Math.abs(16 + 0.9 * turned.y - midway.y)).toBeLessThan(1.5);
+    expect(Math.abs(0.9 * turned.s - midway.s)).toBeLessThan(0.01);
+    await step(1000);
+    for (const card of deployCards()) expect(rules()[`[data-cloudlet-motion-key="${card.getAttribute('data-cloudlet-motion-key')}"]`] ?? '').toBe('');
     // An arrival into the open center still grows in at the top.
     act(() => { center.add({ id: 'late', title: 'Late', description: text('New') }); });
     const late = within(items()[0]!).getByRole('heading', { level: 3, name: 'Late' }).closest('li')!;
     expect(rules()[`[data-cloudlet-motion-key="${late.getAttribute('data-cloudlet-motion-key')}"]`]).toMatch(/scale/u);
+  });
+
+  it('turns the cards back with a click on them while they still spread out, not once they stand or on a control', async () => {
+    const { center } = opened();
+    await step(1000);
+    act(() => { (more() as HTMLButtonElement).click(); });
+    await step(48);
+    fireEvent.click(within(stack()).getByText('Build 2'));
+    expect(expanded(center)).toBe(false);
+    act(() => { (more() as HTMLButtonElement).click(); });
+    await step(48);
+    // A control acts on its own.
+    fireEvent.click(within(stack()).getByRole('button', { name: 'Show less' }));
+    expect(expanded(center)).toBe(false);
+    act(() => { (more() as HTMLButtonElement).click(); });
+    await step(1000);
+    fireEvent.click(within(stack()).getByText('Build 2'));
+    expect(expanded(center)).toBe(true);
+  });
+
+  it('fades the cards behind the edges in as they spread out and out as they gather, hidden again at full opacity', async () => {
+    opened({}, 5);
+    await step(1000);
+    const hidden = deployCards('Deploys, 5 notifications')[4]!;
+    const rule = () => rules()[`[data-cloudlet-motion-key="${hidden.getAttribute('data-cloudlet-motion-key')}"]`] ?? '';
+    act(() => { (more() as HTMLButtonElement).click(); });
+    expect(hidden).not.toHaveAttribute('data-cloudlet-place');
+    expect(rule()).toContain('opacity: 0;');
+    await step(1000);
+    expect(rule()).toBe('');
+    act(() => { (within(stack('Deploys, 5 notifications')).getByRole('button', { name: 'Show less' }) as HTMLButtonElement).click(); });
+    expect(hidden).toHaveAttribute('data-cloudlet-place', 'hidden');
+    await step(64);
+    // Still showing while it fades into the stack, then left to its place's own hiding.
+    expect(rule()).toContain('visibility: visible');
+    expect(rule()).toMatch(/opacity: 0\.\d+/u);
+    await step(1000);
+    expect(rule()).toBe('');
+  });
+
+  it('puts the cards in their places at once under reduced motion, with the same result', async () => {
+    const { center } = opened({ reducedMotion: true }, 5);
+    await step(1000);
+    const writes: string[] = [];
+    const setProperty = CSSStyleDeclaration.prototype.setProperty;
+    vi.spyOn(CSSStyleDeclaration.prototype, 'setProperty').mockImplementation(function (this: CSSStyleDeclaration, property: string, value: string | null, priority?: string) {
+      if (property === 'transform' || property === 'translate' || property === 'clip-path') writes.push(`${property}: ${value}`);
+      return setProperty.call(this, property, value, priority);
+    });
+    act(() => { (more() as HTMLButtonElement).click(); });
+    await step(16);
+    act(() => { (within(stack('Deploys, 5 notifications')).getByRole('button', { name: 'Show less' }) as HTMLButtonElement).click(); });
+    await step(1000);
+    act(() => { (more() as HTMLButtonElement).click(); });
+    await step(1000);
+    expect(writes).toEqual([]);
+    expect(expanded(center)).toBe(true);
+    expect(within(stack('Deploys, 5 notifications')).getAllByRole('heading', { level: 4 })).toHaveLength(5);
+    expect(Object.entries(rules()).filter(([selector, declarations]) => selector.includes('motion-key') && declarations !== '')).toEqual([]);
+  });
+
+  it('lets a cleared group leave as copies, edges included, under keys of their own', async () => {
+    opened();
+    await step(1000);
+    const live = () => new Set([...panel().querySelectorAll('.cloudlet-center-list [data-cloudlet-motion-key]')].map((element) => element.getAttribute('data-cloudlet-motion-key')));
+    const before = live();
+    const stackClear = stack().querySelector<HTMLElement>('[data-cloudlet-control="stack-clear"]')!;
+    act(() => { stackClear.click(); });
+    act(() => { stackClear.click(); });
+    const exits = panel().querySelector('.cloudlet-center-exits')!;
+    const copies = [...exits.children];
+    // The top card and both edges (one with the edge's look), and the button under the stack.
+    expect(copies.filter((copy) => copy.classList.contains('cloudlet-card'))).toHaveLength(3);
+    expect(copies.filter((copy) => copy.hasAttribute('data-cloudlet-edge'))).toHaveLength(2);
+    expect(copies.some((copy) => copy.matches('.cloudlet-center-more[data-cloudlet-unreveal]'))).toBe(true);
+    const keys = copies.map((copy) => copy.getAttribute('data-cloudlet-motion-key'));
+    for (const key of keys) {
+      expect(before.has(key)).toBe(false);
+      expect(live().has(key)).toBe(false);
+    }
+    await step(1000);
+    expect(exits.children).toHaveLength(0);
   });
 });
 

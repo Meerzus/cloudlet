@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { CENTER_MOTION, createCenterMotion, resolveCenterMotion } from '../../packages/toast/src/react/center-motion.js';
+import { CENTER_MOTION, cascadeDelay, createCenterMotion, resolveCenterMotion, restClip, stackLook, stackVisual } from '../../packages/toast/src/react/center-motion.js';
+import type { StackBox } from '../../packages/toast/src/react/center-motion.js';
 
 function harness(options: { reducedMotion?: boolean; timeScale?: number; constants?: ReturnType<typeof resolveCenterMotion> } = {}) {
   let time = 0;
@@ -266,6 +267,114 @@ describe('the notification center list motion', () => {
   });
 });
 
+describe('the notification center stack motion', () => {
+  const geometry = CENTER_MOTION.stack;
+  // A collapsed stack of a 60 px top card with 80 px cards under it, and the same group expanded
+  // under a 42 px heading row (cards 10 px apart).
+  const plain = (top: number, height = 80): StackBox => ({ kind: 'plain', top, height, list: 42, first: 60, level: 0 });
+  const edge = (level: number, height = 80): StackBox => ({ kind: level > 2 ? 'hidden' : 'edge', top: 0, height, list: 0, first: 60, level: Math.min(level, 2) });
+  const look = (motion: ReturnType<typeof harness>['motion'], key: string) => ({
+    y: motion.value(`y:${key}`), s: motion.value(`s:${key}`), c: motion.value(`c:${key}`), vy: 0, vs: 0, clipping: motion.moving(`c:${key}`),
+  });
+
+  it('maps a look between places both ways: an edge is lower, narrower and clipped to the top card', () => {
+    const rest = { y: 0, s: 1, c: 0, vy: 0, vs: 0, clipping: false };
+    // The first edge: its bottom 8 px under the top card's, 95 % wide, 60 px of it showing.
+    const visual = stackVisual(edge(1), rest, geometry);
+    expect(visual.bottom).toBe(68);
+    expect(visual.scale).toBeCloseTo(0.95, 9);
+    expect(visual.bottom - visual.top).toBeCloseTo(60 * 0.95, 9);
+    expect(restClip(edge(1))).toBe(20);
+    expect(restClip(edge(1, 40))).toBe(0);
+    // The same look in a card of the expanded list, and back.
+    const target = plain(132);
+    const there = stackLook(target, visual, geometry);
+    expect(there.s).toBeCloseTo(0.95, 9);
+    expect(there.c).toBeCloseTo(20, 9);
+    const again = stackVisual(target, { ...there, clipping: true }, geometry);
+    expect(again.top).toBeCloseTo(visual.top, 9);
+    expect(again.bottom).toBeCloseTo(visual.bottom, 9);
+    expect(again.scale).toBeCloseTo(visual.scale, 9);
+    expect(stackLook(edge(1), again, geometry)).toMatchObject({ y: expect.closeTo(0, 9), s: expect.closeTo(1, 9), c: expect.closeTo(20, 9) });
+  });
+
+  it('spreads a card out of the stack on the expand spring and turns it back mid-way from where it is, with its speed', () => {
+    const { motion, step, settle } = harness();
+    const from = edge(2);
+    const to = plain(222);
+    motion.fold('a', current => stackLook(to, stackVisual(from, current, geometry), geometry), { spring: geometry.expand, clip: restClip(to) });
+    // The first frame still shows the second edge.
+    const start = stackVisual(to, look(motion, 'a'), geometry);
+    expect(start.bottom).toBeCloseTo(76, 6);
+    expect(start.scale).toBeCloseTo(0.9, 6);
+    step(48);
+    const before = stackVisual(to, look(motion, 'a'), geometry);
+    step(16);
+    const moving = stackVisual(to, look(motion, 'a'), geometry);
+    const speed = moving.bottom - before.bottom;
+    expect(speed).toBeGreaterThan(0);
+    // "Show less": the card is an edge again, and gathers back from where it looks, still moving down for a moment.
+    motion.fold('a', current => stackLook(from, stackVisual(to, current, geometry), geometry), { spring: geometry.collapse, clip: restClip(from) });
+    const turned = stackVisual(from, look(motion, 'a'), geometry);
+    expect(turned.bottom).toBeCloseTo(moving.bottom, 6);
+    expect(turned.scale).toBeCloseTo(moving.scale, 6);
+    step(4);
+    expect(stackVisual(from, look(motion, 'a'), geometry).bottom).toBeGreaterThan(moving.bottom);
+    settle();
+    expect(look(motion, 'a')).toMatchObject({ y: 0, s: 1, clipping: false });
+    expect(motion.value('c:a')).toBe(restClip(from));
+    expect(motion.running).toBe(false);
+  });
+
+  it('fades a hidden card in and out, back at full opacity behind the edges once it is out', () => {
+    const { motion, step, settle } = harness();
+    const done = (to: StackBox, from: StackBox, fade: 'in' | 'out') =>
+      motion.fold('h', current => stackLook(to, stackVisual(from, current, geometry), geometry), { spring: geometry.expand, clip: restClip(to), fade });
+    done(plain(312), edge(3), 'in');
+    expect(motion.value('o:h')).toBe(0);
+    step(80);
+    expect(motion.value('o:h')).toBeGreaterThan(0);
+    settle();
+    expect(motion.value('o:h')).toBe(1);
+    done(edge(3), plain(312), 'out');
+    step(80);
+    const fading = motion.value('o:h');
+    expect(fading).toBeLessThan(1);
+    // Turned back mid-way: it fades in again from there.
+    done(plain(312), edge(3), 'in');
+    expect(motion.value('o:h')).toBe(fading);
+    settle();
+    expect(motion.value('o:h')).toBe(1);
+    done(edge(3), plain(312), 'out');
+    settle();
+    expect(motion.value('o:h')).toBe(1);
+  });
+
+  it('holds a still card for its cascade delay: the share of the first card\'s way', () => {
+    expect(cascadeDelay(geometry.expand, 0)).toBe(0);
+    const delay = cascadeDelay(geometry.expand, 0.06);
+    expect(delay).toBeGreaterThan(0);
+    expect(cascadeDelay(geometry.expand, 0.12)).toBeGreaterThan(delay);
+    const { motion, step } = harness();
+    motion.fold('b', current => ({ ...current, y: -40 }), { spring: geometry.expand, clip: 0, delay });
+    step(Math.max(1, delay - 2));
+    expect(motion.value('y:b')).toBe(-40);
+    step(32);
+    expect(motion.value('y:b')).toBeGreaterThan(-40);
+  });
+
+  it('puts a card in its place at once under reduced motion, and fades a hidden one for `reduced` ms', () => {
+    const { motion, step, settle } = harness({ reducedMotion: true });
+    motion.fold('r', current => stackLook(plain(132), stackVisual(edge(3), current, geometry), geometry), { spring: geometry.expand, clip: 0, fade: 'in', delay: 50 });
+    expect(look(motion, 'r')).toMatchObject({ y: 0, s: 1, clipping: false });
+    expect(motion.value('o:r')).toBe(0);
+    step(40);
+    expect(motion.value('o:r')).toBeGreaterThan(0);
+    expect(settle()).toBeLessThanOrEqual(CENTER_MOTION.reduced);
+    expect(motion.value('o:r')).toBe(1);
+  });
+});
+
 describe('resolveCenterMotion', () => {
   it('keeps the defaults for invalid fields and takes valid ones, nested springs partially', () => {
     expect(resolveCenterMotion(undefined)).toBe(CENTER_MOTION);
@@ -281,6 +390,21 @@ describe('resolveCenterMotion', () => {
     expect(resolved.swap).toBe(300);
     expect(resolved.reduced).toBe(0);
     expect('unknown' in resolved).toBe(false);
+  });
+
+  it('takes the stack\'s fields and springs partially, by the same contract', () => {
+    const resolved = resolveCenterMotion({ stack: { expand: { stiffness: 900, mass: 2 }, collapse: { damping: -1 }, step: 10, shrink: Number.NaN, cascade: 0.06, reveal: -5 } });
+    expect(resolved.stack).toEqual({
+      ...CENTER_MOTION.stack, expand: { stiffness: 900, damping: CENTER_MOTION.stack.expand.damping, mass: 2 }, step: 10, cascade: 0.06,
+    });
+    expect(resolveCenterMotion({ stack: { expand: { stiffness: 0 } } }).stack.expand).toEqual(CENTER_MOTION.stack.expand);
+  });
+
+  it('starts the stack from the brief: 448 critically damped both ways, 8 px and 5 % per edge, 160 ms reveal from 4 px, no cascade', () => {
+    expect(CENTER_MOTION.stack).toEqual({
+      expand: { stiffness: 448, damping: 2 * Math.sqrt(448), mass: 1 }, collapse: { stiffness: 448, damping: 2 * Math.sqrt(448), mass: 1 },
+      step: 8, shrink: 0.05, reveal: 160, blur: 4, cascade: 0,
+    });
   });
 
   it('starts from the bench: 320 critically damped, closing 1.5 times stiffer, 12 % trail, reflow 448', () => {

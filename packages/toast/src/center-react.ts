@@ -76,17 +76,27 @@ export interface NotificationCenterMotionConstants {
   /** Reduced motion: opening, closing and the list change opacity only, for this long. */
   readonly reduced: number;
   /**
-   * A collapsed stack: up to two edges under its top card, each `step` px lower than the one above
-   * and narrower by `shrink` of the card's width (0.05 = 5 %, so 0.95 and 0.90).
+   * A group of two notifications or more. Collapsed, up to two edges lie under its top card, each
+   * `step` px lower than the one above and narrower by `shrink` of the card's width (0.05 = 5 %, so
+   * 0.95 and 0.90). Its cards move between the stack and the list on `expand` and `collapse`; an
+   * edge's content shows over `reveal` ms from a `blur` px blur, as the group's heading row and the
+   * button under the stack swap; the n-th card of the group starts once the first has covered
+   * n × `cascade` of its way (0.06 = 6 % per card, up to the eighth; 0 moves them together).
    */
-  readonly stack: { readonly step: number; readonly shrink: number };
+  readonly stack: {
+    readonly expand: CloudletSpring;
+    readonly collapse: CloudletSpring;
+    readonly step: number;
+    readonly shrink: number;
+    readonly reveal: number;
+    readonly blur: number;
+    readonly cascade: number;
+  };
 }
 
-/** Partial `NotificationCenterMotionConstants`; nested springs may be partial too. */
-export type NotificationCenterMotionOverrides = {
-  readonly [K in keyof NotificationCenterMotionConstants]?: NotificationCenterMotionConstants[K] extends number
-    ? number : Partial<NotificationCenterMotionConstants[K]>;
-};
+type PartialMotion<T> = { readonly [K in keyof T]?: T[K] extends number ? number : PartialMotion<T[K]> };
+/** Partial `NotificationCenterMotionConstants`; nested springs and the stack's fields may be partial too. */
+export type NotificationCenterMotionOverrides = PartialMotion<NotificationCenterMotionConstants>;
 
 export interface NotificationCenterMotion {
   /**

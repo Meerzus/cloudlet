@@ -28,8 +28,17 @@ export const CENTER_MOTION: NotificationCenterMotionConstants = {
   swap: 180, swapBlur: 4,
   /** Reduced motion: opening, closing and the list change opacity only, for this long. */
   reduced: 80,
-  /** A collapsed stack: each edge under its top card lies `step` px lower and `shrink` narrower than the one above. */
-  stack: { step: 8, shrink: 0.05 },
+  /**
+   * A group: its cards move between the stack and the list on `expand` and `collapse` (as the
+   * reflow, critically damped); collapsed, each edge under the top card lies `step` px lower and
+   * `shrink` narrower than the one above; an edge's content shows over `reveal` ms from a `blur` px
+   * blur, as the heading row and the button under the stack swap; `cascade` 0 moves the cards together.
+   */
+  stack: {
+    expand: { stiffness: 448, damping: critical(448), mass: 1 },
+    collapse: { stiffness: 448, damping: critical(448), mass: 1 },
+    step: 8, shrink: 0.05, reveal: 160, blur: 4, cascade: 0,
+  },
 };
 
 /** Cards after the eighth trail like the eighth. */
@@ -46,22 +55,91 @@ export function resolveCenterMotion(overrides: NotificationCenterMotionOverrides
   if (!overrides || typeof overrides !== 'object') return CENTER_MOTION;
   const valid = (key: string, value: unknown): value is number =>
     typeof value === 'number' && Number.isFinite(value) && (positive.has(key) ? value > 0 : value >= 0);
-  const result: Record<string, unknown> = {};
-  for (const [key, base] of Object.entries(CENTER_MOTION) as [string, unknown][]) {
-    const override = (overrides as Record<string, unknown>)[key];
-    if (typeof base === 'number') result[key] = valid(key, override) ? override : base;
-    else {
-      const fields = { ...(base as Record<string, number>) };
-      if (override && typeof override === 'object') {
-        for (const field of Object.keys(fields)) {
-          const value = (override as Record<string, unknown>)[field];
-          if (valid(field, value)) fields[field] = value;
-        }
-      }
-      result[key] = fields;
+  // Nested to any depth (the stack's springs sit inside `stack`): every number of the defaults is a field.
+  const resolve = (base: Record<string, unknown>, override: unknown): Record<string, unknown> => {
+    const source = override && typeof override === 'object' ? override as Record<string, unknown> : {};
+    const result: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(base)) {
+      result[key] = typeof value === 'number' ? valid(key, source[key]) ? source[key] : value : resolve(value as Record<string, unknown>, source[key]);
     }
+    return result;
+  };
+  return resolve(CENTER_MOTION as unknown as Record<string, unknown>, overrides) as unknown as NotificationCenterMotionConstants;
+}
+
+type Spring = NotificationCenterMotionConstants['reflow'];
+const delays = new Map<string, number>();
+/**
+ * How long (ms at `timeScale: 1`) a card waits so that it starts once the first card of its group
+ * has covered `share` of its way on `spring` from rest: the stack's cascade. Cached per spring.
+ */
+export function cascadeDelay(spec: Spring, share: number): number {
+  if (!(share > 0)) return 0;
+  const goal = Math.min(share, 0.95) * PERMILLE;
+  const name = `${spec.stiffness}/${spec.damping}/${spec.mass}/${goal}`;
+  let delay = delays.get(name);
+  if (delay === undefined) {
+    const generator = spring({ from: 0, to: PERMILLE, velocity: 0, ...spec });
+    delay = 0;
+    while (delay < 5000 && generator.next(delay).value < goal) delay++;
+    if (delays.size > 64) delays.clear();
+    delays.set(name, delay);
   }
-  return result as unknown as NotificationCenterMotionConstants;
+  return delay;
+}
+
+/**
+ * A card of a group in the group's own terms (px from the top of its `li`, layout values untouched
+ * by transforms). `plain` is a card in the flow, its look scaled from its top centre: the top card
+ * of a stack and every card of an expanded group. `edge` (levels 1 and 2) and `hidden` (behind the
+ * second edge, at level 2) are bottom-aligned with the top card (`list` + `first`), lowered by
+ * `step × level` and narrowed from their bottom centre by the CSS, and clipped at rest to the top
+ * card's height (`restClip`).
+ */
+export interface StackBox {
+  readonly kind: 'plain' | 'edge' | 'hidden';
+  /** Plain: the card's layout top. */
+  readonly top: number;
+  /** The card's own height. */
+  readonly height: number;
+  /** The top of the group's list, and the height of the stack's top card. */
+  readonly list: number;
+  readonly first: number;
+  /** 0 for a plain card, 1 or 2 for an edge, 2 for a hidden card. */
+  readonly level: number;
+}
+/** A card's channels in its box's terms: offset, scale and clip from the top, with the speeds (per second). */
+export interface StackLook { readonly y: number; readonly s: number; readonly c: number; readonly vy: number; readonly vs: number }
+/** What a card looks like in the group: the visible top and bottom, its scale, and their speeds. */
+export interface StackVisual { readonly top: number; readonly bottom: number; readonly scale: number; readonly vbottom: number; readonly vscale: number }
+type StackGeometry = Pick<NotificationCenterMotionConstants['stack'], 'step' | 'shrink'>;
+
+/** The clip from the top a card's place gives it at rest: an edge shows the top card's height. */
+export const restClip = (box: StackBox) => box.kind === 'plain' ? 0 : Math.max(0, box.height - box.first);
+const narrowing = (box: StackBox, geometry: StackGeometry) => Math.max(0.05, 1 - box.level * geometry.shrink);
+
+/** How a card looks with `look` in `box`; the clip in force is the channel's while it runs (`clipping`), else the place's own. */
+export function stackVisual(box: StackBox, look: StackLook & { readonly clipping: boolean }, geometry: StackGeometry): StackVisual {
+  const clip = look.clipping ? look.c : restClip(box);
+  if (box.kind === 'plain') {
+    const base = box.top + look.y;
+    return { top: base + clip * look.s, bottom: base + box.height * look.s, scale: look.s, vbottom: look.vy + box.height * look.vs, vscale: look.vs };
+  }
+  const narrow = narrowing(box, geometry);
+  const bottom = box.list + box.first + box.level * geometry.step + narrow * look.y;
+  const scale = narrow * look.s;
+  return { top: bottom - scale * (box.height - clip), bottom, scale, vbottom: narrow * look.vy, vscale: narrow * look.vs };
+}
+
+/** The channels that give a card in `box` the look `visual`: the inverse of `stackVisual`, the clip within the card. */
+export function stackLook(box: StackBox, visual: StackVisual, geometry: StackGeometry): StackLook {
+  const scale = Math.max(1e-3, visual.scale);
+  const c = Math.min(box.height, Math.max(0, box.height - (visual.bottom - visual.top) / scale));
+  if (box.kind === 'plain') {
+    return { y: visual.bottom - box.top - box.height * scale, s: scale, c, vy: visual.vbottom - box.height * visual.vscale, vs: visual.vscale };
+  }
+  const narrow = narrowing(box, geometry);
+  return { y: (visual.bottom - box.list - box.first - box.level * geometry.step) / narrow, s: scale / narrow, c, vy: visual.vbottom / narrow, vs: visual.vscale / narrow };
 }
 
 /**
@@ -86,11 +164,13 @@ interface ChannelState {
 /**
  * Channels: `p` (drawer position in thousandths), `fade` (the panel's opacity, reduced motion only)
  * and per card `x:<key>` (sideways offset under a finger, px), `y:<key>` (offset from its layout
- * place, px), `s:<key>` (scale), `o:<key>` (opacity).
+ * place, px), `s:<key>` (scale), `c:<key>` (clip from its top, px, while it moves in a group) and
+ * `o:<key>` (opacity).
  */
-const resting = (key: string) => key === 'p' || key.startsWith('x:') || key.startsWith('y:') ? 0 : 1;
+const resting = (key: string) => key === 'p' || key.startsWith('x:') || key.startsWith('y:') || key.startsWith('c:') ? 0 : 1;
 /** Spatial channels jump under reduced motion; opacity channels fade for `reduced` ms. */
-const spatial = (key: string) => key === 'p' || key.startsWith('x:') || key.startsWith('y:') || key.startsWith('s:');
+const spatial = (key: string) => key === 'p' || key.startsWith('x:') || key.startsWith('y:') || key.startsWith('s:') || key.startsWith('c:');
+const CARD_CHANNELS = ['x:', 'y:', 's:', 'c:', 'o:'] as const;
 
 interface CenterMotionOptions {
   readonly now: () => number;
@@ -168,6 +248,8 @@ export function createCenterMotion(options: CenterMotionOptions) {
     sample(options.now());
     flush();
     complete();
+    // A completion may place a channel (a hidden card's opacity back at rest).
+    flush();
     if (groups.size || busy(channels.keys())) schedule();
   }
   function jump(key: string, value: number) {
@@ -177,18 +259,28 @@ export function createCenterMotion(options: CenterMotionOptions) {
     state.velocity = 0;
     state.animation = null;
   }
-  function to(key: string, target: number, spec: Spec, time: number) {
+  /** Retargets a channel from its value and speed; `delay` (ms at `timeScale: 1`) holds it where it is first. */
+  function to(key: string, target: number, spec: Spec, time: number, delay = 0) {
     const state = channel(key);
     if (reduced) {
       if (spatial(key)) return jump(key, target);
       spec = { tween: m.reduced };
+      delay = 0;
     }
     state.target = target;
     if (state.value === target && !state.animation) return;
     const generator = 'tween' in spec
       ? tweenGenerator(state.value, target, spec.tween)
       : spring({ from: state.value, to: target, velocity: state.velocity / timeScale, ...spec });
-    state.animation = { generator, start: time };
+    state.animation = { generator, start: time + delay / timeScale };
+  }
+  /** Puts a channel at `value` with `velocity` (real-time units per second), for a retarget that follows. */
+  function set(key: string, value: number, velocity: number) {
+    const state = channel(key);
+    const next = Number.isFinite(value) ? value : state.target;
+    if (state.value !== next) changed.add(key);
+    state.value = next;
+    state.velocity = Number.isFinite(velocity) ? velocity : 0;
   }
   function after(name: string, keys: readonly string[], done?: () => void) {
     if (done) groups.set(name, { keys, done }); else groups.delete(name);
@@ -272,26 +364,65 @@ export function createCenterMotion(options: CenterMotionOptions) {
       });
     },
     /**
+     * A card of a group moved between places (the stack's top, its edges, behind them, the list of
+     * an expanded group): `rebase` turns its current channels into its new place's terms, so it
+     * looks where it was and keeps its speed, and it springs to the place on `spring` (the clip to
+     * `clip`, the place's own). `delay` holds a card that stands still (the cascade). `fade: 'in'`
+     * shows a card that was hidden over `stack.reveal` ms; `'out'` fades it out, then leaves it to
+     * its place's own hiding at full opacity.
+     */
+    fold(key: string, rebase: (look: StackLook & { readonly clipping: boolean }) => StackLook,
+      options: { readonly spring: Spec; readonly clip: number; readonly delay?: number | undefined; readonly fade?: 'in' | 'out' | undefined }) {
+      request(time => {
+        const y = channel(`y:${key}`);
+        const s = channel(`s:${key}`);
+        const c = channel(`c:${key}`);
+        const o = channel(`o:${key}`);
+        const still = !y.animation && !s.animation && !c.animation;
+        const next = rebase({ y: y.value, s: s.value, c: c.value, vy: y.velocity, vs: s.velocity, clipping: !!c.animation });
+        const delay = still ? Math.max(0, options.delay ?? 0) : 0;
+        set(`y:${key}`, next.y, next.vy);
+        set(`s:${key}`, next.s, next.vs);
+        set(`c:${key}`, next.c, 0);
+        to(`y:${key}`, 0, options.spring, time, delay);
+        to(`s:${key}`, 1, options.spring, time, delay);
+        to(`c:${key}`, options.clip, options.spring, time, delay);
+        const fade = { tween: m.stack.reveal };
+        if (options.fade === 'out') {
+          to(`o:${key}`, 0, fade, time, delay);
+          after(`fade:${key}`, [`o:${key}`], () => jump(`o:${key}`, 1));
+          return;
+        }
+        groups.delete(`fade:${key}`);
+        if (options.fade === 'in' && !o.animation && o.value === 1) jump(`o:${key}`, 0);
+        if (o.value !== 1 || o.animation) to(`o:${key}`, 1, fade, time, delay);
+      });
+    },
+    /**
      * Starts a leaving card (its inert copy) from a card's current look, then fades and shrinks it.
      * A swiped card (`fling`) instead keeps flying sideways to `fling.to` px from where the finger let
-     * it go, with the release speed (px per second), and fades.
+     * it go, with the release speed (px per second), and fades. `rest` is where the copy's card lay,
+     * in the copy's terms (an edge of a stack: lower, narrower, clipped); it shrinks from there.
      */
-    exit(key: string, from: { x?: number; y: number; scale: number; opacity: number }, done: () => void,
-      fling?: { readonly to: number; readonly velocity: number }) {
+    exit(key: string, from: { x?: number; y: number; scale: number; opacity: number; clip?: number }, done: () => void,
+      fling?: { readonly to: number; readonly velocity: number }, rest?: { readonly y: number; readonly s: number; readonly c: number }) {
       request(time => {
         jump(`x:${key}`, from.x ?? 0); jump(`y:${key}`, from.y); jump(`s:${key}`, from.scale); jump(`o:${key}`, from.opacity);
+        jump(`c:${key}`, from.clip ?? 0);
+        const home = rest ?? { y: 0, s: 1, c: 0 };
         // Calm: the copy only fades where it stands.
         if (!reduced && fling) {
           channel(`x:${key}`).velocity = Number.isFinite(fling.velocity) ? fling.velocity : 0;
           to(`x:${key}`, fling.to, m.reflow, time);
-          to(`y:${key}`, 0, m.reflow, time);
+          to(`y:${key}`, home.y, m.reflow, time);
         } else if (!reduced) {
           to(`x:${key}`, 0, m.reflow, time);
-          to(`y:${key}`, 0, m.reflow, time);
-          to(`s:${key}`, m.enter.scale, exitSpring(), time);
+          to(`y:${key}`, home.y, m.reflow, time);
+          to(`s:${key}`, home.s * m.enter.scale, exitSpring(), time);
+          to(`c:${key}`, home.c, m.reflow, time);
         }
         to(`o:${key}`, 0, exitSpring(), time);
-        after(`exit:${key}`, [`x:${key}`, `y:${key}`, `s:${key}`, `o:${key}`], done);
+        after(`exit:${key}`, CARD_CHANNELS.map(prefix => prefix + key), done);
       });
     },
     /** A finger moves a card sideways to `x` px. */
@@ -308,9 +439,12 @@ export function createCenterMotion(options: CenterMotionOptions) {
     },
     /** Drops a card's channels (it left the list, or its copy finished leaving). */
     forget(key: string) {
-      for (const prefix of ['x:', 'y:', 's:', 'o:']) channels.delete(prefix + key);
+      for (const prefix of CARD_CHANNELS) channels.delete(prefix + key);
       groups.delete(`exit:${key}`);
+      groups.delete(`fade:${key}`);
     },
+    /** True while a channel runs (or waits out its delay). */
+    moving(key: string): boolean { return !!channels.get(key)?.animation; },
     setReducedMotion(next: boolean) {
       if (disposed || reduced === next) return;
       request(time => {

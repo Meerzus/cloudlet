@@ -139,10 +139,9 @@
   expanded one `aria-expanded="true"`; its cards' titles are `h4`. When the pressed button leaves
   with the change, focus goes to the name after expanding and to the button after collapsing; a
   swipe away from the edge over a collapsed stack does nothing, and a card of an expanded group
-  swipes on its own. Expanding and collapsing are instant for now. New labels `group`, `more`,
-  `stack` and `showLess`, new parts `group`, `group-header`, `group-title`, `show-less`,
-  `group-list`, `edge` and `more`, and a new motion constant `stack` (`step` 8 px, `shrink` 0.05)
-  that `motion.overrides` takes.
+  swipes on its own. New labels `group`, `more`, `stack` and `showLess`, new parts `group`,
+  `group-header`, `group-title`, `show-less`, `group-list`, `edge` and `more`, and a new motion
+  constant `stack` (`step` 8 px, `shrink` 0.05) that `motion.overrides` takes.
 - The notification center clears a group and the whole center in two presses, as the Island's
   Clear all does. An expanded group's heading row gets "Clear" after "Show less", a collapsed
   stack a clear button in place of its top card's time on hover and focus, and the panel's header
@@ -159,6 +158,19 @@
   labels `clearGroup`, `clearGroupConfirm`, `clearStack` ("Clear Deploys", the stack's clear
   button), `clearAll` and `clearAllConfirm`, new parts `clear-all`, `group-clear` and
   `stack-clear`.
+- The notification center's stacks move. Expanding a group spreads its cards out of the stack to
+  their places in the list, and collapsing gathers them back, each card from where it looks (an
+  edge lower and narrower) on a spring that a click mid-way turns from its place and speed; the
+  cards behind the edges are in the document now, inert and hidden, and fade in and out as they
+  come and go, an edge's content shows with a blur, the cards below the group move on the reflow,
+  and the heading row and the button under the stack swap with a blur. While the cards still spread
+  out, a click on them (not on a control) collapses the group again. A notification arriving in a
+  collapsed stack grows in on top as the old top card sinks into the first edge; a cleared group or
+  center leaves as inert copies all at once, edges included, while the rest moves up and "No
+  notifications" fades in. Under reduced motion the cards take their places at once and only
+  opacity changes. The motion constant `stack` gains `expand` and `collapse` (448, critically
+  damped), `reveal` (160 ms), `blur` (4 px) and `cascade` (0), all taken by `motion.overrides`,
+  springs partially.
 
 ## 1.4.1 — 2026-11-29
 

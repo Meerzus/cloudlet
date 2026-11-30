@@ -128,6 +128,11 @@ const clearParts: readonly NotificationCenterPart[] = ['clear-all', 'group-clear
 const wrongConfirm: Partial<NotificationCenterLabels> = { clearGroupConfirm: (count: string) => count };
 const stackMotion: NotificationCenterMotionOverrides = { stack: { step: 10 } };
 const stackStep: number = ({} as NotificationCenterMotionConstants).stack.step;
+// The stack's springs and numbers, partially, by the same contract.
+const stackSprings: NotificationCenterMotionOverrides = { stack: { expand: { stiffness: 900 }, collapse: { damping: 45 }, reveal: 200, blur: 6, cascade: 0.06 } };
+const stackExpand: number = ({} as NotificationCenterMotionConstants).stack.expand.stiffness;
+// @ts-expect-error A spring's field is a number.
+const wrongSpring: NotificationCenterMotionOverrides = { stack: { expand: { stiffness: '900' } } };
 // @ts-expect-error The count of `more` is a number.
 const wrongMore: Partial<NotificationCenterLabels> = { more: (label: string, count: string) => label + count };
 // @ts-expect-error No such part.
@@ -138,7 +143,7 @@ function Bell(): ReactNode {
   return createElement('button', { type: 'button', ...state.triggerProps }, `Bell ${unseen}`);
 }
 void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComponent, drawerHook, part, labels, centerMotion, wrongMotion,
-  stackLabels, stackParts, stackMotion, stackStep, wrongMore, wrongPart, clearLabels, clearParts, wrongConfirm];
+  stackLabels, stackParts, stackMotion, stackStep, stackSprings, stackExpand, wrongSpring, wrongMore, wrongPart, clearLabels, clearParts, wrongConfirm];
 // @ts-expect-error The drawer needs its center.
 void createElement(NotificationCenter, {});
 // @ts-expect-error The side is physical: left or right.

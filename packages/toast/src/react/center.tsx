@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { MouseEvent as ReactMouseEvent, ReactElement, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterGroup } from '../contracts/center.js';
@@ -12,8 +12,8 @@ import { Body, defaultLabels as toasterLabels, glyph, Heading, partClasses, slot
 import { attachCenterGestures } from './center-gestures.js';
 import { useTwoStepClear } from './center-clear.js';
 import type { TwoStepClear } from './center-clear.js';
-import { createCenterMotion, LAG_CARDS, resolveCenterMotion } from './center-motion.js';
-import type { CenterMotion } from './center-motion.js';
+import { cascadeDelay, createCenterMotion, LAG_CARDS, resolveCenterMotion, restClip, stackLook, stackVisual } from './center-motion.js';
+import type { CenterMotion, StackBox } from './center-motion.js';
 import { focusIfVisible } from './focus.js';
 import { watchReducedMotion } from './reduced.js';
 import type { PartClass } from './card.js';
@@ -34,7 +34,10 @@ import type { PartClass } from './card.js';
 // clear it (react/center-gestures.ts). The list scrolls natively.
 //
 // The list follows the center's groups: a group of two notifications or more is a stack that a
-// click expands into its cards under a heading row, and "Show less" collapses again.
+// click expands into its cards under a heading row, and "Show less" collapses again. Its cards
+// spread out of the stack and gather back into it on the stack's springs, from where they are and
+// as fast as they go, so a click mid-way turns them; the heading row and the button under the
+// stack swap with a blur.
 //
 // While it is open the panel owns Escape (focus in it, on the hook's button or on the body) and a
 // primary press outside it and the button closes it, letting the press through to the page. Focus
@@ -185,10 +188,10 @@ function Panel(props: PanelProps) {
   });
 
   const doc = document;
-  const { styleRef, stackRef, listRef, exitsRef, leave, still } = useDrawerMotion(props, rootRef);
+  const { styleRef, stackRef, listRef, exitsRef, leave, texts, folding } = useDrawerMotion(props, rootRef);
   useCenterBehaviour(open, center, actions, rootRef, headingRef);
   const groupKey = useGroupKeys(groups);
-  const toggle = useGroupToggle(actions, rootRef, groupKey, still);
+  const toggle = useGroupToggle(actions, rootRef, groupKey);
   const lostFocus = useRefocus(groups, groupKey, rootRef, headingRef);
   // The two-step buttons shown in this render: Clear all from two notifications, and per group of
   // two or more its heading row's Clear (expanded) or its stack's clear button (collapsed).
@@ -276,9 +279,9 @@ function Panel(props: PanelProps) {
                 more={format(labels.more, defaultCenterLabels.more, label, count - 1)} showLess={labels.showLess} toggle={toggle}
                 clear={labels.clearGroup} clearStack={format(labels.clearStack, defaultCenterLabels.clearStack, label)}
                 confirm={format(labels.clearGroupConfirm, defaultCenterLabels.clearGroupConfirm, count)} twoStep={twoStep} lostFocus={lostFocus}
-                onClear={() => actions.clearGroup(group.key!)} />;
+                texts={texts} folding={folding} onClear={() => actions.clearGroup(group.key!)} />;
             })}</ul>
-            : <p className={part('empty', 'cloudlet-center-empty')} data-cloudlet-lag="0">{labels.empty}</p>}
+            : <Empty className={part('empty', 'cloudlet-center-empty')} texts={texts}>{labels.empty}</Empty>}
           {/* Cleared cards leave from here as inert copies, outside the list and its order. */}
           <div ref={exitsRef} className="cloudlet-center-exits" aria-hidden="true" />
         </div>
@@ -304,28 +307,58 @@ function TwoStepButton({ control, id, twoStep, className, label, confirm, onClea
   </button>;
 }
 
-/** A card's place in a collapsed stack: its top card, or one of the two edges under it. */
-type StackPlace = 'top' | 'edge';
+/** A card's place in a collapsed stack: its top card, one of the two edges under it, or hidden behind them. */
+type StackPlace = 'top' | 'edge' | 'hidden';
 /** Edges under the top card of a collapsed stack, at most. */
 const EDGES = 2;
 
 /**
- * A group of two notifications or more. Collapsed, it is a stack: the top card in full with its
- * actions and fields inert, up to two edges under it with nothing to read, and a button that
- * expands it, as a click anywhere on the stack does. Expanded, a heading row (the group's name with
- * its count, and "Show less") stands over all its cards; both buttons collapse it. Its cards stay
- * the same elements, in the same nested list, either way.
+ * The panel's text that comes and goes with a group (its heading row, the button under its stack)
+ * and the empty line: shown with a blur once the panel stands (`reveal`), and leaving as an inert
+ * copy that blurs out where it stood (`leave`).
  */
-function Group({ group, motionKey: key, lag, part, card, name, label, more, showLess, toggle, clear, clearStack, confirm, twoStep, lostFocus, onClear }: {
+interface TextMotion { readonly reveal: (element: HTMLElement) => void; readonly leave: (element: HTMLElement) => void }
+function useText<T extends HTMLElement>(texts: TextMotion): RefObject<T | null> {
+  const ref = useRef<T>(null);
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    texts.reveal(element);
+    return () => texts.leave(element);
+  }, [texts]);
+  return ref;
+}
+/** The reveal is done: the attribute goes, so a later change of the motion setting does not replay it. */
+const revealed = (event: { target: EventTarget; currentTarget: Element }) => {
+  if (event.target === event.currentTarget) event.currentTarget.removeAttribute('data-cloudlet-reveal');
+};
+
+function Empty({ className, texts, children }: { className: string; texts: TextMotion; children: ReactNode }) {
+  const ref = useText<HTMLParagraphElement>(texts);
+  return <p ref={ref} className={className} data-cloudlet-lag="0" onAnimationEnd={revealed}>{children}</p>;
+}
+
+/** Elements that act on their own: a click on them in a group never turns its motion. */
+const CONTROLS = 'button, a[href], input, textarea, select, label, summary, [contenteditable], [tabindex]';
+
+/**
+ * A group of two notifications or more. Collapsed, it is a stack: the top card in full with its
+ * actions and fields inert, up to two edges under it with nothing to read, the rest hidden behind
+ * them, and a button that expands it, as a click anywhere on the stack does. Expanded, a heading
+ * row (the group's name with its count, and "Show less") stands over all its cards; both buttons
+ * collapse it, and so does a click on its cards while they are still spreading out of the stack.
+ * Its cards stay the same elements, in the same nested list, either way.
+ */
+function Group({ group, motionKey: key, lag, part, card, name, label, more, showLess, toggle, clear, clearStack, confirm, twoStep, lostFocus, texts, folding, onClear }: {
   group: NotificationCenterGroup<ReactNode>; motionKey: string; lag: number; part: PartClass<NotificationCenterPart>;
   card: (entry: NotificationCenterEntry<ReactNode>, extra: { place?: StackPlace; level: 'h3' | 'h4'; when?: ReactElement }) => ReactElement;
   name: string; label: string; more: string; showLess: string; toggle: (key: string, expanded: boolean, from: Element) => void;
-  clear: string; clearStack: string; confirm: string; twoStep: TwoStepClear; lostFocus: RefObject<NotificationHandle | null>; onClear: () => void;
+  clear: string; clearStack: string; confirm: string; twoStep: TwoStepClear; lostFocus: RefObject<NotificationHandle | null>;
+  texts: TextMotion; folding: (key: string) => boolean; onClear: () => void;
 }) {
   const { expanded, entries } = group;
   const groupKey = group.key!;
   const set = (value: boolean) => (event: ReactMouseEvent) => toggle(groupKey, value, event.currentTarget);
-  const shown = expanded ? entries : entries.slice(0, EDGES + 1);
   const itemRef = useRef<HTMLLIElement>(null);
   const last = useRef(entries);
   last.current = entries;
@@ -342,10 +375,18 @@ function Group({ group, motionKey: key, lag, part, card, name, label, more, show
     onClick={event => { event.stopPropagation(); twoStep.press(stackId, onClear); }} onBlur={() => twoStep.disarm(stackId)}>
     {glyph('m4.5 4.5 7 7m0-7-7 7')}<span className="cloudlet-center-stack-clear-label" aria-hidden="true"><span>{confirm}</span></span>
   </button>;
+  // A click on a collapsed stack, its top card or an edge, expands it; the button below is its keyboard way.
+  // The second click of a double click that collapsed the group lands here: it expands nothing. While
+  // the cards of an expanded group still spread out, a click on them (not on a control) turns them back.
+  const onListClick = (event: ReactMouseEvent) => {
+    if (event.detail > 1) return;
+    if (!expanded) set(true)(event);
+    else if (folding(key) && !event.currentTarget.contains((event.target as Element).closest(CONTROLS))) set(false)(event);
+  };
   return <li ref={itemRef} className={part('group', 'cloudlet-center-group')} data-expanded={String(expanded)}
-    data-peeks={expanded ? undefined : shown.length - 1} data-cloudlet-motion-key={key} data-cloudlet-lag={lag}>
+    data-peeks={expanded ? undefined : Math.min(entries.length - 1, EDGES)} data-cloudlet-motion-key={key} data-cloudlet-lag={lag}>
     <div role="group" aria-label={name} className="cloudlet-center-group-box">
-      {expanded && <div className={part('group-header', 'cloudlet-center-group-header')}>
+      {expanded && <GroupHeader className={part('group-header', 'cloudlet-center-group-header')} texts={texts}>
         <h3 className="cloudlet-center-group-heading">
           <button type="button" data-cloudlet-control="group-title" className={part('group-title', 'cloudlet-center-group-title')}
             aria-expanded="true" onClick={set(false)}>
@@ -356,17 +397,24 @@ function Group({ group, motionKey: key, lag, part, card, name, label, more, show
           onClick={set(false)}>{showLess}</button>
         <TwoStepButton control="group-clear" id={`group:${groupKey}`} twoStep={twoStep} className={part('group-clear', 'cloudlet-clear cloudlet-center-group-clear')}
           label={clear} confirm={confirm} onClear={onClear} />
-      </div>}
-      {/* A click on a collapsed stack, its top card or an edge, expands it; the button below is its keyboard way.
-          The second click of a double click that collapsed the group lands here: it expands nothing. */}
-      <ul className={part('group-list', 'cloudlet-center-group-list')}
-        onClick={expanded ? undefined : event => { if (event.detail <= 1) set(true)(event); }}>
-        {shown.map((entry, index) => card(entry, expanded ? { level: 'h4' } : index ? { place: 'edge', level: 'h4' } : { place: 'top', level: 'h3', when: stackClear }))}
+      </GroupHeader>}
+      <ul className={part('group-list', 'cloudlet-center-group-list')} onClick={onListClick}>
+        {entries.map((entry, index) => card(entry, expanded ? { level: 'h4' }
+          : index > EDGES ? { place: 'hidden', level: 'h4' } : index ? { place: 'edge', level: 'h4' } : { place: 'top', level: 'h3', when: stackClear }))}
       </ul>
-      {!expanded && <button type="button" data-cloudlet-control="more" className={part('more', 'cloudlet-center-more')}
-        aria-expanded="false" onClick={set(true)}>{more}</button>}
+      {!expanded && <MoreButton className={part('more', 'cloudlet-center-more')} texts={texts} onClick={set(true)}>{more}</MoreButton>}
     </div>
   </li>;
+}
+
+function GroupHeader({ className, texts, children }: { className: string; texts: TextMotion; children: ReactNode }) {
+  const ref = useText<HTMLDivElement>(texts);
+  return <div ref={ref} className={className} onAnimationEnd={revealed}>{children}</div>;
+}
+
+function MoreButton({ className, texts, onClick, children }: { className: string; texts: TextMotion; onClick: (event: ReactMouseEvent) => void; children: ReactNode }) {
+  const ref = useText<HTMLButtonElement>(texts);
+  return <button ref={ref} type="button" data-cloudlet-control="more" className={className} aria-expanded="false" onClick={onClick} onAnimationEnd={revealed}>{children}</button>;
 }
 
 /** A group's motion key (`g…`) names its CSSOM rule as a card's does; group keys are the app's strings. */
@@ -390,7 +438,7 @@ function useGroupKeys(groups: readonly NotificationCenterGroup<ReactNode>[]) {
  * heading when it expanded and to the button under the stack when it collapsed; focus that stayed
  * where it was is left alone, so a press of the pointer outside the group's controls moves nothing.
  */
-function useGroupToggle(actions: CenterPort, rootRef: RefObject<HTMLDivElement | null>, groupKey: (key: string) => string, still: () => void) {
+function useGroupToggle(actions: CenterPort, rootRef: RefObject<HTMLDivElement | null>, groupKey: (key: string) => string) {
   const pending = useRef<{ key: string; expanded: boolean } | null>(null);
   useLayoutEffect(() => {
     const target = pending.current;
@@ -406,9 +454,8 @@ function useGroupToggle(actions: CenterPort, rootRef: RefObject<HTMLDivElement |
     const doc = from.ownerDocument;
     const focused = !!from.closest('.cloudlet-center-group')?.contains(doc.activeElement);
     if (actions.setExpanded(key, expanded).status !== 'applied') return;
-    still();
     if (focused) pending.current = { key: groupKey(key), expanded };
-  }, [actions, groupKey, still]);
+  }, [actions, groupKey]);
 }
 
 /** A finite time outside the range of a date has no machine-readable form. */
@@ -429,8 +476,8 @@ function motionKey(handle: NotificationHandle): string {
 /**
  * One card. In a collapsed stack (`place`) the top card shows the stack's clear button in place of its
  * own (`when`) and keeps its actions and fields inert, out of Tab and the accessibility tree, while its title and
- * description read; an edge is inert and hidden altogether. `lag` only on the list's own items: a
- * group trails as one.
+ * description read; an edge, and a card hidden behind the edges, is inert and hidden altogether. `lag`
+ * only on the list's own items: a group trails as one.
  */
 function Card({ entry, actions, form, part, rejectFocus, lostFocus, leave, lag, place, level, when, kind, time, labels }: {
   entry: NotificationCenterEntry<ReactNode>; actions: CenterPort; form: FormDraft | undefined; part: PartClass<NotificationCenterPart>;
@@ -456,11 +503,11 @@ function Card({ entry, actions, form, part, rejectFocus, lostFocus, leave, lag, 
   useLayoutEffect(() => {
     const item = itemRef.current;
     if (!item) return;
-    item.toggleAttribute('inert', place === 'edge');
+    item.toggleAttribute('inert', place === 'edge' || place === 'hidden');
     for (const element of item.querySelectorAll('.cloudlet-actions, .cloudlet-form')) element.toggleAttribute('inert', place === 'top');
   });
   return <li ref={itemRef} className={part('card', place === 'edge' ? `cloudlet-card ${part('edge', 'cloudlet-center-edge')}` : 'cloudlet-card')} data-kind={entry.kind}
-    data-cloudlet-motion-key={key} data-cloudlet-lag={lag} data-cloudlet-place={place} aria-hidden={place === 'edge' ? true : undefined}>
+    data-cloudlet-motion-key={key} data-cloudlet-lag={lag} data-cloudlet-place={place} aria-hidden={place === 'edge' || place === 'hidden' ? true : undefined}>
     <div className="cloudlet-card-head">
       {kind && <span className="cloudlet-live">{kind}</span>}
       <Heading notification={entry} slot={slot} part={part} titleId={titleId} level={level} ring="static" />
@@ -512,10 +559,13 @@ const clamp01 = (value: number) => Math.min(1, Math.max(0, value));
 const round = (value: number) => Math.round(value * 100) / 100;
 
 /**
- * What a leaving card's copy needs, captured while the card is still in the document; an edge of a
- * stack leaves without one.
+ * What a leaving card's copy needs, captured while the card is still in the document; a card hidden
+ * behind a stack's edges leaves without one.
  */
 interface Leaving { readonly key: string; readonly item: HTMLLIElement; readonly copy: HTMLElement | null; readonly top: number; readonly left: number; readonly width: number }
+/** A heading row, a button under a stack or the empty line that left: its copy blurs out where it stood. */
+interface LeavingText { readonly element: HTMLElement; readonly copy: HTMLElement; readonly top: number; readonly left: number; readonly width: number; readonly opacity: number }
+const REST_LOOK = { y: 0, s: 1, c: 0, vy: 0, vs: 0, clipping: false } as const;
 
 /**
  * The drawer's motion: one position spring (and the reduced-motion fade), the trail of the cards,
@@ -532,13 +582,16 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
   const latest = useRef(props);
   const motionRef = useRef<CenterMotion | null>(null);
   const live = useRef<{
-    rules: Rules; positions: Places; measured: boolean; leaving: Leaving[]; sync: () => void;
-    /** Motion keys of every listed record at the last commit, shown or hidden in a stack. */
+    rules: Rules; positions: Places; measured: boolean; leaving: Leaving[]; texts: LeavingText[]; sync: () => void;
+    /** Motion keys of every listed record at the last commit. */
     listed: Set<string>;
-    /** The next commit places the list at once: a group expanded or collapsed (its motion is still to come). */
-    still: boolean;
+    /** What the writer needs to know of the cards in groups (refreshed with the places). */
+    kinds: CardKinds;
+    /** The cards each group last moved, for a click that turns them while they go. */
+    folds: Map<string, readonly string[]>;
     /** Release speeds (px per second) of swiped cards, for the copies that leave in their place. */
     flings: Map<string, number>; width: () => number; travel: () => number; cancelSwipe: () => void;
+    refresh: () => Places;
   } | null>(null);
   useLayoutEffect(() => { latest.current = props; });
 
@@ -557,7 +610,10 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       put(style, '--cloudlet-center-reduced', `${constants.reduced}ms`);
       put(style, '--cloudlet-center-stack-step', `${constants.stack.step}px`);
       put(style, '--cloudlet-center-stack-shrink', String(constants.stack.shrink));
+      put(style, '--cloudlet-center-stack-reveal', `${constants.stack.reveal}ms`);
+      put(style, '--cloudlet-center-stack-blur', `${constants.stack.blur}px`);
     };
+    const kinds: CardKinds = { grouped: new Set(), edges: new Set(), hidden: new Set() };
     const writeDrawer = () => {
       const p = motion.value('p');
       const sign = latest.current.side === 'left' ? -1 : 1;
@@ -584,8 +640,17 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         ? `translateY(${round(y)}px) scale(${Math.round(scale * 10000) / 10000})`
         : `translate(${round(x)}px, ${round(y)}px) scale(${Math.round(scale * 10000) / 10000})`);
       put(style, 'opacity', opacity >= 1 ? '' : String(Math.round(opacity * 1000) / 1000));
-      // A card growing in at the top stays over the cards still moving down out of its way.
-      put(style, 'z-index', scale !== 1 && !key.startsWith('x') ? '1' : '');
+      // A card growing in at the top stays over the cards still moving down out of its way (a group
+      // keeps its own order: each card over the next).
+      put(style, 'z-index', scale !== 1 && !key.startsWith('x') && !kinds.grouped.has(key) ? '1' : '');
+      // A card moving in a group is clipped from its top by its channel; at rest an edge's own clip
+      // (the CSS) holds, and a copy keeps the clip it left with.
+      const clip = motion.value(`c:${key}`);
+      const copy = key.startsWith('x');
+      const clipping = copy || motion.moving(`c:${key}`);
+      put(style, 'clip-path', clipping && (clip > 0.01 || (!copy && kinds.edges.has(key))) ? `inset(${round(clip)}px -48px -48px)` : '');
+      // A card hidden behind the edges shows while it fades out into its place.
+      put(style, 'visibility', kinds.hidden.has(key) && opacity < 1 ? 'visible' : '');
     };
     const write = (changed: ReadonlySet<string>) => {
       const cards = new Set<string>();
@@ -630,7 +695,20 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     });
     const state = {
       flings, width: () => width, travel: () => constants.travel, cancelSwipe: () => gestures?.cancel(),
-      rules, positions: new Map() as Places, measured: false, leaving: [] as Leaving[], listed: new Set<string>(), still: false,
+      rules, positions: new Map() as Places, measured: false, leaving: [] as Leaving[], texts: [] as LeavingText[], listed: new Set<string>(),
+      kinds, folds: new Map<string, readonly string[]>(),
+      /** Measures the places again, and writes each collapsed stack's top card height for its edges' clip. */
+      refresh: () => {
+        const next = places(listRef.current, stackRef.current);
+        kinds.grouped.clear(); kinds.edges.clear(); kinds.hidden.clear();
+        for (const [key, place] of next) {
+          if (place.box) kinds.grouped.add(key);
+          if (place.box?.kind === 'edge' || place.box?.kind === 'hidden') kinds.edges.add(key);
+          if (place.box?.kind === 'hidden') kinds.hidden.add(key);
+          if (place.first !== undefined) put(rules.get(`card${key}`, ` [data-cloudlet-motion-key="${key}"]`), '--cloudlet-center-stack-top', place.expanded ? '' : `${round(place.first)}px`);
+        }
+        return next;
+      },
       sync: () => {
         const next = latest.current.motion?.overrides;
         if (next !== overrides) { overrides = next; constants = resolveCenterMotion(next); motion.setConstants(constants); writeConstants(); }
@@ -643,7 +721,7 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     const observer = view.ResizeObserver ? new view.ResizeObserver(() => {
       const measuredWidth = root.offsetWidth;
       if (measuredWidth && measuredWidth !== width) { width = measuredWidth; writeDrawer(); }
-      state.positions = places(listRef.current);
+      state.positions = state.refresh();
     }) : null;
     observer?.observe(root);
     if (stackRef.current) observer?.observe(stackRef.current);
@@ -689,7 +767,19 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         continue;
       }
       const key = `x${leaving.key}`;
-      const from = { x: motion.value(`x:${leaving.key}`), y: motion.value(`y:${leaving.key}`), scale: motion.value(`s:${leaving.key}`), opacity: motion.value(`o:${leaving.key}`) };
+      let from: { x: number; y: number; scale: number; opacity: number; clip?: number } = { x: motion.value(`x:${leaving.key}`), y: motion.value(`y:${leaving.key}`), scale: motion.value(`s:${leaving.key}`), opacity: motion.value(`o:${leaving.key}`) };
+      // A card of a group leaves from where it looks (an edge lower, narrower and clipped), and its
+      // copy shrinks from that place.
+      let rest: StackLookValue | undefined;
+      const box = state.positions.get(leaving.key);
+      if (box?.box && box.origin !== undefined) {
+        const geometry = motion.constants.stack;
+        const copyBox: StackBox = { kind: 'plain', top: leaving.top, height: box.box.height, list: 0, first: 0, level: 0 };
+        const inStack = (visual: ReturnType<typeof stackVisual>) => ({ ...visual, top: visual.top + box.origin!, bottom: visual.bottom + box.origin! });
+        const look = stackLook(copyBox, inStack(stackVisual(box.box, { ...REST_LOOK, y: from.y, s: from.scale, c: motion.value(`c:${leaving.key}`), clipping: motion.moving(`c:${leaving.key}`) }, geometry)), geometry);
+        rest = stackLook(copyBox, inStack(stackVisual(box.box, REST_LOOK, geometry)), geometry);
+        from = { ...from, y: look.y, scale: look.s, clip: look.c };
+      }
       // A swiped card flies on away from the edge, past the column, with the speed it was let go with.
       const velocity = state.flings.get(leaving.key);
       state.flings.delete(leaving.key);
@@ -707,26 +797,73 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         copy.remove();
         motion.forget(key);
         state.rules.drop(`card${key}`);
-      }, fling);
+      }, fling, rest);
     }
-    const next = places(listRef.current);
-    if (state.measured && !state.still) {
+    // The heading rows, buttons under stacks and the empty line that left blur out as copies.
+    for (const text of state.texts.splice(0)) {
+      if (text.element.isConnected || !exits) continue;
+      const key = `t${++nextMotionKey}`;
+      const { copy } = text;
+      copy.setAttribute('data-cloudlet-motion-key', key);
+      const style = state.rules.get(`card${key}`, ` [data-cloudlet-motion-key="${key}"]`);
+      put(style, 'top', `${text.top}px`);
+      put(style, 'left', `${text.left}px`);
+      put(style, 'width', `${text.width}px`);
+      put(style, 'opacity', text.opacity >= 1 ? '' : String(round(text.opacity)));
+      copy.setAttribute('data-cloudlet-unreveal', '');
+      exits.append(copy);
+      const view = exits.ownerDocument.defaultView!;
+      let timer = 0;
+      const done = () => { view.clearTimeout(timer); copy.remove(); state.rules.drop(`card${key}`); };
+      copy.addEventListener('animationend', done, { once: true });
+      // Without CSS animations (or once the panel is gone) the copy still goes.
+      timer = view.setTimeout(done, (motion.reduced ? motion.constants.reduced : motion.constants.stack.reveal) + 100);
+    }
+    const next = state.refresh();
+    if (state.measured) {
+      const geometry = motion.constants.stack;
+      const folds = new Map<string, string[]>();
       for (const [key, place] of next) {
         const before = state.positions.get(key);
-        // A record that was listed already (hidden in a stack, or a card that moved in or out of a
-        // group) is placed; only an arrival grows in.
-        if (before === undefined) { if (latest.current.open && !state.listed.has(key)) motion.enter(key); }
-        else if (before.parent === place.parent && before.top !== place.top) motion.shift(key, before.top - place.top);
+        // A record that was listed already (a card that moved in or out of a group) is placed; only
+        // an arrival grows in, unless it lands hidden behind a stack's edges.
+        if (before === undefined) {
+          if (latest.current.open && !state.listed.has(key) && place.box?.kind !== 'hidden') motion.enter(key);
+          continue;
+        }
+        if (before.parent !== place.parent) continue;
+        if (!place.box || !before.box) {
+          if (before.top !== place.top) motion.shift(key, before.top - place.top);
+          continue;
+        }
+        // A card of a group: from where it looks in its old place to its new place, on the stack's
+        // springs when the group turned or the card changed places, else on the reflow's.
+        const from = before.box;
+        const to = place.box;
+        if (from.kind === 'hidden' && to.kind === 'hidden') continue;
+        const group = next.get(place.parent);
+        const was = state.positions.get(place.parent);
+        const turned = group?.expanded !== was?.expanded;
+        const same = from.kind === to.kind && from.level === to.level;
+        if (!turned && same && from.top === to.top && from.height === to.height && from.list === to.list && (to.kind === 'plain' || from.first === to.first)) continue;
+        const spring = turned ? group?.expanded ? geometry.expand : geometry.collapse : same && to.kind === 'plain' ? motion.constants.reflow : geometry.collapse;
+        const fade = to.kind === 'hidden' ? 'out' : from.kind === 'hidden' ? 'in' : undefined;
+        motion.fold(key, look => stackLook(to, stackVisual(from, look, geometry), geometry), {
+          spring, clip: restClip(to), fade, delay: cascadeDelay(spring, Math.min(place.index ?? 0, LAG_CARDS) * geometry.cascade),
+        });
+        let moved = folds.get(place.parent);
+        if (!moved) folds.set(place.parent, moved = []);
+        moved.push(key);
       }
+      for (const [group, keys] of folds) state.folds.set(group, keys);
     }
     // A group that left (it was cleared, or shrank to one card) has no copy: its cards have theirs.
     for (const key of state.positions.keys()) {
-      if (key.startsWith('g') && !next.has(key)) { motion.forget(key); state.rules.drop(`card${key}`); }
+      if (key.startsWith('g') && !next.has(key)) { motion.forget(key); state.rules.drop(`card${key}`); state.folds.delete(key); }
     }
     state.positions = next;
     state.listed = listed;
     state.measured = true;
-    state.still = false;
   });
 
   /** From a card's layout cleanup: copy it while it is still in the document. */
@@ -735,41 +872,90 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     if (!state || !motionRef.current) return;
     const stack = stackRef.current;
     let copy: HTMLElement | null = null;
-    if (item.dataset.cloudletPlace !== 'edge') {
+    const place = item.dataset.cloudletPlace;
+    if (place !== 'hidden') {
       copy = item.cloneNode(true) as HTMLElement;
       // The clear button stays in place of the time on the copy if it was showing.
       if (item.matches(':hover, :focus-within')) copy.setAttribute('data-cloudlet-swapped', '');
       copy.removeAttribute('data-cloudlet-place');
+      // An edge's copy keeps its look: a shade off the card, nothing to read.
+      if (place === 'edge') copy.setAttribute('data-cloudlet-edge', '');
       inertCopy(copy);
     }
     const { top, left } = offsetIn(item, stack);
     state.leaving.push({ key, item, copy, top, left, width: item.offsetWidth });
   }, []);
 
-  /** The next commit expands or collapses a group: its cards and the list below are placed, not moved. */
-  const still = useCallback(() => { if (live.current) live.current.still = true; }, []);
+  /** Text that comes with a group or the empty line: a blur in, unless the panel is only being drawn; its leaving copy. */
+  const texts = useMemo<TextMotion>(() => ({
+    reveal(element) {
+      if (live.current?.measured) element.setAttribute('data-cloudlet-reveal', '');
+    },
+    leave(element) {
+      const state = live.current;
+      const view = element.ownerDocument.defaultView;
+      if (!state || !view) return;
+      const copy = element.cloneNode(true) as HTMLElement;
+      copy.removeAttribute('data-cloudlet-reveal');
+      inertCopy(copy);
+      const opacity = Number(view.getComputedStyle(element).opacity);
+      const { top, left } = offsetIn(element, stackRef.current);
+      state.texts.push({ element, copy, top, left, width: element.offsetWidth, opacity: Number.isFinite(opacity) ? opacity : 1 });
+    },
+  }), []);
 
-  return { styleRef, stackRef, listRef, exitsRef, leave, still, motionRef };
+  /** True while the cards a group last moved are still on their way. */
+  const folding = useCallback((key: string) => {
+    const motion = motionRef.current;
+    const keys = live.current?.folds.get(key);
+    return !!motion && !!keys && keys.some(card => motion.moving(`y:${card}`) || motion.moving(`s:${card}`));
+  }, []);
+
+  return { styleRef, stackRef, listRef, exitsRef, leave, texts, folding, motionRef };
 }
 
+/** What the writer knows of the cards in groups: which are in one, which lie as edges (or hidden), which are hidden. */
+interface CardKinds { readonly grouped: Set<string>; readonly edges: Set<string>; readonly hidden: Set<string> }
+type StackLookValue = { readonly y: number; readonly s: number; readonly c: number };
+
 /**
- * Layout places (offsetTop, untouched by transforms) by motion key: the list's own items (cards and
- * groups) in the list, and the cards of a group in the group's own list, so a group that moves
- * moves its cards with it and they only shift for what changed inside it.
+ * Layout places (offsetTop and offsetHeight, untouched by transforms) by motion key: the list's own
+ * items (cards and groups) in the list, and the cards of a group in the group's own terms (`box`,
+ * px from the top of its `li`, which lies at `origin` in the stack), so a group that moves moves its
+ * cards with it and they only move for what changed inside it. A group records whether it is
+ * expanded and the height of its first card (`first`).
  */
-type Places = Map<string, { readonly top: number; readonly parent: string }>;
-function places(list: HTMLUListElement | null): Places {
+interface Place {
+  readonly top: number;
+  readonly parent: string;
+  readonly expanded?: boolean;
+  readonly first?: number;
+  readonly box?: StackBox;
+  readonly index?: number;
+  readonly origin?: number;
+}
+type Places = Map<string, Place>;
+function places(list: HTMLUListElement | null, stack: HTMLElement | null): Places {
   const result: Places = new Map();
   if (!list) return result;
-  for (const item of list.children) {
-    const key = (item as HTMLElement).dataset.cloudletMotionKey;
+  for (const item of list.children as HTMLCollectionOf<HTMLElement>) {
+    const key = item.dataset.cloudletMotionKey;
     if (!key) continue;
-    result.set(key, { top: (item as HTMLElement).offsetTop, parent: '' });
-    const nested = item.querySelector(':scope > .cloudlet-center-group-box > .cloudlet-center-group-list');
-    for (const card of nested?.children ?? []) {
-      const cardKey = (card as HTMLElement).dataset.cloudletMotionKey;
-      if (cardKey) result.set(cardKey, { top: (card as HTMLElement).offsetTop, parent: key });
-    }
+    const nested = item.querySelector<HTMLElement>(':scope > .cloudlet-center-group-box > .cloudlet-center-group-list');
+    if (!nested) { result.set(key, { top: item.offsetTop, parent: '' }); continue; }
+    const cards = [...nested.children as HTMLCollectionOf<HTMLElement>];
+    const first = cards[0]?.offsetHeight ?? 0;
+    result.set(key, { top: item.offsetTop, parent: '', expanded: item.dataset.expanded === 'true', first });
+    const origin = offsetIn(item, stack).top;
+    const listTop = offsetIn(nested, stack).top - origin;
+    cards.forEach((card, index) => {
+      const cardKey = card.dataset.cloudletMotionKey;
+      if (!cardKey) return;
+      const place = card.dataset.cloudletPlace;
+      const kind = place === 'edge' ? 'edge' : place === 'hidden' ? 'hidden' : 'plain';
+      const box: StackBox = { kind, top: listTop + card.offsetTop, height: card.offsetHeight, list: listTop, first, level: kind === 'plain' ? 0 : kind === 'edge' ? index : EDGES };
+      result.set(cardKey, { top: card.offsetTop, parent: key, box, index, origin });
+    });
   }
   return result;
 }
