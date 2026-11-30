@@ -1,0 +1,158 @@
+import type { NotificationCenterMotionConstants, NotificationCenterMotionOverrides } from '@cloudlet/toast/center';
+
+const critical = (stiffness: number, mass = 1) => 2 * Math.sqrt(stiffness * mass);
+
+/**
+ * The notification center's motion as the "Center motion" panel's baseline. The package keeps the
+ * same numbers in `react/center-motion.ts` (`CENTER_MOTION`); tests/unit/lab-center-motion.test.ts
+ * fails when the two drift apart. Change both together.
+ */
+export const centerBaseline: NotificationCenterMotionConstants = {
+  open: { stiffness: 320, damping: critical(320), mass: 1 },
+  close: { stiffness: 480, damping: critical(480), mass: 1 },
+  travel: 56,
+  lag: 0.12,
+  enter: { duration: 200, bounce: 0.25, scale: 0.25, fade: 160 },
+  exit: { duration: 300, bounce: 0 },
+  reflow: { stiffness: 448, damping: critical(448), mass: 1 },
+  swap: 180, swapBlur: 4,
+  reduced: 80,
+};
+
+/** A spring as the panel edits it: "critical" derives the damping from stiffness and mass. */
+export interface SpringKnob { readonly stiffness: number; readonly damping: number; readonly mass: number; readonly critical: boolean }
+
+/**
+ * What the panel edits. Closing either follows opening ("× open": stiffness × factor, the same mass
+ * and the same damping ratio, so a critical opening closes critically) or is a spring of its own.
+ */
+export interface CenterTuning {
+  readonly open: SpringKnob;
+  readonly close: SpringKnob & { readonly linked: boolean; readonly factor: number };
+  readonly reflow: SpringKnob;
+  readonly travel: number;
+  /** A share: 0.12 is 12 %. */
+  readonly lag: number;
+  readonly enter: NotificationCenterMotionConstants['enter'];
+  readonly exit: NotificationCenterMotionConstants['exit'];
+  readonly swap: number;
+  readonly swapBlur: number;
+  readonly reduced: number;
+}
+
+const knob = (stiffness: number, damping: number, mass: number, isCritical: boolean): SpringKnob =>
+  ({ stiffness, damping: isCritical ? critical(stiffness, mass) : damping, mass, critical: isCritical });
+
+const bench: CenterTuning = {
+  open: knob(320, 0, 1, true),
+  close: { ...knob(480, 0, 1, true), linked: true, factor: 1.5 },
+  reflow: knob(448, 0, 1, true),
+  travel: centerBaseline.travel, lag: centerBaseline.lag,
+  enter: centerBaseline.enter, exit: centerBaseline.exit,
+  swap: centerBaseline.swap, swapBlur: centerBaseline.swapBlur, reduced: centerBaseline.reduced,
+};
+
+/**
+ * Three variants side by side for the owner: the bench's numbers (the package's baseline), the
+ * Island's shape springs and a softer drawer. Everything they do not name stays at the baseline.
+ */
+export const centerPresets = [
+  { id: 'bench', label: 'Bench', note: '320 critical, closing ×1.5, trail 12 %', tuning: bench },
+  { id: 'island', label: 'Island', note: 'open 900/60/2, close 900/45/1, trail 8 %', tuning: {
+    ...bench, open: knob(900, 60, 2, false), close: { ...knob(900, 45, 1, false), linked: false, factor: 1.5 }, lag: 0.08,
+  } },
+  { id: 'soft', label: 'Soft', note: '220 critical, closing ×1.3, trail 18 %', tuning: {
+    ...bench, open: knob(220, 0, 1, true), close: { ...knob(286, 0, 1, true), linked: true, factor: 1.3 }, lag: 0.18,
+  } },
+] as const satisfies readonly { id: string; label: string; note: string; tuning: CenterTuning }[];
+export type CenterPresetId = typeof centerPresets[number]['id'];
+
+const springOf = (value: SpringKnob) =>
+  ({ stiffness: value.stiffness, damping: value.critical ? critical(value.stiffness, value.mass) : value.damping, mass: value.mass });
+
+/** Closing as it runs: derived from opening while linked. */
+export function closeSpring(tuning: CenterTuning) {
+  if (!tuning.close.linked) return springOf(tuning.close);
+  const open = springOf(tuning.open);
+  const factor = tuning.close.factor;
+  return { stiffness: open.stiffness * factor, damping: open.damping * Math.sqrt(factor), mass: open.mass };
+}
+
+/** The complete constants the panel's tuning gives. */
+export function centerConstants(tuning: CenterTuning): NotificationCenterMotionConstants {
+  return {
+    open: springOf(tuning.open), close: closeSpring(tuning), reflow: springOf(tuning.reflow),
+    travel: tuning.travel, lag: tuning.lag, enter: { ...tuning.enter }, exit: { ...tuning.exit },
+    swap: tuning.swap, swapBlur: tuning.swapBlur, reduced: tuning.reduced,
+  };
+}
+
+/** Two values differ when a person would see it; a derived critical damping is not a change. */
+const same = (a: number, b: number) => Math.abs(a - b) < 1e-9;
+
+/** Only what differs from the baseline, in the shape of `motion.overrides`. */
+export function centerOverrides(tuning: CenterTuning): NotificationCenterMotionOverrides {
+  const values = centerConstants(tuning) as unknown as Record<string, number | Record<string, number>>;
+  const base = centerBaseline as unknown as Record<string, number | Record<string, number>>;
+  const result: Record<string, number | Record<string, number>> = {};
+  for (const [key, value] of Object.entries(values)) {
+    const reference = base[key]!;
+    if (typeof value === 'number') { if (!same(value, reference as number)) result[key] = value; continue; }
+    const changed = Object.fromEntries(Object.entries(value).filter(([field, number]) => !same(number, (reference as Record<string, number>)[field]!)));
+    if (Object.keys(changed).length) result[key] = changed;
+  }
+  return result as NotificationCenterMotionOverrides;
+}
+
+/** The preset whose constants the tuning gives, or null for numbers of one's own. */
+export function activePreset(tuning: CenterTuning): CenterPresetId | null {
+  const values = JSON.stringify(round(centerConstants(tuning)));
+  return centerPresets.find(preset => JSON.stringify(round(centerConstants(preset.tuning))) === values)?.id ?? null;
+}
+function round(value: unknown): unknown {
+  if (typeof value === 'number') return Math.round(value * 1e6) / 1e6;
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, round(entry)]));
+  return value;
+}
+
+const fixed = (value: number) => String(Math.round(value * 100) / 100);
+const spring = (value: { stiffness: number; damping: number; mass: number }, isCritical: boolean) =>
+  `${fixed(value.stiffness)} / ${fixed(value.damping)}${isCritical ? ' (critical)' : ''} / mass ${fixed(value.mass)}`;
+
+/** The numbers as lines to read out: what the drawer runs on right now. */
+export function centerSummary(tuning: CenterTuning, timeScale: number): string {
+  const values = centerConstants(tuning);
+  const preset = activePreset(tuning);
+  const closeCritical = tuning.close.linked ? tuning.open.critical : tuning.close.critical;
+  return [
+    `preset: ${preset ? centerPresets.find(item => item.id === preset)!.label : 'own numbers'} · timeScale ${timeScale}`,
+    `open: ${spring(values.open, tuning.open.critical)}`,
+    `close: ${tuning.close.linked ? `×${fixed(tuning.close.factor)} open → ` : ''}${spring(values.close, closeCritical)}`,
+    `trail: ${fixed(values.lag * 100)} % per card · travel ${fixed(values.travel)} px`,
+    `reflow: ${spring(values.reflow, tuning.reflow.critical)}`,
+    `enter: ${fixed(values.enter.duration)} ms · bounce ${fixed(values.enter.bounce)} · scale ${fixed(values.enter.scale)} · fade ${fixed(values.enter.fade)} ms`,
+    `exit: ${fixed(values.exit.duration)} ms · bounce ${fixed(values.exit.bounce)}`,
+    `time ↔ clear: ${fixed(values.swap)} ms · blur ${fixed(values.swapBlur)} px · reduced fade ${fixed(values.reduced)} ms`,
+  ].join('\n');
+}
+
+export const benchTuning = bench;
+
+/**
+ * A stored tuning back from sessionStorage: every field of the bench's shape must be there with the
+ * same type, finite and not negative (stiffness and mass above zero), or the bench comes back.
+ */
+export function parseTuning(text: string | null): CenterTuning | null {
+  if (!text) return null;
+  let value: unknown;
+  try { value = JSON.parse(text); } catch { return null; }
+  const valid = (shape: unknown, candidate: unknown, key = ''): boolean => {
+    if (typeof shape === 'boolean') return typeof candidate === 'boolean';
+    if (typeof shape === 'number') {
+      return typeof candidate === 'number' && Number.isFinite(candidate) && (key === 'stiffness' || key === 'mass' || key === 'factor' ? candidate > 0 : candidate >= 0);
+    }
+    if (!shape || typeof shape !== 'object' || !candidate || typeof candidate !== 'object') return false;
+    return Object.entries(shape).every(([field, entry]) => valid(entry, (candidate as Record<string, unknown>)[field], field));
+  };
+  return valid(bench, value) ? value as CenterTuning : null;
+}

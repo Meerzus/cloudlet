@@ -51,7 +51,7 @@ async function mount() {
     const { createCenterFixture } = await import('./center-fixture.js');
     if (!active) return;
     const scenario = createCenterFixture();
-    cleanup = () => scenario.controller.dispose();
+    cleanup = scenario.dispose;
     root.render(<StrictMode>{scenario.element}</StrictMode>);
   } else if (fixture === 'mobile' || fixture === 'accessibility' || params.has('surface')) {
     await import('./fixture-styles.css');

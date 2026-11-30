@@ -4,8 +4,12 @@ import { CloudletProvider, Toaster, createCloudlet } from '@cloudlet/toast';
 import type { AdmissionResult, ClearResult, MutationResult, OperationHandle, ReactCloudletController } from '@cloudlet/toast';
 import { NotificationCenter, createNotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
 import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterSpec } from '@cloudlet/toast/center';
+import { CenterMotionPanel, useCenterTuning } from './center-motion-panel.js';
+import { centerOverrides } from './center-motion.js';
 import { Choice } from './choice.js';
-import { fixtureLabels, nonce } from './fixture-kit.js';
+import { fixtureLabels, nonce, pick } from './fixture-kit.js';
+import { installMotionPreference } from './motion-preference.js';
+import type { MotionPreference } from './motion-preference.js';
 import { keepIslandOnLabControls } from './pilot.js';
 
 type Center = NotificationCenterController<ReactNode>;
@@ -14,10 +18,71 @@ type Entry = NotificationCenterEntry<ReactNode>;
 const groups = [['none', 'None'], ['mail', 'mail'], ['builds', 'builds'], ['chat', 'chat']] as const;
 type Group = typeof groups[number][0];
 const sides = [['right', 'Right'], ['left', 'Left']] as const;
-type Side = typeof sides[number][0];
+const themes = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as const;
+const directions = [['ltr', 'LTR'], ['rtl', 'RTL']] as const;
+const motions = [['system', 'As the system'], ['reduce', 'Reduce · emulated'], ['full', 'Full · explicit']] as const;
+type Option<T extends readonly (readonly [string, string])[]> = T[number][0];
+
+/** The display switches live in the address, so a reload or a shared link opens the same page. */
+interface Display {
+  readonly side: Option<typeof sides>;
+  readonly theme: Option<typeof themes>;
+  readonly dir: Option<typeof directions>;
+  readonly motion: MotionPreference;
+  /** The `reducedMotion` prop of the Toaster and the center. */
+  readonly reduced: boolean;
+  /** `data-reduced-motion` on `<html>`, an ancestor of both portals. */
+  readonly ancestor: boolean;
+}
+const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false };
+const values = <T extends readonly (readonly [string, string])[]>(options: T) => options.map(([value]) => value) as Option<T>[];
+function readDisplay(params: URLSearchParams): Display {
+  return {
+    side: pick(params.get('side'), values(sides), defaults.side),
+    theme: pick(params.get('theme'), values(themes), defaults.theme),
+    dir: pick(params.get('dir'), values(directions), defaults.dir),
+    motion: pick(params.get('motion'), values(motions), defaults.motion),
+    reduced: params.get('reduced') === '1',
+    ancestor: params.get('ancestor') === '1',
+  };
+}
+function writeDisplay(display: Display) {
+  const url = new URL(location.href);
+  for (const key of ['side', 'theme', 'dir', 'motion'] as const) {
+    if (display[key] === defaults[key]) url.searchParams.delete(key); else url.searchParams.set(key, display[key]);
+  }
+  for (const key of ['reduced', 'ancestor'] as const) {
+    if (display[key]) url.searchParams.set(key, '1'); else url.searchParams.delete(key);
+  }
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+}
 
 /** A record loaded "from the backend" is an hour old, so it sorts below live toasts. */
 const BACKEND_AGE = 60 * 60 * 1000;
+const MINUTE = 60 * 1000;
+/** "Fill 20": a long list over a month, every time format of the cards, a few with an action or a form. */
+const FILL: readonly { readonly title: string; readonly description: string; readonly kind?: 'success' | 'warning' | 'error'; readonly ago: number; readonly act?: 'command' | 'form' }[] = [
+  { title: 'Anna replied', description: 'Sounds good, see you at 7.', ago: 1, act: 'form' },
+  { title: 'Build 482 passed', description: 'main · 3 min 12 s', kind: 'success', ago: 4 },
+  { title: 'Message archived', description: 'The thread moved to the archive.', ago: 12, act: 'command' },
+  { title: 'Deploy failed', description: 'staging · health check timed out', kind: 'error', ago: 35 },
+  { title: 'Storage almost full', description: '92 % of 50 GB used.', kind: 'warning', ago: 62 },
+  { title: 'New sign-in', description: 'Safari on macOS, Berlin', ago: 2 * 60 },
+  { title: 'Invoice paid', description: 'November · 3 seats', kind: 'success', ago: 3 * 60 },
+  { title: 'Mark mentioned you', description: 'in “Launch checklist”', ago: 5 * 60, act: 'command' },
+  { title: 'Backup finished', description: '1 284 files', kind: 'success', ago: 8 * 60 },
+  { title: 'Review requested', description: 'feat: drawer motion', ago: 24 * 60 },
+  { title: 'Calendar', description: 'Design review moved to Friday.', ago: 27 * 60 },
+  { title: 'Payment method expires', description: 'Update it before December.', kind: 'warning', ago: 2 * 24 * 60 },
+  { title: 'Weekly report', description: '12 tasks done, 3 left.', ago: 3 * 24 * 60 },
+  { title: 'Lena shared a file', description: 'brand-assets.zip', ago: 4 * 24 * 60 },
+  { title: 'Sync error', description: 'Two files could not be uploaded.', kind: 'error', ago: 6 * 24 * 60 },
+  { title: 'Release 1.4.1', description: 'The changelog is ready.', kind: 'success', ago: 8 * 24 * 60 },
+  { title: 'Team invite accepted', description: 'Oleg joined the workspace.', ago: 10 * 24 * 60 },
+  { title: 'Trial ends soon', description: 'Four days left.', kind: 'warning', ago: 14 * 24 * 60 },
+  { title: 'Welcome', description: 'Your workspace is ready.', ago: 20 * 24 * 60 },
+  { title: 'Account created', description: 'Thanks for signing up.', kind: 'success', ago: 30 * 24 * 60 },
+];
 const LOG_LIMIT = 12;
 
 const pad = (value: number) => String(value).padStart(2, '0');
@@ -38,26 +103,34 @@ const describe = (result: AdmissionResult | MutationResult | ClearResult) =>
     : result.status === 'cleared' ? `cleared ${result.count}`
       : result.status === 'rejected' ? `rejected · ${result.reason}` : result.status;
 
+type Preference = ReturnType<typeof installMotionPreference>;
+
 /**
  * `?fixture=center`: one controller with the notification center connected right after it, a
  * Toaster and the "Center" panel — the center's entries as text, its unseen count, toasts of each
  * kind, records "from the backend", opening, clearing and the controller's close events; the
- * NotificationCenter drawer itself, opened by a button on its hook or by "Center open".
+ * NotificationCenter drawer itself, opened by the bell on its hook or by "Center open", with its
+ * side, theme, direction and reduced motion, and "Center motion": its numbers live, with presets.
  */
 export function createCenterFixture() {
   const controller = createCloudlet();
   const center = createNotificationCenter<ReactNode>(controller);
+  // The emulated media preference goes in before anything renders: the Toaster reads it on mount.
+  const preference = installMotionPreference();
   return {
     controller,
-    element: <CloudletProvider controller={controller}><CenterFixture controller={controller} center={center} /></CloudletProvider>,
+    dispose: () => { controller.dispose(); preference.dispose(); },
+    element: <CloudletProvider controller={controller}><CenterFixture controller={controller} center={center} preference={preference} /></CloudletProvider>,
   };
 }
 
-function CenterFixture({ controller, center }: { controller: ReactCloudletController; center: Center }) {
+function CenterFixture({ controller, center, preference }: { controller: ReactCloudletController; center: Center; preference: Preference }) {
   const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
   const toaster = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
   const [group, setGroup] = useState<Group>('mail');
-  const [side, setSide] = useState<Side>('right');
+  const [display, setDisplayState] = useState(() => readDisplay(new URLSearchParams(location.search)));
+  const setDisplay = <K extends keyof Display>(key: K, value: Display[K]) => setDisplayState(current => ({ ...current, [key]: value }));
+  const [{ tuning, timeScale }, setTuning] = useCenterTuning();
   const [result, setResult] = useState('—');
   const [log, setLog] = useState<readonly string[]>([]);
   // A tick re-renders the relative times; each render reads the clock itself, so a fresh entry never shows as older.
@@ -65,6 +138,18 @@ function CenterFixture({ controller, center }: { controller: ReactCloudletContro
   const [counter] = useState(() => ({ next: 1, backend: null as NotificationCenterSpec<ReactNode> | null, operations: new Map<string, OperationHandle<void>>() }));
 
   useEffect(() => keepIslandOnLabControls(window), []);
+  useEffect(() => { writeDisplay(display); }, [display]);
+  useEffect(() => { preference.set(display.motion); }, [preference, display.motion]);
+  // The page follows the chosen theme, so a dark drawer is judged on a dark page.
+  useEffect(() => {
+    document.documentElement.dataset.centerPage = display.theme;
+    return () => { delete document.documentElement.dataset.centerPage; };
+  }, [display.theme]);
+  useEffect(() => {
+    if (!display.ancestor) return;
+    document.documentElement.setAttribute('data-reduced-motion', '');
+    return () => document.documentElement.removeAttribute('data-reduced-motion');
+  }, [display.ancestor]);
   useEffect(() => {
     const timer = setInterval(() => setTick(tick => tick + 1), 1000);
     return () => clearInterval(timer);
@@ -132,29 +217,36 @@ function CenterFixture({ controller, center }: { controller: ReactCloudletContro
     counter.backend = { id, title: `From backend ${n}`, description: text('Loaded with the page.'), time: Date.now() - BACKEND_AGE, ...grouped() };
     report(center.add(counter.backend));
   };
+  const fill = () => {
+    const now = Date.now();
+    let added = 0;
+    for (const item of FILL) {
+      const { id } = next('fill');
+      const action = item.act === 'command' ? { action: { kind: 'command' as const, label: 'Undo', run: () => Promise.resolve() } }
+        : item.act === 'form' ? { action: { kind: 'form' as const, label: 'Send', fields: [{ name: 'reply', kind: 'text' as const, label: 'Reply', required: true }], run: () => Promise.resolve() } }
+          : {};
+      const created = center.add({ id, title: item.title, description: text(item.description), time: now - item.ago * MINUTE,
+        ...(item.kind ? { kind: item.kind } : {}), ...action, ...grouped() });
+      if (created.status === 'created') added += 1;
+    }
+    setResult(`filled ${added} of ${FILL.length}`);
+  };
+  const motion = { timeScale, overrides: centerOverrides(tuning) };
+  const motionProps = { theme: display.theme, dir: display.dir, reducedMotion: display.reduced, ...(nonce() ? { nonce: nonce()! } : {}) };
 
   const now = Date.now();
   return <>
-    <main className="center-fixture">
+    <main className="center-fixture" data-side={display.side}>
       <p className="eyebrow">Notification center</p>
       <h1>Center memory</h1>
       <p>Toasts that go to the center leave the Toaster after 8 s and stay in the list below. Saved without a description and <code>center: false</code> never reach it.</p>
-      <section aria-labelledby="center-toasts" data-lab-keep-island="">
-        <h2 id="center-toasts">Toasts</h2>
-        <Choice label="Group" value={group} onChange={setGroup} options={groups} />
-        <div className="controls">
-          {toasts.map(([label, show]) => <button key={label} type="button" onClick={() => report(show())}>{label}</button>)}
-          <button type="button" onClick={() => operation(true)}>Operation · success</button>
-          <button type="button" onClick={() => operation(false)}>Operation · error</button>
-        </div>
-      </section>
       <section aria-labelledby="center-panel" data-lab-keep-island="">
         <h2 id="center-panel">Center</h2>
-        <Choice label="Side" value={side} onChange={setSide} options={sides} />
         <div className="controls">
           <Bell center={center} />
           <label className="center-toggle"><input type="checkbox" checked={snapshot.open}
             onChange={event => report(event.target.checked ? center.open() : center.close())} />Center open</label>
+          <button type="button" onClick={fill}>Fill {FILL.length}</button>
           <button type="button" onClick={backend}>From backend</button>
           <button type="button" disabled={!counter.backend} onClick={() => counter.backend && report(center.add(counter.backend))}>Load again</button>
           <button type="button" onClick={() => report(center.clear())}>Clear all</button>
@@ -164,6 +256,33 @@ function CenterFixture({ controller, center }: { controller: ReactCloudletContro
         </output>
         <output data-testid="center-result">Last result: {result}</output>
         <output data-testid="center-toaster">Toaster: {toaster.notifications.map(item => item.handle.id).join(', ') || 'empty'}</output>
+      </section>
+      <section aria-labelledby="center-display" data-lab-keep-island="" className="center-display">
+        <h2 id="center-display">Display</h2>
+        <div className="center-choices">
+          <Choice label="Side" value={display.side} onChange={value => setDisplay('side', value)} options={sides} />
+          <Choice label="Theme" value={display.theme} onChange={value => setDisplay('theme', value)} options={themes} />
+          <Choice label="Direction" value={display.dir} onChange={value => setDisplay('dir', value)} options={directions} />
+          <Choice label="Motion" value={display.motion} onChange={value => setDisplay('motion', value)} options={motions} />
+        </div>
+        <div className="center-checks">
+          <label><input type="checkbox" checked={display.reduced} onChange={event => setDisplay('reduced', event.target.checked)} />reducedMotion prop</label>
+          <label><input type="checkbox" checked={display.ancestor} onChange={event => setDisplay('ancestor', event.target.checked)} />data-reduced-motion on &lt;html&gt;</label>
+        </div>
+        <p className="note">Theme, direction and reduced motion go to the Toaster and the center alike; the side is physical. Motion emulates the media preference inside this page; the two boxes are the app's own setting, which only adds calm.</p>
+      </section>
+      <CenterMotionPanel tuning={tuning} timeScale={timeScale} onChange={setTuning} />
+      <section aria-labelledby="center-toasts" data-lab-keep-island="">
+        <h2 id="center-toasts">Toasts</h2>
+        <Choice label="Group" value={group} onChange={setGroup} options={groups} />
+        <div className="controls">
+          {toasts.map(([label, show]) => <button key={label} type="button" onClick={() => report(show())}>{label}</button>)}
+          <button type="button" onClick={() => operation(true)}>Operation · success</button>
+          <button type="button" onClick={() => operation(false)}>Operation · error</button>
+        </div>
+      </section>
+      <section aria-labelledby="center-list" data-lab-keep-island="">
+        <h2 id="center-list">Entries</h2>
         {snapshot.entries.length
           ? <ol className="center-entries" data-testid="center-entries">{snapshot.entries.map(entry =>
             <EntryRow key={entry.handle.id} entry={entry} now={now} retry={retryOf(counter.operations, entry)}
@@ -176,16 +295,21 @@ function CenterFixture({ controller, center }: { controller: ReactCloudletContro
         <ol className="fixture-log" data-testid="center-log">{log.map((line, index) => <li key={`${log.length - index}`}>{line}</li>)}</ol>
       </section>
     </main>
-    <Toaster labels={fixtureLabels} {...(nonce() ? { nonce: nonce()! } : {})} />
-    <NotificationCenter center={center} side={side} {...(nonce() ? { nonce: nonce()! } : {})} />
+    <Toaster labels={fixtureLabels} {...motionProps} />
+    <NotificationCenter center={center} side={display.side} motion={motion} {...motionProps} />
   </>;
 }
 
-/** The app's own button on the center's hook: it opens and closes the drawer and shows the unseen count. */
+/** The app's own bell on the center's hook: it opens and closes the drawer and shows the unseen count. */
 function Bell({ center }: { center: Center }) {
-  const { unseen, triggerProps } = useNotificationCenter(center);
-  return <button type="button" className="center-bell" {...triggerProps}>
-    Notifications{unseen > 0 && <span className="center-bell-count"><span aria-hidden="true">{unseen}</span><span className="center-hidden">, {unseen} unseen</span></span>}
+  const { unseen, open, triggerProps } = useNotificationCenter(center);
+  return <button type="button" className="center-bell" data-open={open} {...triggerProps}>
+    <svg className="center-bell-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+      <path d="M12 3a6 6 0 0 0-6 6v3.6l-1.6 2.7A1 1 0 0 0 5.3 17h13.4a1 1 0 0 0 .9-1.7L18 12.6V9a6 6 0 0 0-6-6Z" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+      <path d="M9.5 19.5a2.5 2.5 0 0 0 5 0" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+    </svg>
+    <span>Notifications</span>
+    {unseen > 0 && <span className="center-bell-count" data-testid="center-bell-count"><span aria-hidden="true">{unseen > 99 ? '99+' : unseen}</span><span className="center-hidden">, {unseen} unseen</span></span>}
   </button>;
 }
 
