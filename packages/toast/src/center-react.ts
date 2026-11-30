@@ -94,9 +94,30 @@ export interface NotificationCenterMotionConstants {
   };
 }
 
+/**
+ * The notification center's backdrop constants for `backdrop="blur"`; see
+ * `NotificationCenterMotion.overrides`. `layers` is how many blur layers stand under the tone: from
+ * the strongest (`--cloudlet-center-blur`, at the edge) each next one, nearer the column's inner
+ * side, has half the radius; one layer is a single blur of 0.7 × `--cloudlet-center-blur` fading in
+ * from the band's inner edge. Without an override, an Apple engine (`navigator.vendor`) gets one.
+ * `scrollTint` (the tone alone while the page scrolls under the center) is taken but does nothing yet.
+ */
+export interface NotificationCenterBackdropConstants {
+  /** An integer from 1 to 8; 5 by default. */
+  readonly layers: number;
+  /** `false` by default. */
+  readonly scrollTint: boolean;
+}
+
 type PartialMotion<T> = { readonly [K in keyof T]?: T[K] extends number ? number : PartialMotion<T[K]> };
-/** Partial `NotificationCenterMotionConstants`; nested springs and the stack's fields may be partial too. */
-export type NotificationCenterMotionOverrides = PartialMotion<NotificationCenterMotionConstants>;
+/**
+ * Partial `NotificationCenterMotionConstants`; nested springs and the stack's fields may be partial
+ * too. `backdrop` takes `NotificationCenterBackdropConstants` fields: `layers` an integer from 1 to
+ * 8, `scrollTint` a boolean; any other value keeps the default.
+ */
+export type NotificationCenterMotionOverrides = PartialMotion<NotificationCenterMotionConstants> & {
+  readonly backdrop?: Partial<NotificationCenterBackdropConstants>;
+};
 
 export interface NotificationCenterMotion {
   /**
@@ -123,11 +144,14 @@ export interface NotificationCenterProps {
   /** Extra classes per part, added to the own `cloudlet-*` classes (never replacing them). */
   readonly classNames?: Partial<Record<NotificationCenterPart, string>>;
   /**
-   * What lies under the panel's column and a band past it, at its edge: `blur` (the default; for
-   * now the tone), `tint` (a tone fading from the edge, `--cloudlet-center-tint` of
-   * `--cloudlet-background`) or `none` (nothing: the panel's header and empty line then stand on
-   * the page, whose contrast is the app's). Any other value is `blur`. The panel's root says which
-   * in `data-backdrop`. Read on every render.
+   * What lies under the panel's column and a band past it, at its edge: `blur` (the default: the
+   * page blurred progressively, strongest at the edge, under a tone of `--cloudlet-center-blur-tint`;
+   * one blur layer in Safari and other Apple engines; the tone of `tint` in a window narrower than
+   * 48rem and where `backdrop-filter` is unsupported), `tint` (a tone fading from the edge,
+   * `--cloudlet-center-tint` of `--cloudlet-background`) or `none` (nothing: the panel's header and
+   * empty line then stand on the page, whose contrast is the app's). Any other value is `blur`. The
+   * panel's root says which in `data-backdrop`, and with `blur` how many blur layers it has in
+   * `data-backdrop-layers`. Read on every render.
    */
   readonly backdrop?: 'blur' | 'tint' | 'none';
   /** Read on every render. */

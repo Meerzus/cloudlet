@@ -295,6 +295,60 @@
 .cloudlet-center .cloudlet-center-backdrop > * { position: absolute; inset: 0; }
 .cloudlet-center .cloudlet-center-tone { background: linear-gradient(to left, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-tint), transparent), transparent); }
 .cloudlet-center[data-side="left"] .cloudlet-center-tone { background: linear-gradient(to right, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-tint), transparent), transparent); }
+/*
+ * `blur` (`data-backdrop-layers`, 1 to 8): blur layers under the tone, each in a box only as wide as
+ * its band, since a blur costs by its area. The zone, the reach and 90px into the column, splits into
+ * a step per layer; the layer `k` steps from the edge (`data-cloudlet-layer`) starts
+ * `layers - 1 - k` steps from the band's inner side and spans three, its mask rising over the first
+ * and falling over the last, so neighbours overlap and no line shows where one ends; the strongest
+ * (0) reaches the edge. Radii halve from `--cloudlet-center-blur` away from the edge; a single layer
+ * blurs 0.7 of it and fades in over the whole zone. The tone over them is
+ * `--cloudlet-center-blur-tint`, rising across the zone. A window narrower than 48rem and a browser
+ * without `backdrop-filter` show no blur layers, only the tone of `tint`.
+ */
+.cloudlet-center .cloudlet-center-blur { display: none; }
+.cloudlet-center[data-backdrop-layers="1"] { --cloudlet-center-layers: 1; }
+.cloudlet-center[data-backdrop-layers="2"] { --cloudlet-center-layers: 2; }
+.cloudlet-center[data-backdrop-layers="3"] { --cloudlet-center-layers: 3; }
+.cloudlet-center[data-backdrop-layers="4"] { --cloudlet-center-layers: 4; }
+.cloudlet-center[data-backdrop-layers="5"] { --cloudlet-center-layers: 5; }
+.cloudlet-center[data-backdrop-layers="6"] { --cloudlet-center-layers: 6; }
+.cloudlet-center[data-backdrop-layers="7"] { --cloudlet-center-layers: 7; }
+.cloudlet-center[data-backdrop-layers="8"] { --cloudlet-center-layers: 8; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="0"] { --cloudlet-center-layer: 0; --cloudlet-center-layer-blur: 1; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="1"] { --cloudlet-center-layer: 1; --cloudlet-center-layer-blur: .5; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="2"] { --cloudlet-center-layer: 2; --cloudlet-center-layer-blur: .25; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="3"] { --cloudlet-center-layer: 3; --cloudlet-center-layer-blur: .125; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="4"] { --cloudlet-center-layer: 4; --cloudlet-center-layer-blur: .0625; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="5"] { --cloudlet-center-layer: 5; --cloudlet-center-layer-blur: .03125; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="6"] { --cloudlet-center-layer: 6; --cloudlet-center-layer-blur: .015625; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="7"] { --cloudlet-center-layer: 7; --cloudlet-center-layer-blur: .0078125; }
+.cloudlet-center[data-backdrop-layers="1"] .cloudlet-center-blur { --cloudlet-center-layer-blur: .7; }
+@supports (backdrop-filter: blur(1px)) {
+  @media (min-width: 48rem) {
+    .cloudlet-center .cloudlet-center-blur {
+      --cloudlet-center-step: calc((var(--cloudlet-center-backdrop-reach) + 90px) / var(--cloudlet-center-layers));
+      --cloudlet-center-from: calc((var(--cloudlet-center-layers) - 1 - var(--cloudlet-center-layer)) * var(--cloudlet-center-step));
+      display: block; left: var(--cloudlet-center-from); right: auto;
+      width: min(3 * var(--cloudlet-center-step), 100% - var(--cloudlet-center-from));
+      contain: strict; pointer-events: none;
+      backdrop-filter: blur(calc(var(--cloudlet-center-blur) * var(--cloudlet-center-layer-blur)));
+      mask-image: linear-gradient(to right, transparent, #000 var(--cloudlet-center-step), #000 calc(2 * var(--cloudlet-center-step)), transparent calc(3 * var(--cloudlet-center-step)));
+    }
+    .cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="0"] { right: 0; width: auto; mask-image: linear-gradient(to right, transparent, #000 var(--cloudlet-center-step)); }
+    .cloudlet-center[data-side="left"] .cloudlet-center-blur {
+      left: auto; right: var(--cloudlet-center-from);
+      mask-image: linear-gradient(to left, transparent, #000 var(--cloudlet-center-step), #000 calc(2 * var(--cloudlet-center-step)), transparent calc(3 * var(--cloudlet-center-step)));
+    }
+    .cloudlet-center[data-side="left"] .cloudlet-center-blur[data-cloudlet-layer="0"] { left: 0; mask-image: linear-gradient(to left, transparent, #000 var(--cloudlet-center-step)); }
+    .cloudlet-center[data-backdrop-layers] .cloudlet-center-tone {
+      background: linear-gradient(to right, transparent, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-blur-tint), transparent) calc(var(--cloudlet-center-backdrop-reach) + 90px));
+    }
+    .cloudlet-center[data-side="left"][data-backdrop-layers] .cloudlet-center-tone {
+      background: linear-gradient(to left, transparent, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-blur-tint), transparent) calc(var(--cloudlet-center-backdrop-reach) + 90px));
+    }
+  }
+}
 .cloudlet-center .cloudlet-center-column {
   position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; pointer-events: auto;
   padding-top: var(--cloudlet-safe-top); touch-action: pan-y;

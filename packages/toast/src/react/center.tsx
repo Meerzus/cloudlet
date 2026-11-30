@@ -9,7 +9,7 @@ import { getCenterPort } from '../core/center.js';
 import type { NotificationCenterLabels, NotificationCenterPart, NotificationCenterProps, UseNotificationCenterResult } from '../center-react.js';
 import { content as announcementText, liveRegion } from './announcer.js';
 import { Body, defaultLabels as toasterLabels, glyph, Heading, partClasses, slotRenderer } from './card.js';
-import { BACKDROP_LAYERS, CenterBackdropLayers, resolveBackdrop } from './center-backdrop.js';
+import { appleEngine, BACKDROP_LAYERS, CenterBackdropLayers, resolveBackdrop, resolveCenterBackdrop } from './center-backdrop.js';
 import { attachCenterGestures } from './center-gestures.js';
 import { useTwoStepClear } from './center-clear.js';
 import type { TwoStepClear } from './center-clear.js';
@@ -171,6 +171,9 @@ type PanelProps = NotificationCenterProps & {
 function Panel(props: PanelProps) {
   const { center, side, theme, dir, labels: custom, classNames, nonce, open, entries, groups } = props;
   const backdrop = resolveBackdrop(props.backdrop);
+  // The engine is read once, when the panel mounts.
+  const [apple] = useState(appleEngine);
+  const layers = resolveCenterBackdrop(props.motion?.overrides?.backdrop, apple).layers;
   const actions = port(center);
   const forms = useSyncExternalStore(actions.subscribe, actions.forms, noForms);
   const dark = useSyncExternalStore(subscribeScheme, darkScheme, () => false);
@@ -250,9 +253,9 @@ function Panel(props: PanelProps) {
   return <div ref={rootRef} id={id} className={part('center', 'cloudlet-host cloudlet-center')} role="dialog" aria-labelledby={`${id}-title`}
     aria-hidden={open ? undefined : true}
     data-cloudlet-center="" data-side={sideValue} data-theme={themeValue} data-resolved-theme={themeValue === 'system' ? dark ? 'dark' : 'light' : themeValue}
-    data-backdrop={backdrop} dir={direction} onClickCapture={onClickCapture}>
+    data-backdrop={backdrop} data-backdrop-layers={backdrop === 'blur' ? layers : undefined} dir={direction} onClickCapture={onClickCapture}>
     <style ref={styleRef} nonce={nonce} data-cloudlet-center-motion="" />
-    <CenterBackdropLayers backdrop={backdrop} />
+    <CenterBackdropLayers backdrop={backdrop} layers={layers} />
     <div className="cloudlet-center-column">
       <div className={part('header', 'cloudlet-center-header')}>
         <h2 ref={headingRef} id={`${id}-title`} tabIndex={-1} className={part('heading', 'cloudlet-center-heading')}>{labels.title}</h2>

@@ -23,6 +23,13 @@ const themes = [['system', 'System'], ['light', 'Light'], ['dark', 'Dark']] as c
 const directions = [['ltr', 'LTR'], ['rtl', 'RTL']] as const;
 /** The center's `backdrop`, from the address only (`backdrop=tint` or `none`) until the page gets a switch for it. */
 const backdrops = [['blur', 'Blur'], ['tint', 'Tint'], ['none', 'None']] as const;
+/**
+ * The blur's layers, from the address only (`layers=progressive` or `single`): `auto` leaves them to
+ * the center (five, one in an Apple engine); the others set `motion.overrides.backdrop.layers`, also
+ * in an Apple engine.
+ */
+const layerChoices = [['auto', 'Auto'], ['progressive', 'Progressive'], ['single', 'Single']] as const;
+const layerCounts = { auto: undefined, progressive: 5, single: 1 } as const;
 const motions = [['system', 'As the system'], ['reduce', 'Reduce · emulated'], ['full', 'Full · explicit']] as const;
 /** `key`: the spec's group as it comes; `kind`: the app's own `groupBy`, a group per kind of notification. */
 const groupings = [['key', 'key'], ['kind', 'kind']] as const;
@@ -42,8 +49,9 @@ interface Display {
   /** `groupBy` of the center; a change builds a new controller and center (a center keeps its first settings). */
   readonly groupBy: Grouping;
   readonly backdrop: Option<typeof backdrops>;
+  readonly layers: Option<typeof layerChoices>;
 }
-const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false, groupBy: 'key', backdrop: 'blur' };
+const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false, groupBy: 'key', backdrop: 'blur', layers: 'auto' };
 const values = <T extends readonly (readonly [string, string])[]>(options: T) => options.map(([value]) => value) as Option<T>[];
 function readDisplay(params: URLSearchParams): Display {
   return {
@@ -55,11 +63,12 @@ function readDisplay(params: URLSearchParams): Display {
     ancestor: params.get('ancestor') === '1',
     groupBy: pick(params.get('groupBy'), values(groupings), defaults.groupBy),
     backdrop: pick(params.get('backdrop'), values(backdrops), defaults.backdrop),
+    layers: pick(params.get('layers'), values(layerChoices), defaults.layers),
   };
 }
 function writeDisplay(display: Display) {
   const url = new URL(location.href);
-  for (const key of ['side', 'theme', 'dir', 'motion', 'groupBy', 'backdrop'] as const) {
+  for (const key of ['side', 'theme', 'dir', 'motion', 'groupBy', 'backdrop', 'layers'] as const) {
     if (display[key] === defaults[key]) url.searchParams.delete(key); else url.searchParams.set(key, display[key]);
   }
   for (const key of ['reduced', 'ancestor'] as const) {
@@ -304,7 +313,8 @@ function CenterFixture({ controller, center, preference, regroup }: {
     }
     setResult(`filled ${added} of ${FILL.length}`);
   };
-  const motion = { timeScale, overrides: centerOverrides(tuning) };
+  const layers = layerCounts[display.layers];
+  const motion = { timeScale, overrides: { ...centerOverrides(tuning), ...layers === undefined ? {} : { backdrop: { layers } } } };
   const motionProps = { theme: display.theme, dir: display.dir, reducedMotion: display.reduced, ...(nonce() ? { nonce: nonce()! } : {}) };
 
   const now = Date.now();

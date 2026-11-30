@@ -18,6 +18,7 @@ export type {
 } from './contracts/center.js';
 export { NotificationCenter, useNotificationCenter } from './center-react.js';
 export type {
+  NotificationCenterBackdropConstants,
   NotificationCenterComponent,
   NotificationCenterLabels,
   NotificationCenterMotion,

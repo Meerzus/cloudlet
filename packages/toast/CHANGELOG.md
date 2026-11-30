@@ -173,14 +173,22 @@
   springs partially.
 - The notification center takes a `backdrop` prop: `blur` (the default), `tint` or `none`, any
   other value being `blur`; it changes live without reopening, and the panel's root says which in
-  `data-backdrop`. `tint` is the tone the panel had, a gradient of the background from the edge over
-  the column and a band past it; `blur` draws the same tone for now; `none` draws nothing under the
-  column, so the header and "No notifications" stand on the page. The tone fades in and out with the
-  drawer's position as before. New tokens on `.cloudlet-host` set the backdrop's look without
-  JavaScript: `--cloudlet-center-tint` (45%, the tone's share of the background at the edge),
-  `--cloudlet-center-backdrop-reach` (220px, how far the band reaches past the column),
-  `--cloudlet-center-blur` (24px) and `--cloudlet-center-blur-tint` (30%). In forced colours a
-  center with a backdrop gets a solid `Canvas` column instead, and one with `none` nothing.
+  `data-backdrop`. `blur` blurs the page under the column and a band past it progressively: five
+  layers of `backdrop-filter`, the strongest at the edge and each next one half as strong towards the
+  column's inner side, every layer in a box only as wide as its masked band, under a tone that rises
+  across the band; Safari and every browser on iOS and iPadOS get one blur layer fading in from the
+  band's inner edge, and the root says how many in `data-backdrop-layers`. In a window narrower than
+  48rem and in a browser without `backdrop-filter` (Safari before 18 among them) `blur` shows the tone
+  of `tint`. `tint` is the tone the panel had, a gradient of the background from the edge over the
+  column and the band; `none` draws nothing under the column, so the header and "No notifications"
+  stand on the page. The backdrop fades in and out with the drawer's position as the tone did. New
+  tokens on `.cloudlet-host` set its look without JavaScript: `--cloudlet-center-tint` (45%, the
+  tone's share of the background at the edge), `--cloudlet-center-backdrop-reach` (220px, how far
+  the band reaches past the column), `--cloudlet-center-blur` (24px, the strongest radius) and
+  `--cloudlet-center-blur-tint` (30%, the tone over the blur). In forced colours a center with a
+  backdrop gets a solid `Canvas` column instead, and one with `none` nothing. `motion.overrides`
+  takes `backdrop: { layers, scrollTint }` for the laboratory (`layers` from 1 to 8, which also
+  applies in Apple engines), and `NotificationCenterBackdropConstants` is exported.
 
 ## 1.4.1 — 2026-11-29
 

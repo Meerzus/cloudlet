@@ -1,4 +1,5 @@
 import type { ReactElement } from 'react';
+import type { NotificationCenterBackdropConstants } from '../center-react.js';
 
 // The notification center's backdrop: what lies under its column and a band past it, at the panel's
 // edge. One container, the root's first drawn child, holds the backdrop's layers, the tone last; it
@@ -8,8 +9,11 @@ import type { ReactElement } from 'react';
 // `mask`, `clip-path` or `will-change`, nor does the root, since any of them would cut a blur in
 // the container off from the page under it.
 //
-// `blur` draws the tone for now; `tint` draws the tone; `none` draws nothing. The look comes from
-// CSS tokens on `.cloudlet-host` (see styles.css), so an app restyles it without JavaScript.
+// `blur` draws blur layers under the tone; `tint` draws the tone; `none` draws nothing. The layers'
+// boxes, radii and masks are CSS (styles.css) on the tokens of `.cloudlet-host`, so an app restyles
+// the backdrop without JavaScript; the markup only says how many layers there are and which is
+// which. A window narrower than 48rem and a browser without `backdrop-filter` hide the layers by
+// CSS and keep the tone.
 
 /** The backdrop the app asks for: anything but `tint` and `none` is `blur`, the default. */
 export type CenterBackdrop = 'blur' | 'tint' | 'none';
@@ -19,13 +23,55 @@ export function resolveBackdrop(value: unknown): CenterBackdrop {
   return value === 'tint' || value === 'none' ? value : 'blur';
 }
 
+/**
+ * The backdrop's constants, the one place to change them: five blur layers (one if the frame budget
+ * asks for it) and the blur kept while the page scrolls under the center.
+ */
+export const CENTER_BACKDROP: NotificationCenterBackdropConstants = { layers: 5, scrollTint: false };
+
+/** The most blur layers the styles place (each has its rule, see styles.css). */
+export const MAX_BACKDROP_LAYERS = 8;
+
+/**
+ * True in an Apple engine (Safari on macOS, every browser on iOS and iPadOS): a stack of masked
+ * blur layers there shows a stale picture of the page, so it gets one layer.
+ */
+export function appleEngine(): boolean {
+  const vendor = typeof navigator === 'undefined' ? undefined : navigator.vendor;
+  return typeof vendor === 'string' && vendor.startsWith('Apple');
+}
+
+/**
+ * Resolves `NotificationCenterMotion.overrides.backdrop` (a debugging channel) onto the constants
+ * with the motion's contract: `layers` an integer from 1 to `MAX_BACKDROP_LAYERS`, `scrollTint` a
+ * boolean, anything else keeps its default; unknown keys are ignored. Without a valid `layers`, an
+ * Apple engine (`apple`) gets one layer.
+ */
+export function resolveCenterBackdrop(overrides: unknown, apple: boolean): NotificationCenterBackdropConstants {
+  const source = overrides && typeof overrides === 'object' ? overrides as Record<string, unknown> : {};
+  const layers = source.layers;
+  const scrollTint = source.scrollTint;
+  return {
+    layers: Number.isInteger(layers) && (layers as number) >= 1 && (layers as number) <= MAX_BACKDROP_LAYERS
+      ? layers as number
+      : apple ? 1 : CENTER_BACKDROP.layers,
+    scrollTint: typeof scrollTint === 'boolean' ? scrollTint : CENTER_BACKDROP.scrollTint,
+  };
+}
+
 /** The CSSOM selector, under the panel's root, of every layer the drawer's position fades. */
 export const BACKDROP_LAYERS = ' > .cloudlet-center-backdrop > *';
 
-/** The backdrop's container and its layers; nothing for `none`. Hidden from assistive technology and the pointer. */
-export function CenterBackdropLayers({ backdrop }: { readonly backdrop: CenterBackdrop }): ReactElement | null {
+/**
+ * The backdrop's container and its layers; nothing for `none`. Hidden from assistive technology and
+ * the pointer. With `blur`, `layers` blur layers come first, the weakest (nearest the column's inner
+ * side) first and the strongest, at the edge, last: `data-cloudlet-layer` counts from the edge (0).
+ */
+export function CenterBackdropLayers({ backdrop, layers }: { readonly backdrop: CenterBackdrop; readonly layers: number }): ReactElement | null {
   if (backdrop === 'none') return null;
+  const blur = backdrop === 'blur' ? Array.from({ length: layers }, (_, index) => layers - 1 - index) : [];
   return <div className="cloudlet-center-backdrop" aria-hidden="true">
+    {blur.map(level => <div key={level} className="cloudlet-center-blur" data-cloudlet-layer={level} />)}
     <div className="cloudlet-center-tone" />
   </div>;
 }
