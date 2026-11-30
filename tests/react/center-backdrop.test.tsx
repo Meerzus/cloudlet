@@ -284,6 +284,36 @@ describe('NotificationCenter backdrop', () => {
       expect(closing).toBeLessThan(1);
     });
 
+    it('hides the layers at 0, so a closed or leaving center computes no blur, and fades them as the drawer\'s position', async () => {
+      const { center } = setup();
+      render(<NotificationCenter center={center} />);
+      act(() => { center.open(); });
+      const layers = () => rules()['> .cloudlet-center-backdrop > *'] ?? '';
+      const fade = () => Number(/opacity: ([\d.]+)/u.exec(layers())?.[1] ?? 1);
+      const offset = () => Number(/translate: (-?[\d.]+)px/u.exec(rules()['[data-cloudlet-lag="0"]'] ?? '')?.[1] ?? 0);
+      // Closed on the first frame: the drawer's whole way (the column and the travel) is its offset.
+      const way = offset();
+      expect(way).toBeGreaterThan(0);
+      const p = () => 1 - offset() / way;
+      expect(layers()).toContain('opacity: 0');
+      expect(layers()).toContain('visibility: hidden');
+      const seen: number[] = [];
+      for (let frame = 0; frame < 30 && fade() < 1; frame++) {
+        await step(16);
+        if (!layers()) break;
+        expect(fade()).toBeCloseTo(p(), 2);
+        expect(layers()).not.toContain('visibility');
+        seen.push(fade());
+      }
+      // Seen on the way: one near the start, one near the middle, one near the end.
+      expect(seen.some((value) => value < 0.3)).toBe(true);
+      expect(seen.some((value) => value > 0.3 && value < 0.7)).toBe(true);
+      expect(seen.some((value) => value > 0.7)).toBe(true);
+      await step(1000);
+      // At 1 nothing is written.
+      expect(layers()).toBe('');
+    });
+
     it('fades nothing on the root while the drawer moves, also for none', async () => {
       const { center } = setup();
       render(<NotificationCenter center={center} backdrop="none" />);
@@ -291,6 +321,141 @@ describe('NotificationCenter backdrop', () => {
       await step(48);
       expect(container()).toBeNull();
       expect(rules()[':root'] ?? '').not.toMatch(/opacity/u);
+    });
+  });
+
+  describe('with the scroll tint', () => {
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }); });
+    const tinted = { overrides: { backdrop: { scrollTint: true } } };
+    const blurRule = () => rules()['> .cloudlet-center-backdrop > .cloudlet-center-blur'] ?? '';
+    const blurFade = () => Number(/opacity: ([\d.]+)/u.exec(blurRule())?.[1] ?? 1);
+    const layers = () => rules()['> .cloudlet-center-backdrop > *'] ?? '';
+    const scroll = (target: EventTarget = document) => act(() => { target.dispatchEvent(new Event('scroll')); });
+    function listeners() {
+      const added: unknown[] = [];
+      const removed: unknown[] = [];
+      const add = document.addEventListener.bind(document);
+      const remove = document.removeEventListener.bind(document);
+      vi.spyOn(document, 'addEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => {
+        if (type === 'scroll') added.push(listener);
+        add(type, listener, options);
+      });
+      vi.spyOn(document, 'removeEventListener').mockImplementation((type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => {
+        if (type === 'scroll') removed.push(listener);
+        remove(type, listener, options);
+      });
+      return { added, removed };
+    }
+
+    it('fades the blur layers out while the page scrolls under the open center and back 150 ms after, the tone staying', async () => {
+      const { center } = setup();
+      render(<NotificationCenter center={center} motion={tinted} />);
+      act(() => { center.open(); });
+      await step(1000);
+      expect(blurRule()).toBe('');
+      scroll();
+      await step(48);
+      // Out over 120 ms: midway at first, the tone (the other layers' rule) untouched.
+      expect(blurFade()).toBeGreaterThan(0);
+      expect(blurFade()).toBeLessThan(1);
+      expect(layers()).toBe('');
+      await step(100);
+      expect(blurFade()).toBe(0);
+      expect(blurRule()).toContain('visibility: hidden');
+      // Scrolling on keeps them out.
+      for (let index = 0; index < 6; index++) { scroll(); await step(50); }
+      expect(blurFade()).toBe(0);
+      // 150 ms without a scroll (the last was 50 ms ago): back over 120 ms, then nothing written.
+      await step(90);
+      expect(blurFade()).toBe(0);
+      await step(70);
+      expect(blurFade()).toBeGreaterThan(0);
+      expect(blurFade()).toBeLessThan(1);
+      expect(blurRule()).not.toContain('visibility');
+      await step(200);
+      expect(blurRule()).toBe('');
+      expect(layers()).toBe('');
+    });
+
+    it('ignores the scroll of the center\'s own list', async () => {
+      const { controller, center } = setup();
+      act(() => { controller.show({ id: 'a', title: 'First', description: { kind: 'text', text: 'One' } }); });
+      render(<NotificationCenter center={center} motion={tinted} />);
+      act(() => { center.open(); });
+      await step(1000);
+      scroll(root().querySelector('.cloudlet-center-scroll')!);
+      await step(100);
+      expect(blurRule()).toBe('');
+      scroll(root());
+      await step(100);
+      expect(blurRule()).toBe('');
+    });
+
+    it('listens only while the center is open with blur layers and the tint on', async () => {
+      const seen = listeners();
+      const { center } = setup();
+      const { rerender } = render(<NotificationCenter center={center} />);
+      act(() => { center.open(); });
+      await step(1000);
+      // scrollTint off (the default): no listener at all.
+      expect(seen.added).toEqual([]);
+      rerender(<NotificationCenter center={center} backdrop="tint" motion={tinted} />);
+      expect(seen.added).toEqual([]);
+      rerender(<NotificationCenter center={center} motion={tinted} />);
+      expect(seen.added).toHaveLength(1);
+      act(() => { center.close(); });
+      expect(seen.removed).toEqual(seen.added);
+      await step(1000);
+      expect(root()).toBeNull();
+      expect(seen.added).toHaveLength(1);
+    });
+
+    it('keeps the blur layers out while the center leaves and shows them when it opens again; turning the tint off shows them', async () => {
+      const { center } = setup();
+      const { rerender } = render(<NotificationCenter center={center} motion={tinted} />);
+      act(() => { center.open(); });
+      await step(1000);
+      scroll();
+      await step(140);
+      expect(blurFade()).toBe(0);
+      act(() => { center.close(); });
+      await step(48);
+      // Leaving: the blur layers stay out, the tone fades with the drawer.
+      expect(blurFade()).toBe(0);
+      expect(Number(/opacity: ([\d.]+)/u.exec(layers())?.[1])).toBeLessThan(1);
+      act(() => { center.open(); });
+      await step(1000);
+      expect(blurRule()).toBe('');
+      scroll();
+      await step(140);
+      expect(blurFade()).toBe(0);
+      rerender(<NotificationCenter center={center} />);
+      await step(200);
+      expect(blurRule()).toBe('');
+    });
+
+    it('hides and shows the blur layers at once under reduced motion', async () => {
+      const { center } = setup();
+      render(<NotificationCenter center={center} motion={tinted} reducedMotion />);
+      act(() => { center.open(); });
+      await step(1000);
+      scroll();
+      expect(blurFade()).toBe(0);
+      await step(149);
+      expect(blurFade()).toBe(0);
+      await step(1);
+      expect(blurRule()).toBe('');
+    });
+
+    it('runs no frame at rest, open and scrolled', async () => {
+      const { center } = setup();
+      render(<NotificationCenter center={center} motion={tinted} />);
+      act(() => { center.open(); });
+      scroll();
+      await step(1000);
+      const frames = vi.spyOn(window, 'requestAnimationFrame');
+      await step(1000);
+      expect(frames).not.toHaveBeenCalled();
     });
   });
 });

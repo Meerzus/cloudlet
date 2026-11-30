@@ -30,6 +30,30 @@ function harness(options: { reducedMotion?: boolean; timeScale?: number; constan
 }
 
 describe('the notification center drawer spring', () => {
+  it('fades the backdrop\'s blur channel out and back over the given time, at once under reduced motion, idle at rest', () => {
+    const { motion, step, settle, writes, pending } = harness();
+    expect(motion.value('blur')).toBe(1);
+    motion.setBlur(false, 120);
+    step(64);
+    expect(motion.value('blur')).toBeGreaterThan(0);
+    expect(motion.value('blur')).toBeLessThan(1);
+    expect(writes.at(-1)).toEqual(['blur']);
+    expect(settle()).toBeLessThanOrEqual(64);
+    expect(motion.value('blur')).toBe(0);
+    expect(pending.size).toBe(0);
+    motion.setBlur(true, 120);
+    step(64);
+    expect(motion.value('blur')).toBeGreaterThan(0);
+    // Reduced motion mid-way: it lands where it was going, at once.
+    motion.setReducedMotion(true);
+    expect(motion.value('blur')).toBe(1);
+    motion.setBlur(false, 120);
+    expect(motion.value('blur')).toBe(0);
+    // The frame already asked for runs once and asks for no other.
+    step(16);
+    expect(pending.size).toBe(0);
+  });
+
   it('opens from closed on the position spring, settles exactly at open and stops its frame loop', () => {
     const { motion, step, settle, pending } = harness();
     expect(motion.value('p')).toBe(0);

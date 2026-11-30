@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ReactElement, RefObject } from 'react';
 import type { NotificationCenterBackdropConstants } from '../center-react.js';
 import { watchAncestorAttribute } from './reduced.js';
@@ -55,7 +55,8 @@ export function useReducedTransparency(rootRef: RefObject<HTMLElement | null>): 
 
 /**
  * The backdrop's constants, the one place to change them: five blur layers (one if the frame budget
- * asks for it) and the blur kept while the page scrolls under the center.
+ * asks for it) and the blur kept while the page scrolls under the center (`scrollTint: true` shows
+ * the tone alone then, see `BACKDROP_SCROLL`).
  */
 export const CENTER_BACKDROP: NotificationCenterBackdropConstants = { layers: 5, scrollTint: false };
 
@@ -91,6 +92,49 @@ export function resolveCenterBackdrop(overrides: unknown, apple: boolean): Notif
 
 /** The CSSOM selector, under the panel's root, of every layer the drawer's position fades. */
 export const BACKDROP_LAYERS = ' > .cloudlet-center-backdrop > *';
+/** The CSSOM selector, under the panel's root, of the blur layers alone (the scroll tint fades them). */
+export const BACKDROP_BLURS = ' > .cloudlet-center-backdrop > .cloudlet-center-blur';
+
+/**
+ * The scroll tint's numbers (`scrollTint`): the blur layers fade out over `fade` ms when the page
+ * starts to scroll under the open center and back in over `fade` ms once it has not scrolled for
+ * `idle` ms; the tone stays.
+ */
+export const BACKDROP_SCROLL = { fade: 120, idle: 150 } as const;
+
+/**
+ * The scroll tint: while the center is `open` and `enabled` (blur layers and `scrollTint`), a scroll
+ * anywhere in the document but inside the panel (its own list) hides the blur layers through
+ * `setBlur` and shows them again after `BACKDROP_SCROLL.idle` ms without one. No listener and no
+ * timer otherwise.
+ * A center that closes keeps its blur layers hidden while it leaves; one that opens again, or turns
+ * the tint off while open, shows them.
+ */
+export function useScrollTint(open: boolean, enabled: boolean, rootRef: RefObject<HTMLElement | null>, setBlur: (shown: boolean) => void): void {
+  const hidden = useRef(false);
+  useEffect(() => {
+    const show = () => { if (hidden.current) { hidden.current = false; setBlur(true); } };
+    if (!open) return;
+    show();
+    const root = rootRef.current;
+    if (!enabled || !root) return;
+    const doc = root.ownerDocument;
+    const view = doc.defaultView!;
+    let timer: number | undefined;
+    const onScroll = (event: Event) => {
+      const target = event.target;
+      if (target instanceof view.Node && root.contains(target)) return;
+      if (!hidden.current) { hidden.current = true; setBlur(false); }
+      if (timer !== undefined) view.clearTimeout(timer);
+      timer = view.setTimeout(() => { timer = undefined; show(); }, BACKDROP_SCROLL.idle);
+    };
+    doc.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => {
+      doc.removeEventListener('scroll', onScroll, { capture: true });
+      if (timer !== undefined) view.clearTimeout(timer);
+    };
+  }, [open, enabled, rootRef, setBlur]);
+}
 
 /**
  * The backdrop's container and its layers; nothing for `none`. Hidden from assistive technology and

@@ -162,8 +162,9 @@ interface ChannelState {
 }
 
 /**
- * Channels: `p` (drawer position in thousandths), `fade` (the panel's opacity, reduced motion only)
- * and per card `x:<key>` (sideways offset under a finger, px), `y:<key>` (offset from its layout
+ * Channels: `p` (drawer position in thousandths), `fade` (the panel's opacity, reduced motion only),
+ * `blur` (the backdrop's blur layers apart from the drawer: 0 while the page scrolls under the
+ * center, with the backdrop's scroll tint) and per card `x:<key>` (sideways offset under a finger, px), `y:<key>` (offset from its layout
  * place, px), `s:<key>` (scale), `c:<key>` (clip from its top, px, while it moves in a group) and
  * `o:<key>` (opacity).
  */
@@ -319,6 +320,16 @@ export function createCenterMotion(options: CenterMotionOptions) {
         after('drawer', ['p', 'fade'], done);
       });
     },
+    /**
+     * Shows (1) or hides (0) the backdrop's blur layers apart from the drawer, over `duration` ms
+     * from where they are; at once under reduced motion.
+     */
+    setBlur(shown: boolean, duration: number) {
+      request(time => {
+        if (reduced) jump('blur', shown ? 1 : 0);
+        else to('blur', shown ? 1 : 0, { tween: duration }, time);
+      });
+    },
     /** Places the drawer without motion (an open center on the first client render). */
     place(open: boolean) {
       request(() => { jump('p', open ? PERMILLE : 0); jump('fade', 1); groups.delete('drawer'); });
@@ -456,7 +467,7 @@ export function createCenterMotion(options: CenterMotionOptions) {
         }
         for (const [key, state] of channels) {
           if (!state.animation) continue;
-          if (spatial(key)) jump(key, state.target);
+          if (spatial(key) || key === 'blur') jump(key, state.target);
           else { state.animation = null; state.velocity = 0; to(key, state.target, { tween: m.reduced }, time); }
         }
       });

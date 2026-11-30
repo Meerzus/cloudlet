@@ -50,8 +50,10 @@ interface Display {
   readonly groupBy: Grouping;
   readonly backdrop: Option<typeof backdrops>;
   readonly layers: Option<typeof layerChoices>;
+  /** `scrollTint=1`, from the address only until the page gets a switch for it: `motion.overrides.backdrop.scrollTint`. */
+  readonly scrollTint: boolean;
 }
-const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false, groupBy: 'key', backdrop: 'blur', layers: 'auto' };
+const defaults: Display = { side: 'right', theme: 'system', dir: 'ltr', motion: 'system', reduced: false, ancestor: false, groupBy: 'key', backdrop: 'blur', layers: 'auto', scrollTint: false };
 const values = <T extends readonly (readonly [string, string])[]>(options: T) => options.map(([value]) => value) as Option<T>[];
 function readDisplay(params: URLSearchParams): Display {
   return {
@@ -64,6 +66,7 @@ function readDisplay(params: URLSearchParams): Display {
     groupBy: pick(params.get('groupBy'), values(groupings), defaults.groupBy),
     backdrop: pick(params.get('backdrop'), values(backdrops), defaults.backdrop),
     layers: pick(params.get('layers'), values(layerChoices), defaults.layers),
+    scrollTint: params.get('scrollTint') === '1',
   };
 }
 function writeDisplay(display: Display) {
@@ -71,7 +74,7 @@ function writeDisplay(display: Display) {
   for (const key of ['side', 'theme', 'dir', 'motion', 'groupBy', 'backdrop', 'layers'] as const) {
     if (display[key] === defaults[key]) url.searchParams.delete(key); else url.searchParams.set(key, display[key]);
   }
-  for (const key of ['reduced', 'ancestor'] as const) {
+  for (const key of ['reduced', 'ancestor', 'scrollTint'] as const) {
     if (display[key]) url.searchParams.set(key, '1'); else url.searchParams.delete(key);
   }
   if (url.href !== location.href) history.replaceState(history.state, '', url);
@@ -314,7 +317,8 @@ function CenterFixture({ controller, center, preference, regroup }: {
     setResult(`filled ${added} of ${FILL.length}`);
   };
   const layers = layerCounts[display.layers];
-  const motion = { timeScale, overrides: { ...centerOverrides(tuning), ...layers === undefined ? {} : { backdrop: { layers } } } };
+  const backdrop = { ...layers === undefined ? {} : { layers }, ...display.scrollTint ? { scrollTint: true } : {} };
+  const motion = { timeScale, overrides: { ...centerOverrides(tuning), ...Object.keys(backdrop).length ? { backdrop } : {} } };
   const motionProps = { theme: display.theme, dir: display.dir, reducedMotion: display.reduced, ...(nonce() ? { nonce: nonce()! } : {}) };
 
   const now = Date.now();

@@ -9,7 +9,7 @@ import { getCenterPort } from '../core/center.js';
 import type { NotificationCenterLabels, NotificationCenterPart, NotificationCenterProps, UseNotificationCenterResult } from '../center-react.js';
 import { content as announcementText, liveRegion } from './announcer.js';
 import { Body, defaultLabels as toasterLabels, glyph, Heading, partClasses, slotRenderer } from './card.js';
-import { appleEngine, BACKDROP_LAYERS, CenterBackdropLayers, resolveBackdrop, resolveCenterBackdrop, useReducedTransparency } from './center-backdrop.js';
+import { appleEngine, BACKDROP_BLURS, BACKDROP_LAYERS, BACKDROP_SCROLL, CenterBackdropLayers, resolveBackdrop, resolveCenterBackdrop, useReducedTransparency, useScrollTint } from './center-backdrop.js';
 import { attachCenterGestures } from './center-gestures.js';
 import { useTwoStepClear } from './center-clear.js';
 import type { TwoStepClear } from './center-clear.js';
@@ -175,7 +175,7 @@ function Panel(props: PanelProps) {
   const backdrop = resolveBackdrop(props.backdrop, useReducedTransparency(rootRef));
   // The engine is read once, when the panel mounts.
   const [apple] = useState(appleEngine);
-  const layers = resolveCenterBackdrop(props.motion?.overrides?.backdrop, apple).layers;
+  const { layers, scrollTint } = resolveCenterBackdrop(props.motion?.overrides?.backdrop, apple);
   const actions = port(center);
   const forms = useSyncExternalStore(actions.subscribe, actions.forms, noForms);
   const dark = useSyncExternalStore(subscribeScheme, darkScheme, () => false);
@@ -194,7 +194,8 @@ function Panel(props: PanelProps) {
   });
 
   const doc = document;
-  const { styleRef, stackRef, listRef, exitsRef, leave, texts, folding } = useDrawerMotion(props, rootRef);
+  const { styleRef, stackRef, listRef, exitsRef, leave, texts, folding, setBlur } = useDrawerMotion(props, rootRef);
+  useScrollTint(open, backdrop === 'blur' && scrollTint, rootRef, setBlur);
   useCenterBehaviour(open, center, actions, rootRef, headingRef);
   const groupKey = useGroupKeys(groups);
   const toggle = useGroupToggle(actions, rootRef, groupKey);
@@ -578,7 +579,8 @@ const REST_LOOK = { y: 0, s: 1, c: 0, vy: 0, vs: 0, clipping: false } as const;
  * a card growing in at the top, the copy of a cleared card leaving, the others moving to their new
  * places (FLIP from the layout positions of the previous commit), and the backdrop's layers
  * following the position. Reduced motion (the system, the prop, `data-reduced-motion` on an ancestor) turns all of
- * it into short opacity changes, live.
+ * it into short opacity changes, live: the column and the backdrop's layers fade, never the root,
+ * whose opacity would cut the blur off from the page.
  */
 function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | null>) {
   const styleRef = useRef<HTMLStyleElement>(null);
@@ -620,8 +622,41 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       put(style, '--cloudlet-center-stack-blur', `${constants.stack.blur}px`);
     };
     const kinds: CardKinds = { grouped: new Set(), edges: new Set(), hidden: new Set() };
-    /** The opacity last written to the backdrop's layers ('' for none). */
+    /** What was last written: the backdrop's layers, its blur layers apart, the column ('' for nothing). */
     let backdropFade = '';
+    let blurFade = '';
+    let columnFade = '';
+    const opacityOf = (value: number) => value >= 1 ? '' : String(round(clamp01(value) * 1000) / 1000);
+    /**
+     * The backdrop's layers fade with the drawer's position and, under reduced motion, the panel's
+     * fade: each layer on its own, never its container or the root. At 0 they are hidden, so a
+     * closed or leaving center computes no blur; at 1 nothing is written. The blur layers take a
+     * rule of their own only while the page's scroll hides them (`blur` below 1).
+     */
+    const writeBackdrop = () => {
+      const shown = clamp01(motion.value('p')) * clamp01(motion.value('fade'));
+      const fade = opacityOf(shown);
+      if (fade !== backdropFade) {
+        backdropFade = fade;
+        const style = rules.get('backdrop', BACKDROP_LAYERS);
+        put(style, 'opacity', fade);
+        put(style, 'visibility', fade === '0' ? 'hidden' : '');
+      }
+      const scroll = clamp01(motion.value('blur'));
+      const blur = scroll >= 1 ? '' : String(round(shown * scroll * 1000) / 1000);
+      if (blur !== blurFade) {
+        blurFade = blur;
+        const style = rules.get('blur', BACKDROP_BLURS);
+        put(style, 'opacity', blur);
+        put(style, 'visibility', blur === '0' ? 'hidden' : '');
+      }
+    };
+    /** Reduced motion fades the column (and through writeBackdrop the backdrop's layers). */
+    const writeFade = () => {
+      const fade = opacityOf(motion.value('fade'));
+      if (fade !== columnFade) { columnFade = fade; put(rules.get('column', ' > .cloudlet-center-column'), 'opacity', fade); }
+      writeBackdrop();
+    };
     const writeDrawer = () => {
       const p = motion.value('p');
       const sign = latest.current.side === 'left' ? -1 : 1;
@@ -630,10 +665,7 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         const offset = x * (1 + index * constants.lag);
         put(rules.get(`lag${index}`, ` [data-cloudlet-lag="${index}"]`), 'translate', Math.abs(offset) < 0.01 ? '' : `${round(offset)}px 0`);
       }
-      // The backdrop's layers fade with the position, each on its own: never its container or the root.
-      const layers = clamp01(p);
-      const fade = layers >= 1 ? '' : String(round(layers * 1000) / 1000);
-      if (fade !== backdropFade) { backdropFade = fade; put(rules.get('backdrop', BACKDROP_LAYERS), 'opacity', fade); }
+      writeBackdrop();
       // The header appears in the second half of the way.
       const header = clamp01(p * 1.6 - 0.5);
       put(rules.get('header', ' .cloudlet-center-header'), 'opacity', header >= 1 ? '' : String(round(header * 1000) / 1000));
@@ -666,10 +698,9 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       const cards = new Set<string>();
       for (const key of changed) {
         if (key === 'p') writeDrawer();
-        else if (key === 'fade') {
-          const fade = motion.value('fade');
-          put(rules.get('root', ''), 'opacity', fade >= 1 ? '' : String(Math.round(fade * 1000) / 1000));
-        } else cards.add(key.slice(2));
+        else if (key === 'fade') writeFade();
+        else if (key === 'blur') writeBackdrop();
+        else cards.add(key.slice(2));
       }
       for (const key of cards) writeCard(key);
     };
@@ -921,7 +952,10 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     return !!motion && !!keys && keys.some(card => motion.moving(`y:${card}`) || motion.moving(`s:${card}`));
   }, []);
 
-  return { styleRef, stackRef, listRef, exitsRef, leave, texts, folding, motionRef };
+  /** Shows or hides the backdrop's blur layers apart from the drawer (the scroll tint). */
+  const setBlur = useCallback((shown: boolean) => { motionRef.current?.setBlur(shown, BACKDROP_SCROLL.fade); }, []);
+
+  return { styleRef, stackRef, listRef, exitsRef, leave, texts, folding, motionRef, setBlur };
 }
 
 /** What the writer knows of the cards in groups: which are in one, which lie as edges (or hidden), which are hidden. */

@@ -100,7 +100,9 @@ export interface NotificationCenterMotionConstants {
  * the strongest (`--cloudlet-center-blur`, at the edge) each next one, nearer the column's inner
  * side, has half the radius; one layer is a single blur of 0.7 × `--cloudlet-center-blur` fading in
  * from the band's inner edge. Without an override, an Apple engine (`navigator.vendor`) gets one.
- * `scrollTint` (the tone alone while the page scrolls under the center) is taken but does nothing yet.
+ * `scrollTint` shows the tone alone while the page scrolls under the open center: a scroll anywhere
+ * in the document but the panel's own list fades the blur layers out over 120 ms, and 150 ms without
+ * one fades them back (at once under reduced motion).
  */
 export interface NotificationCenterBackdropConstants {
   /** An integer from 1 to 8; 5 by default. */

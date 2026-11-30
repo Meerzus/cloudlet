@@ -193,9 +193,16 @@
   backdrop keeps 4.5:1 over a busy page in both themes; on a backdrop the empty line, the button
   under a stack and a group's count are in the foreground colour (muted with `none`), and the button
   under a stack shows a hover background as a group's heading does. In forced colours a center with a
-  backdrop gets a solid `Canvas` column instead, and one with `none` nothing. `motion.overrides`
+  backdrop gets a solid `Canvas` column instead, and one with `none` nothing. The backdrop stands
+  still while the drawer moves: it fades in as the drawer opens and pales as it closes or follows the
+  fingers towards its edge, each layer on its own, and a closed or leaving center at the end of its
+  way draws no blur. Under reduced motion the column and the backdrop's layers fade for 80 ms
+  instead of the whole panel, so the blur keeps seeing the page while they fade. `motion.overrides`
   takes `backdrop: { layers, scrollTint }` for the laboratory (`layers` from 1 to 8, which also
-  applies in Apple engines), and `NotificationCenterBackdropConstants` is exported.
+  applies in Apple engines; `scrollTint: true` shows the tone alone while the page scrolls under the
+  open center, the blur layers fading out over 120 ms and back 150 ms after the last scroll, at once
+  under reduced motion, the center's own list not counting), and
+  `NotificationCenterBackdropConstants` is exported.
 
 ## 1.4.1 — 2026-11-29
 

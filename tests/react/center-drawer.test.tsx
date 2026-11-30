@@ -648,10 +648,12 @@ describe('NotificationCenter motion', () => {
       render(<App center={center} {...props} />);
       act(() => { center.open(); });
       expect(root()).toHaveAttribute('data-reduced-motion', 'true');
-      expect(rules()[':root']).toContain('opacity: 0');
+      // The column fades, never the root (whose opacity would cut a blur behind it off from the page).
+      expect(rules()['> .cloudlet-center-column']).toContain('opacity: 0');
+      expect(rules()[':root']).not.toContain('opacity');
       expect(titles()).toEqual(['Second', 'First']);
       await step(100);
-      expect(rules()[':root']).not.toContain('opacity');
+      expect(rules()['> .cloudlet-center-column']).not.toContain('opacity');
       act(() => { controller.show({ id: 'c', title: 'Third', description: text('Three') }); });
       await step(100);
       fireEvent.click(within(cards()[1]!).getByRole('button', { name: 'Clear notification' }));
@@ -660,13 +662,51 @@ describe('NotificationCenter motion', () => {
       fireEvent.click(bell());
       await step(40);
       expect(root()).not.toBeNull();
-      expect(rules()[':root']).toMatch(/opacity: 0\.\d/u);
+      expect(rules()['> .cloudlet-center-column']).toMatch(/opacity: 0\.\d/u);
+      expect(rules()[':root']).not.toContain('opacity');
       await step(100);
       expect(root()).toBeNull();
       expect(writes.filter((write) => !/: (none)?$/u.test(write))).toEqual([]);
     } finally {
       restore();
     }
+  });
+
+  it('under reduced motion fades the column and each layer of the backdrop together, never the root', async () => {
+    const opacities: [CSSStyleDeclaration, string][] = [];
+    const setProperty = CSSStyleDeclaration.prototype.setProperty;
+    vi.spyOn(CSSStyleDeclaration.prototype, 'setProperty').mockImplementation(function (this: CSSStyleDeclaration, property: string, value: string | null, priority?: string) {
+      if (property === 'opacity') opacities.push([this, String(value)]);
+      return setProperty.call(this, property, value, priority);
+    });
+    const { controller, center } = setup();
+    act(() => { controller.show({ id: 'a', title: 'First', description: text('One') }); });
+    render(<App center={center} reducedMotion />);
+    act(() => { center.open(); });
+    const column = () => rules()['> .cloudlet-center-column'] ?? '';
+    const layers = () => rules()['> .cloudlet-center-backdrop > *'] ?? '';
+    const value = (rule: string) => Number(/opacity: ([\d.]+)/u.exec(rule)?.[1] ?? 1);
+    expect(value(column())).toBe(0);
+    expect(value(layers())).toBe(0);
+    expect(layers()).toContain('visibility: hidden');
+    await step(32);
+    expect(value(column())).toBeGreaterThan(0);
+    expect(value(column())).toBeLessThan(1);
+    expect(value(layers())).toBe(value(column()));
+    expect(layers()).not.toContain('visibility');
+    await step(100);
+    expect(column()).toBe('');
+    expect(layers()).toBe('');
+    act(() => { center.close(); });
+    await step(32);
+    expect(value(column())).toBeGreaterThan(0);
+    expect(value(column())).toBeLessThan(1);
+    expect(value(layers())).toBe(value(column()));
+    await step(100);
+    expect(root()).toBeNull();
+    // Not once on the root (its own rule) nor on any element's inline style.
+    expect(opacities.filter(([style]) => /^#[\w-]+$/u.test((style.parentRule as CSSStyleRule | null)?.selectorText.trim() ?? ''))).toEqual([]);
+    expect(opacities.filter(([style]) => !style.parentRule)).toEqual([]);
   });
 
   it('turns calm on the fly when the system preference changes', async () => {
@@ -759,11 +799,17 @@ describe('NotificationCenter gestures', () => {
     expect(slow.every((event) => event.defaultPrevented)).toBe(true);
     expect(offset()).toBe(36);
     expect(root()).toHaveAttribute('data-dragging', 'x');
-    // Let go (the stream goes idle): back open on the position spring.
+    // The backdrop pales under the fingers by the same position (408 px is the whole way).
+    const layers = () => rules()['> .cloudlet-center-backdrop > *'] ?? '';
+    expect(Number(/opacity: ([\d.]+)/u.exec(layers())?.[1])).toBeCloseTo(1 - 36 / 408, 2);
+    // Let go (the stream goes idle): back open on the position spring, the backdrop with it.
     await step(160);
     expect(root()).not.toHaveAttribute('data-dragging');
+    await step(32);
+    expect(Number(/opacity: ([\d.]+)/u.exec(layers())?.[1] ?? 1)).toBeGreaterThan(1 - 36 / 408);
     await step(1000);
     expect(offset()).toBe(0);
+    expect(layers()).toBe('');
     expect(center.getSnapshot().open).toBe(true);
 
     // Past 30 % of the column (352 px) the drawer closes as the person, while the fingers still move.
