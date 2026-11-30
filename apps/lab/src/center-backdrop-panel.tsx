@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import { activeBackdropPreset, backdropBaseline, backdropKnobs, backdropPresets, backdropSummary, backdropTokens, backdrops, layerChoices, pages, parseBackdropTuning } from './center-backdrop.js';
 import type { BackdropQuery, BackdropTuning } from './center-backdrop.js';
 import { Choice } from './choice.js';
@@ -41,8 +42,10 @@ export function BackdropTokens({ tuning, nonce }: { tuning: BackdropTuning; nonc
  * transparency and the page under it (all in the address), and the four tokens and the layer count
  * as knobs with presets (kept in the tab), with the numbers in force to copy.
  */
-export function CenterBackdropPanel({ query, onQuery, tuning, onTuning }: {
+export function CenterBackdropPanel({ query, onQuery, tuning, onTuning, children }: {
   query: BackdropQuery; onQuery: (next: BackdropQuery) => void; tuning: BackdropTuning; onTuning: (next: BackdropTuning) => void;
+  /** "Measure", after the numbers in force. */
+  children?: ReactNode;
 }) {
   const id = useId();
   const preset = activeBackdropPreset(tuning, query.layers);
@@ -63,7 +66,7 @@ export function CenterBackdropPanel({ query, onQuery, tuning, onTuning }: {
 
   return <section className="center-backdrop" aria-labelledby={`${id}-title`} data-lab-keep-island="" data-testid="center-backdrop" data-preset={preset ?? 'own'}>
     <h2 id={`${id}-title`}>Backdrop</h2>
-    <p className="note">What lies under the column: the <code>backdrop</code> prop, the blur's layers (<code>motion.overrides.backdrop.layers</code>: Auto leaves five, one in Safari; Progressive takes the layer knob; Single one), the tone alone while the page scrolls (<code>scrollTint</code>), the app's reduced transparency and a long busy page to judge them on. The switches stay in the address; the knobs write the tokens on the center's root and stay in this tab.</p>
+    <p className="note">What lies under the column: the <code>backdrop</code> prop, the blur's layers (<code>motion.overrides.backdrop.layers</code>: Auto leaves five, one in Safari; Progressive takes the layer knob; Single one), the tone alone while the page scrolls (<code>scrollTint</code>), the app's reduced transparency and a long busy page to judge them on. Frame meter shows the frames of the last motion in the corner (p95, the worst, those over 34 ms); it runs only while the center or the page moves. The switches stay in the address; the knobs write the tokens on the center's root and stay in this tab.</p>
     <div className="center-choices">
       <Choice label="Backdrop" value={query.backdrop} onChange={value => set('backdrop', value)} options={backdrops} />
       <Choice label="Layers" value={query.layers} onChange={value => set('layers', value)} options={layerChoices} />
@@ -72,6 +75,7 @@ export function CenterBackdropPanel({ query, onQuery, tuning, onTuning }: {
     <div className="center-checks">
       <label><input type="checkbox" checked={query.scrollTint} onChange={event => set('scrollTint', event.target.checked)} />Tint while the page scrolls</label>
       <label><input type="checkbox" checked={query.transparency} onChange={event => set('transparency', event.target.checked)} />data-reduced-transparency on &lt;html&gt;</label>
+      <label><input type="checkbox" checked={query.meter} onChange={event => set('meter', event.target.checked)} />Frame meter</label>
     </div>
     <div className="center-motion-presets" role="group" aria-label="Backdrop presets" data-testid="center-backdrop-presets">
       {backdropPresets.map(item => <button key={item.id} type="button" aria-pressed={preset === item.id} data-backdrop-preset={item.id}
@@ -100,5 +104,6 @@ export function CenterBackdropPanel({ query, onQuery, tuning, onTuning }: {
       <button type="button" onClick={() => void copy()}>Copy</button>
       <p className="note" role="status">{status}</p>
     </div>
+    {children}
   </section>;
 }

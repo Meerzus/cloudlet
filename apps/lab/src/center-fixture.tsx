@@ -5,8 +5,10 @@ import type { AdmissionResult, ClearResult, MutationResult, OperationHandle, Rea
 import { NotificationCenter, createNotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
 import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterSpec } from '@cloudlet/toast/center';
 import { BACKDROP_TOKENS_CLASS, BackdropTokens, CenterBackdropPanel, useBackdropTuning } from './center-backdrop-panel.js';
-import { backdropOverrides, backdropQueryDefaults, readBackdropQuery, writeBackdropQuery } from './center-backdrop.js';
+import { backdropOverrides, backdropTokens, backdropQueryDefaults, readBackdropQuery, writeBackdropQuery } from './center-backdrop.js';
 import type { BackdropQuery } from './center-backdrop.js';
+import { FrameMeterReadout, MeasureSection, useFrameMeter, useFrameMeterWake } from './center-frames-panel.js';
+import type { MeasureHooks } from './center-measure.js';
 import { CenterMotionPanel, useCenterTuning } from './center-motion-panel.js';
 import { centerOverrides } from './center-motion.js';
 import { Choice } from './choice.js';
@@ -190,6 +192,8 @@ function CenterFixture({ controller, center, preference, regroup }: {
   const setDisplay = <K extends keyof Display>(key: K, value: Display[K]) => setDisplayState(current => ({ ...current, [key]: value }));
   const [{ tuning, timeScale }, setTuning] = useCenterTuning();
   const [backdropTuning, setBackdropTuning] = useBackdropTuning();
+  const meter = useFrameMeter();
+  useFrameMeterWake(meter, display.backdrop.meter, center.subscribe);
   const [result, setResult] = useState('—');
   const [log, setLog] = useState<readonly string[]>([]);
   // A tick re-renders the relative times; each render reads the clock itself, so a fresh entry never shows as older.
@@ -323,6 +327,23 @@ function CenterFixture({ controller, center, preference, regroup }: {
   const motion = { timeScale, overrides: { ...centerOverrides(tuning), ...Object.keys(backdrop).length ? { backdrop } : {} } };
   const motionProps = { theme: display.theme, dir: display.dir, reducedMotion: display.reduced, ...(nonce() ? { nonce: nonce()! } : {}) };
 
+  /** "Measure" drives this page: the center, "Fill 20" and the Backdrop switches (on the busy page), put back when it ends. */
+  const measureHooks = (): Omit<MeasureHooks, 'onProgress' | 'signal'> => {
+    const before = display.backdrop;
+    return {
+      view: window, meter, fill: () => fill(false),
+      open: () => { center.open(); },
+      close: () => { center.close(); },
+      setVariant: query => setDisplayState(current => ({ ...current, backdrop: { ...current.backdrop, ...query, page: 'busy' } })),
+      restore: () => setDisplayState(current => ({ ...current, backdrop: before })),
+    };
+  };
+  const measureExtra = () => ({
+    page: 'busy', side: display.side, theme: display.theme, motion: display.motion, entries: center.getSnapshot().entries.length,
+    // The tokens the knobs write (none: the package's own) and the layer count Progressive takes.
+    tokens: Object.fromEntries(backdropTokens(backdropTuning)), progressiveLayers: backdropTuning.layers,
+  });
+
   const now = Date.now();
   return <>
     {display.backdrop.page === 'busy' && <BusyPage />}
@@ -363,7 +384,9 @@ function CenterFixture({ controller, center, preference, regroup }: {
         </div>
         <p className="note">Theme, direction and reduced motion go to the Toaster and the center alike; the side is physical. Motion emulates the media preference inside this page; the two boxes are the app's own setting, which only adds calm. Group by <code>kind</code> passes <code>groupBy: entry =&gt; entry.kind</code>; a change starts the page over with a new controller and center. Backdrop below: Blur, Tint or None, the blur's layers, the tone while the page scrolls, <code>data-reduced-transparency</code> and a busy page (<code>backdrop</code>, <code>layers</code>, <code>scrollTint=1</code>, <code>transparency=1</code>, <code>page=busy</code> in the address), with the tokens as knobs.</p>
       </section>
-      <CenterBackdropPanel query={display.backdrop} onQuery={value => setDisplay('backdrop', value)} tuning={backdropTuning} onTuning={setBackdropTuning} />
+      <CenterBackdropPanel query={display.backdrop} onQuery={value => setDisplay('backdrop', value)} tuning={backdropTuning} onTuning={setBackdropTuning}>
+        <MeasureSection hooks={measureHooks} extra={measureExtra} />
+      </CenterBackdropPanel>
       <CenterMotionPanel tuning={tuning} timeScale={timeScale} onChange={setTuning} />
       <section aria-labelledby="center-toasts" data-lab-keep-island="">
         <h2 id="center-toasts">Toasts</h2>
@@ -391,6 +414,7 @@ function CenterFixture({ controller, center, preference, regroup }: {
     </main>
     <Toaster labels={fixtureLabels} {...motionProps} />
     <BackdropTokens tuning={backdropTuning} nonce={nonce()} />
+    {display.backdrop.meter && <FrameMeterReadout meter={meter} side={display.side === 'right' ? 'left' : 'right'} />}
     <NotificationCenter center={center} side={display.side} backdrop={display.backdrop.backdrop} motion={motion}
       classNames={{ center: BACKDROP_TOKENS_CLASS }} {...motionProps} />
   </>;

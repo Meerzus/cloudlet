@@ -49,6 +49,16 @@ Reports go to `playwright-report/`, failure traces to `test-results/`. Device pr
 VisualViewport, CDP touch and `emulateMedia` are emulation: screen readers, physical phones, real
 high contrast and the minimum browser versions are checked by hand.
 
+## Frame bench (a measurement, not a test)
+
+`node scripts/center-bench.mjs [--profile intel-proxy|native|all] [--runs 3] [--out artifacts/center-bench]`,
+after `npm run build && npm run build:lab`: the notification center's opening, closing (Escape and a
+swipe), the page scrolled under it and its own list scrolled, for each backdrop look, in headless
+Chromium with and without an Intel-like handicap (no GPU, CPU ×4, 1440×900 at 2×). It counts frames
+with the laboratory's Frame meter, never fails and is not part of CI or `npm run check`; the budget's
+verdict is the laboratory's "Measure" on a real Intel laptop. `apps/site/scripts/scroll-bench.mjs` is
+the same kind of measurement for the website.
+
 ## Package, consumers, registry
 
 - `npm run check` — typecheck, unit and React tests, build, the tarball guards for `@cloudlet/toast`, `@cloudlet/agent`

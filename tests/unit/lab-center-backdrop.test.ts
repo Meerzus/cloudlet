@@ -24,17 +24,17 @@ describe('laboratory center backdrop', () => {
 
   it('reads the switches from the address, anything unknown as the default', () => {
     expect(query('')).toEqual(backdropQueryDefaults);
-    expect(query('backdrop=tint&layers=single&scrollTint=1&transparency=1&page=busy'))
-      .toEqual({ backdrop: 'tint', layers: 'single', scrollTint: true, transparency: true, page: 'busy' });
+    expect(query('backdrop=tint&layers=single&scrollTint=1&transparency=1&page=busy&meter=1'))
+      .toEqual({ backdrop: 'tint', layers: 'single', scrollTint: true, transparency: true, page: 'busy', meter: true });
     expect(query('backdrop=none&layers=progressive')).toMatchObject({ backdrop: 'none', layers: 'progressive' });
-    expect(query('backdrop=frosted&layers=7&scrollTint=true&transparency=yes&page=loud')).toEqual(backdropQueryDefaults);
+    expect(query('backdrop=frosted&layers=7&scrollTint=true&transparency=yes&page=loud&meter=on')).toEqual(backdropQueryDefaults);
   });
 
   it('writes only what differs from the defaults and keeps the other parameters', () => {
     const params = new URLSearchParams('fixture=center&side=left&page=busy&scrollTint=1');
     writeBackdropQuery(params, backdropQueryDefaults);
     expect(params.toString()).toBe('fixture=center&side=left');
-    const all = { backdrop: 'none', layers: 'progressive', scrollTint: true, transparency: true, page: 'busy' } as const;
+    const all = { backdrop: 'none', layers: 'progressive', scrollTint: true, transparency: true, page: 'busy', meter: true } as const;
     writeBackdropQuery(params, all);
     expect(readBackdropQuery(params)).toEqual(all);
   });

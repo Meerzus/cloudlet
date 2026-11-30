@@ -127,3 +127,25 @@ main.center-fixture .center-backdrop .controls .note { margin: 0; }
 .center-busy-lines p:nth-child(3n) { color: var(--busy-ink); font-weight: 600; }
 .center-busy-headings p { box-sizing: border-box; height: 200px; padding: 30px 0 0 5%; font: 800 64px/1 system-ui, sans-serif; letter-spacing: -0.02em; color: var(--busy-ink); }
 main.center-fixture[data-page="busy"] { border-radius: 1rem; background: var(--page-bg); }
+
+/* "Frame meter": the last motion's frames in the corner away from the center. */
+.center-frame-meter {
+  position: fixed; bottom: 12px; z-index: 2147483000; display: grid; gap: 2px; max-width: calc(100vw - 24px);
+  padding: 8px 12px; border: 1px solid var(--page-line); border-radius: 10px; background: var(--page-bg); color: var(--page-muted);
+  font: 400 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.center-frame-meter[data-side="left"] { left: 12px; }
+.center-frame-meter[data-side="right"] { right: 12px; }
+.center-frame-meter strong { color: var(--page-ink); font-weight: 600; }
+.center-frame-meter[data-state="slow"] strong { color: #d70015; }
+:root[data-center-page="dark"] .center-frame-meter[data-state="slow"] strong { color: #ff6961; }
+@media (prefers-color-scheme: dark) { :root[data-center-page="system"] .center-frame-meter[data-state="slow"] strong { color: #ff6961; } }
+/* "Measure": the table of medians, a look's drawn backdrop under its name. */
+main.center-fixture .center-measure h3 { margin-block: 1.5rem 0.25rem; }
+main.center-fixture .center-measure table { margin-block: 0.75rem; font-variant-numeric: tabular-nums; }
+main.center-fixture .center-measure th, main.center-fixture .center-measure td { border-color: var(--page-soft); }
+main.center-fixture .center-measure th small { display: block; color: var(--page-muted); font-weight: 400; }
+main.center-fixture .center-measure td[data-budget="slow"] { color: #d70015; font-weight: 600; }
+:root[data-center-page="dark"] main.center-fixture .center-measure td[data-budget="slow"] { color: #ff6961; }
+@media (prefers-color-scheme: dark) { :root[data-center-page="system"] main.center-fixture .center-measure td[data-budget="slow"] { color: #ff6961; } }
+main.center-fixture .center-measure-json { max-height: 18rem; overflow: auto; white-space: pre; }

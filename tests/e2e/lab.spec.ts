@@ -798,3 +798,28 @@ for (const fixture of ['no-reset', 'hostile', 'long-text', 'zoom', 'portal', 'in
     }
   });
 }
+
+test('the center page\'s frame meter counts the frames of a motion and sleeps at rest', async ({ page }) => {
+  await installAudit(page);
+  await page.goto('/?fixture=center&meter=1');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center memory');
+  const meter = page.getByTestId('center-frame-meter');
+  await expect(meter).toHaveAttribute('data-run', '0');
+  await expect(page.getByTestId('center-backdrop').getByRole('checkbox', { name: 'Frame meter' })).toBeChecked();
+  // At rest nothing spins: no frame is requested by the meter (or anyone).
+  await expect.poll(() => page.evaluate(() => window.__labAudit.rafPending), { timeout: 10_000 }).toBe(0);
+
+  await page.locator('.center-bell').click();
+  await expect(meter).toHaveAttribute('data-run', '1', { timeout: 10_000 });
+  const stats = JSON.parse((await meter.getAttribute('data-stats'))!) as { frames: number; p95: number; worst: number; slow: number };
+  expect(stats.frames).toBeGreaterThan(5);
+  expect(stats.worst).toBeGreaterThanOrEqual(stats.p95);
+  await expect(meter).toContainText(`of ${stats.frames}`);
+  await expect.poll(() => page.evaluate(() => window.__labAudit.rafPending), { timeout: 10_000 }).toBe(0);
+
+  // Off, it leaves the corner and the address.
+  await page.getByTestId('center-backdrop').getByRole('checkbox', { name: 'Frame meter' }).uncheck();
+  await expect(meter).toHaveCount(0);
+  expect(new URL(page.url()).searchParams.has('meter')).toBe(false);
+  expect(await page.evaluate(() => [...window.__labAudit.errors, ...window.__labAudit.violations.map(item => item.directive)])).toEqual([]);
+});

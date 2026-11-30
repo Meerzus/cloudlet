@@ -13,7 +13,7 @@ export const layerChoices = [['auto', 'Auto'], ['progressive', 'Progressive'], [
 /** What lies under the center: the page as it is, or a long busy one to judge the blur and the contrast on. */
 export const pages = [['plain', 'Plain'], ['busy', 'Busy']] as const;
 
-/** The backdrop's switches, kept in the address (`backdrop`, `layers`, `scrollTint=1`, `transparency=1`, `page=busy`). */
+/** The backdrop's switches, kept in the address (`backdrop`, `layers`, `scrollTint=1`, `transparency=1`, `page=busy`, `meter=1`). */
 export interface BackdropQuery {
   readonly backdrop: Option<typeof backdrops>;
   readonly layers: Option<typeof layerChoices>;
@@ -22,8 +22,10 @@ export interface BackdropQuery {
   /** `data-reduced-transparency` on `<html>`. */
   readonly transparency: boolean;
   readonly page: Option<typeof pages>;
+  /** "Frame meter": the corner readout of the last motion's frames (`meter=1`). */
+  readonly meter: boolean;
 }
-export const backdropQueryDefaults: BackdropQuery = { backdrop: 'blur', layers: 'auto', scrollTint: false, transparency: false, page: 'plain' };
+export const backdropQueryDefaults: BackdropQuery = { backdrop: 'blur', layers: 'auto', scrollTint: false, transparency: false, page: 'plain', meter: false };
 
 const values = <T extends readonly (readonly [string, string])[]>(options: T) => options.map(([value]) => value) as Option<T>[];
 const pick = <T extends string>(value: string | null, options: readonly T[], fallback: T): T =>
@@ -37,6 +39,7 @@ export function readBackdropQuery(params: URLSearchParams): BackdropQuery {
     scrollTint: params.get('scrollTint') === '1',
     transparency: params.get('transparency') === '1',
     page: pick(params.get('page'), values(pages), backdropQueryDefaults.page),
+    meter: params.get('meter') === '1',
   };
 }
 
@@ -45,7 +48,7 @@ export function writeBackdropQuery(params: URLSearchParams, query: BackdropQuery
   for (const key of ['backdrop', 'layers', 'page'] as const) {
     if (query[key] === backdropQueryDefaults[key]) params.delete(key); else params.set(key, query[key]);
   }
-  for (const key of ['scrollTint', 'transparency'] as const) {
+  for (const key of ['scrollTint', 'transparency', 'meter'] as const) {
     if (query[key]) params.set(key, '1'); else params.delete(key);
   }
 }
