@@ -192,8 +192,10 @@
   reaches past the column), `--cloudlet-center-blur` (24px, the strongest radius) and
   `--cloudlet-center-blur-tint` (65%, the tone over the blur). With them the text that stands on the
   backdrop keeps 4.5:1 over a busy page in both themes; on a backdrop the empty line, the button
-  under a stack and a group's count are in the foreground colour (muted with `none`), and the button
-  under a stack shows a hover background as a group's heading does. In forced colours a center with a
+  under a stack and a group's count are in the foreground colour (muted with `none`), the button
+  under a stack shows a hover background as a group's heading does, and the header's Clear all and
+  close button and an expanded group's Show less and Clear are solid pills, armed or not, so the
+  page does not show through under their labels and the cross. In forced colours a center with a
   backdrop gets a solid `Canvas` column instead, and one with `none` nothing. The backdrop stands
   still while the drawer moves: it fades in as the drawer opens and pales as it closes or follows the
   fingers towards its edge, each layer on its own, and a closed or leaving center at the end of its

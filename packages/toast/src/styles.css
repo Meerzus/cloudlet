@@ -542,8 +542,26 @@
  * busy page through any tone that still shows the page.
  */
 .cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-empty, .cloudlet-center-more, .cloudlet-center-group-count) { color: var(--cloudlet-foreground); }
+/*
+ * The controls that stand on a backdrop rather than on a card, the header's Clear all and close
+ * button and an expanded group's Show less and Clear, are solid pills: a translucent one let the busy
+ * page through under its label, its armed label and the cross, below 4.5:1 for the text and 3:1 for
+ * the cross. Solid, they read as they do on the Island's card; hover and the armed tint stay solid.
+ */
+.cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-header, .cloudlet-center-group-header) :is(.cloudlet-close, .cloudlet-action, .cloudlet-clear) {
+  background: color-mix(in oklab, var(--cloudlet-foreground) 8%, var(--cloudlet-background));
+}
+.cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-header, .cloudlet-center-group-header) .cloudlet-clear[data-armed="true"] {
+  background: color-mix(in oklab, var(--cloudlet-error) 14%, var(--cloudlet-background));
+}
 @media (hover: hover) {
   .cloudlet-center :is(.cloudlet-center-group-title, .cloudlet-center-more):hover { background: var(--cloudlet-action-background); }
+  .cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-header, .cloudlet-center-group-header) :is(.cloudlet-close, .cloudlet-action, .cloudlet-clear):hover {
+    background: color-mix(in oklab, var(--cloudlet-foreground) 13%, var(--cloudlet-background));
+  }
+  .cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-header, .cloudlet-center-group-header) .cloudlet-clear[data-armed="true"]:hover {
+    background: color-mix(in oklab, var(--cloudlet-error) 22%, var(--cloudlet-background));
+  }
   .cloudlet-center .cloudlet-center-more:hover { color: var(--cloudlet-foreground); }
 }
 /* Without hover a tap on the time never hits the hidden button; there cards clear by swipe. */

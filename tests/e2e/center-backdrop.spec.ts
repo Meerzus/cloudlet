@@ -437,6 +437,38 @@ test('the app\'s reduced transparency — data-reduced-transparency on an ancest
   expect(await read(page)).toMatchObject({ backdrop: 'tint', layers: [] });
 });
 
+test('the controls on a backdrop are solid pills, armed and not; with none they stay translucent', async ({ page }) => {
+  /** The alpha of each control's computed background: 1 when the page cannot show through. */
+  const alphas = () => panel(page).evaluate(root => Object.fromEntries(['clear-all', 'dismiss', 'show-less', 'group-clear'].map(part => {
+    const element = root.querySelector(`.cloudlet-center-${part}`);
+    const colour = element ? getComputedStyle(element).backgroundColor : '';
+    const alpha = /\/\s*([\d.]+%?)\s*\)$/u.exec(colour)?.[1] ?? /^rgba\([^,]+,[^,]+,[^,]+,\s*([\d.]+)\)$/u.exec(colour)?.[1] ?? (colour ? '1' : 'none');
+    return [part, alpha.endsWith('%') ? Number.parseFloat(alpha) / 100 : Number(alpha)];
+  })));
+  for (const backdrop of ['blur', 'tint', 'none'] as const) {
+    await open(page, backdrop === 'blur' ? '' : `&backdrop=${backdrop}`);
+    await bell(page).click();
+    await expect(dialog(page)).toBeVisible();
+    await labButton(page, 'Deploys ×3').click();
+    const more = dialog(page).getByRole('button', { name: 'Deploys · 2 more', exact: true });
+    await more.click();
+    await expect(dialog(page).locator('.cloudlet-center-show-less')).toBeVisible();
+    await page.mouse.move(2, 2);
+    const solid = backdrop !== 'none';
+    for (const alpha of Object.values(await alphas())) {
+      if (solid) expect(alpha).toBe(1);
+      else expect(alpha).toBeLessThan(0.2);
+    }
+    // Armed, Clear all keeps its error tint, solid on a backdrop too.
+    await dialog(page).locator('.cloudlet-center-clear-all').click();
+    await expect(dialog(page).locator('.cloudlet-center-clear-all')).toHaveAttribute('data-armed', 'true');
+    await page.mouse.move(2, 2);
+    const armed = (await alphas())['clear-all']!;
+    if (solid) expect(armed).toBe(1);
+    else expect(armed).toBeLessThan(0.3);
+  }
+});
+
 test('the system\'s prefers-reduced-transparency (Chromium) hides the blur layers and shows the tone of tint', async ({ page, browserName, context }) => {
   test.skip(browserName !== 'chromium', 'Only Chromium emulates prefers-reduced-transparency, through the DevTools protocol.');
   const client = await context.newCDPSession(page);
