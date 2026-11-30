@@ -154,7 +154,7 @@ A notification goes to the center when it has a description, an action or an ope
 
 - With a center connected, a toast that goes to it and has no `duration` stays 8 seconds in the Toaster, then moves to the center. That move is not a close: there is no `closed` event and no `onClose`. `duration: null` keeps it in the Toaster until the center opens, and a toast whose operation is still running waits for the outcome.
 - Opening the center takes every live toast that goes to it, persistent ones included; a form takes its draft along. While it is open, a new notification that goes to the center appears there at once, without a toast.
-- A toast the person closes in the Toaster is closed for good and never reaches the center. `controller.clear()` and Clear all in the Island leave the center's entries alone; `center.clear()` closes them all.
+- A toast the person closes in the Toaster is closed for good and never reaches the center. `controller.clear()` and Clear all in the Island close only toasts, live ones that go to the center included; the notifications that already left the Toaster stay. `center.clear()` closes them all.
 - The center keeps up to 100 notifications that left the Toaster; the next one closes the oldest.
 
 `handle` keeps working after the move: `update` changes the entry in the center and `dismiss` removes it.
@@ -285,7 +285,7 @@ React Strict Mode replays the owner's effect: the first controller is disposed w
 
 The center follows the system's settings and lets your app ask for the same:
 
-- **Reduced motion.** Under `prefers-reduced-motion: reduce`, with [`reducedMotion`](#notificationcenter-props), or with `data-reduced-motion` on `<body>` or `<html>`, the drawer does not slide: the panel fades in and out, the list jumps into place, cards fade, and swipes are off while the buttons and the keyboard do everything. The panel is portalled into `<body>`, so the attribute on a wrapper inside your app does not reach it. Its root then carries `data-reduced-motion`.
+- **Reduced motion.** Under `prefers-reduced-motion: reduce`, with [`reducedMotion`](#notificationcenter-props), or with `data-reduced-motion` on `<body>` or `<html>`, the drawer does not slide: the panel fades in and out, the list jumps into place, cards fade, and swipes are off while the buttons and the keyboard do everything. The panel is portalled into `<body>`, so the attribute on a wrapper inside your app does not reach it. Its root then carries `data-reduced-motion="true"`.
 - **Reduced transparency.** Under `prefers-reduced-transparency: reduce`, the blur gives way to the tone of `tint`. Chrome and Edge report that setting; Safari does not give it to pages, so an app with its own setting puts `data-reduced-transparency` on `<body>` or `<html>`, with any value and live. `backdrop="none"` stays as it is. The panel's root says the app's result in `data-backdrop`: `tint` under the attribute.
 
 Your app cannot bring motion or the blur back against the system's setting. In forced-colors mode the column is solid `Canvas` with system colors, and with `backdrop="none"` nothing is drawn under it.
@@ -667,7 +667,7 @@ The item's `components/ui/notification-center.tsx` exports two components; every
 
 #### NotificationCenterButton
 
-`NotificationCenterButton` is a bell button that opens and closes the center as the person, built on `useNotificationCenter`. Its badge counts the notifications that arrived while the center was closed, up to `99+`, and is hidden from screen readers: the exact count is in the button's accessible name. It sets `data-slot="notification-center-button"`, and `NotificationCenterButtonProps` take every `<button>` prop except `type`, `children`, `onClick`, `aria-label`, `aria-expanded`, `aria-controls` and `aria-haspopup`, which the button sets itself.
+`NotificationCenterButton` is a bell button that opens and closes the center as the person, built on `useNotificationCenter`. Its badge counts the notifications that arrived while the center was closed, up to `99+`, and is hidden from screen readers: the exact count is in the button's accessible name. It sets `data-slot="notification-center-button"`, and `NotificationCenterButtonProps` take every `<button>` prop except `type`, `children`, `onClick`, `aria-label`, `aria-expanded`, `aria-controls` and `aria-haspopup`, which the button sets itself; it takes no `ref`.
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |

@@ -68,7 +68,8 @@ fixes.
   affected.
 - `clear()` closes every notification of the center and every live toast that goes to it in one
   commit (`clear` from `app`) and answers with how many it closed. `controller.clear()` and the
-  Island's Clear all still leave the center alone.
+  Island's Clear all still close only the Toaster's toasts, live ones that go to the center included;
+  the notifications that have left the Toaster stay.
 
 ### New fields of `show` and `track`
 
