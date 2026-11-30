@@ -41,6 +41,9 @@ The controller is what `createCloudlet()` and `useCloudlet()` return. Its type i
 | `duration` | `Duration` | by kind | Readable milliseconds ≥ 0, or `null` to stay until closed. By default passive `info` and `success` get 6000 ms; `loading`, `warning`, `error` and any notification with an action stay. |
 | `attention` | `Attention` | `'auto'` | Whether it opens the Island: `'auto'` for an action, a failed retryable operation or a description; `'open'` always; `'stack'` never. |
 | `dedupeKey` | `string` | — | Another live notification with the same key is not added again: its `occurrences` grows instead. |
+| `group` | `string` | — | Non-empty key of the group the notification joins in the [notification center](/docs/components/notification-center#groups). Without a center it changes nothing. |
+| `center` | `boolean` | — | `true` sends the notification to the [notification center](/docs/components/notification-center#what-goes-to-the-center), `false` keeps it out; omitted, it goes there with a description, an action or an operation. Without a center it changes nothing. |
+| `data` | `NotificationData` | — | Your own JSON about the notification, at most 4096 characters as `JSON.stringify` writes it. Copied and frozen on admission; no `update` changes it, and the Toaster's snapshot does not show it. The notification center shows it as `entry.data` and stores it, so `revive` can recognise the notification ([Keep notifications across reloads](/docs/components/notification-center#keep-notifications-across-reloads)). |
 | `onClose` | `(notice: CloseNotice) => void` | — | Called once when the notification closes, with the reason and who closed it. |
 
 With `exactOptionalPropertyTypes`, leave a field out rather than passing `undefined`.
@@ -153,6 +156,9 @@ A source that is neither a function nor a thenable throws a `TypeError`.
 | `isCancellation` | `(error: unknown, context: ReactOperationContext) => boolean` | `AbortError` after a request | Decides whether a rejection is a cancellation. `true` counts as cancelled even without a local request. |
 | `id` | `string` | generated | The notification's ID. |
 | `priority` | `Priority` | `'normal'` | Record metadata, as in `show`. |
+| `group` | `string` | — | The notification center's group, as in `show`. |
+| `center` | `boolean` | — | Sends the notification to the notification center or keeps it out, as in `show`; omitted, an operation goes there. |
+| `data` | `NotificationData` | — | Your own JSON about the notification, as in `show`. |
 | `onClose` | `(notice: CloseNotice) => void` | — | Called when the notification closes. Closing never cancels the operation. |
 
 `NotificationContent` is the part of a spec that describes what is shown: `title`, `description`, `icon`, `progress`, `action`, `announcementPriority`, `duration` and `attention`, with the meaning they have in `show`. Tracked operations cannot have a `dedupeKey`.
