@@ -73,6 +73,18 @@
   (392px, never more than the viewport less 12px); the panel's root carries `.cloudlet-host`, so the
   Toaster's tokens and themes style it too. The server and the first client render draw no panel,
   even for an open center. Opening and closing are instant for now.
+- The notification center closes the way a non-modal panel does. Escape closes it while focus is in
+  the panel (a form field in a card included; its draft stays with the notification), on the hook's
+  button or on the page's body, and no other Escape handler hears it; Escape in a field of the page
+  or during an IME composition is left alone. A primary press anywhere outside the panel and the
+  hook's button closes it too, and the press goes on to the page, so the page under the center stays
+  live. Opening moves focus to the panel's heading; closing from inside the panel (or with focus on
+  the body) moves it back to the hook's button, or without one to what had focus before the panel
+  opened, if a person can still reach it. A card cleared while focus is in it hands focus to the
+  card that followed it, else to the heading. A notification that arrives while the center is open
+  is spoken in the center's own polite live region ("title. description", 300 ms after it is
+  shown); what was listed when it opened stays silent, `announcementPriority: 'off'` is respected,
+  and a closed center says nothing. The Toaster's announcements do not change.
 
 ## 1.4.1 — 2026-11-29
 

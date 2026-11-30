@@ -6,6 +6,7 @@ import type { NotificationSnapshot } from '../contracts/snapshots.js';
 import type { ToasterOffsets, ToasterProps } from '../react.js';
 import { Body, closeButton, defaultLabels, Heading, partClasses, SlidePreview, slotRenderer } from './card.js';
 import { createAnnouncer } from './announcer.js';
+import { focusIfVisible } from './focus.js';
 import { createSwipe, decideRelease, rubberBand } from './gestures.js';
 import type { SwipeCandidate, SwipeSession } from './gestures.js';
 import { createShellMotion, MOTION, resolveMotion } from './motion.js';
@@ -228,17 +229,7 @@ function createHostRuntime(owner: Host) {
     if (view && element instanceof view.HTMLElement && element !== doc.body
       && !rootRef.current?.contains(element)) previousFocus = element;
   }
-  function restoreFocus(element: HTMLElement | null): boolean {
-    if (!element?.isConnected || element.closest('[hidden],[inert],[aria-hidden="true"]')
-      || element.matches(':disabled')) return false;
-    for (let ancestor: HTMLElement | null = element; ancestor; ancestor = ancestor.parentElement) {
-      const style = view?.getComputedStyle(ancestor);
-      if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse'
-        || style?.contentVisibility === 'hidden') return false;
-    }
-    element.focus({ preventScroll: true });
-    return doc.activeElement === element;
-  }
+  function restoreFocus(element: HTMLElement | null): boolean { return focusIfVisible(element); }
   function restoreExternalFocus(): boolean {
     if (restoreFocus(previousFocus)) return true;
     for (const element of doc.querySelectorAll<HTMLElement>('button,a[href],input,select,textarea,summary,[tabindex]')) {

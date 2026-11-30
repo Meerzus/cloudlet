@@ -290,3 +290,199 @@ describe('NotificationCenter and useNotificationCenter', () => {
     expect(() => render(<NotificationCenter center={{} as Center} />)).toThrow(TypeError);
   });
 });
+
+describe('NotificationCenter closing, focus and announcements', () => {
+  const heading = () => within(panel()).getByRole('heading', { level: 2, name: 'Notifications' });
+
+  it('moves focus to its heading when it opens and back to the hook button when Escape or its close button closes it', async () => {
+    const user = userEvent.setup();
+    const { center } = setup();
+    render(<App center={center} />);
+    await user.click(bell());
+    expect(heading()).toHaveFocus();
+    await user.keyboard('{Escape}');
+    expect(center.getSnapshot().open).toBe(false);
+    expect(bell()).toHaveFocus();
+
+    await user.click(bell());
+    await user.tab();
+    expect(within(panel()).getByRole('button', { name: 'Close notifications' })).toHaveFocus();
+    await user.keyboard('{Enter}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(bell()).toHaveFocus();
+  });
+
+  it('closes on Escape from a form field in a card and keeps the draft in the record', async () => {
+    const user = userEvent.setup();
+    const { controller, center } = setup();
+    act(() => {
+      controller.show({ id: 'anna', title: 'Anna asks', description: text('Coming tonight?'),
+        action: { kind: 'form', label: 'Send', fields: [{ name: 'reply', kind: 'text', label: 'Reply' }], run: vi.fn() } });
+    });
+    render(<App center={center} />);
+    await user.click(bell());
+    await user.type(screen.getByRole('textbox', { name: 'Reply' }), 'Ye');
+    await user.keyboard('{Escape}');
+    expect(center.getSnapshot().open).toBe(false);
+    expect(bell()).toHaveFocus();
+    await user.click(bell());
+    expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('Ye');
+  });
+
+  it('closes on Escape from the hook button and from the body, and the page behind does not hear it', () => {
+    const { center } = setup();
+    const page = vi.fn();
+    window.addEventListener('keydown', page);
+    try {
+      render(<App center={center} />);
+      act(() => { center.open(); });
+      act(() => bell().focus());
+      fireEvent.keyDown(bell(), { key: 'Escape' });
+      expect(center.getSnapshot().open).toBe(false);
+      expect(bell()).toHaveFocus();
+
+      act(() => { center.open(); });
+      act(() => heading().blur());
+      expect(document.activeElement).toBe(document.body);
+      fireEvent.keyDown(document.body, { key: 'Escape' });
+      expect(center.getSnapshot().open).toBe(false);
+      // Focus was on the body, so it goes to the hook button.
+      expect(bell()).toHaveFocus();
+      expect(page).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('keydown', page);
+    }
+  });
+
+  it('leaves Escape alone in a field of the page, during an IME composition and while closed', () => {
+    const { center } = setup();
+    const page = vi.fn();
+    render(<><App center={center} /><input aria-label="Search" onKeyDown={(event) => page(event.key)} /></>);
+    act(() => { center.open(); });
+    fireEvent.keyDown(heading(), { key: 'Escape', isComposing: true });
+    fireEvent.keyDown(heading(), { key: 'Escape', keyCode: 229 });
+    expect(center.getSnapshot().open).toBe(true);
+    const search = screen.getByRole('textbox', { name: 'Search' });
+    act(() => search.focus());
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(center.getSnapshot().open).toBe(true);
+    expect(page).toHaveBeenCalledWith('Escape');
+    // Closed by the app while focus is in the page: focus stays where the person put it.
+    act(() => { center.close(); });
+    expect(search).toHaveFocus();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(center.getSnapshot().open).toBe(false);
+  });
+
+  it('closes on a primary press outside the panel and the hook button, and the click still reaches the page', async () => {
+    const user = userEvent.setup();
+    const { controller, center } = setup();
+    act(() => { controller.show({ id: 'a', title: 'First', description: text('One') }); });
+    const clicked = vi.fn();
+    render(<><App center={center} /><button type="button" onClick={clicked}>Page action</button><p>Page text</p></>);
+    await user.click(bell());
+    // Presses inside the panel, the gaps of the column included, keep it open.
+    await user.click(heading());
+    await user.click(cards()[0]!);
+    await user.click(panel().querySelector('.cloudlet-center-column')!);
+    expect(center.getSnapshot().open).toBe(true);
+    // A secondary press outside does not close it.
+    await user.pointer({ keys: '[MouseRight]', target: screen.getByText('Page text') });
+    expect(center.getSnapshot().open).toBe(true);
+
+    await user.click(screen.getByRole('button', { name: 'Page action' }));
+    expect(center.getSnapshot().open).toBe(false);
+    expect(clicked).toHaveBeenCalledTimes(1);
+  });
+
+  it('toggles from the hook button exactly once per click: the press on the button is not a press outside', async () => {
+    const user = userEvent.setup();
+    const { center } = setup();
+    const changes = vi.fn();
+    center.subscribe(changes);
+    render(<App center={center} />);
+    await user.click(bell());
+    expect(center.getSnapshot().open).toBe(true);
+    await user.click(bell());
+    expect(center.getSnapshot().open).toBe(false);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(changes).toHaveBeenCalledTimes(2);
+  });
+
+  it('without a hook button gives focus back to what had it before the panel opened, if a person can reach it', () => {
+    const { center } = setup();
+    const { rerender } = render(<><button type="button">Before</button><NotificationCenter center={center} /></>);
+    const before = screen.getByRole('button', { name: 'Before' });
+    act(() => before.focus());
+    act(() => { center.open(); });
+    expect(heading()).toHaveFocus();
+    fireEvent.keyDown(heading(), { key: 'Escape' });
+    expect(before).toHaveFocus();
+
+    act(() => { center.open(); });
+    rerender(<><button type="button" hidden>Before</button><NotificationCenter center={center} /></>);
+    act(() => { center.open(); });
+    fireEvent.keyDown(heading(), { key: 'Escape' });
+    expect(before).not.toHaveFocus();
+  });
+
+  it('hands focus from a cleared card to the card that followed it, and to the heading after the last one', async () => {
+    const user = userEvent.setup();
+    const { controller, center } = setup();
+    act(() => {
+      controller.show({ id: 'a', title: 'First', description: text('One') });
+      controller.show({ id: 'b', title: 'Second', description: text('Two') });
+      controller.show({ id: 'c', title: 'Third', description: text('Three') });
+    });
+    render(<App center={center} />);
+    act(() => { center.open(); });
+    const clearOf = (index: number) => within(cards()[index]!).getByRole('button', { name: 'Clear notification' });
+    act(() => clearOf(1).focus());
+    await user.keyboard('{Enter}');
+    expect(titles()).toEqual(['Third', 'First']);
+    expect(clearOf(1)).toHaveFocus();
+    expect(clearOf(1)).toHaveAccessibleDescription('First');
+    await user.keyboard('{Enter}');
+    expect(titles()).toEqual(['Third']);
+    expect(heading()).toHaveFocus();
+    // An arrival above leaves focus where it is.
+    act(() => clearOf(0).focus());
+    act(() => { controller.show({ id: 'd', title: 'Fourth', description: text('Four') }); });
+    expect(clearOf(1)).toHaveFocus();
+  });
+
+  it('speaks a notification that arrives while it is open, politely and after the card is shown; a closed center is silent', async () => {
+    vi.useFakeTimers();
+    const { controller, center } = setup();
+    act(() => { controller.show({ id: 'old', title: 'Old', description: text('Kept') }); });
+    render(<App center={center} />);
+    const region = () => document.querySelector('[data-cloudlet-center-announcer]');
+    expect(region()).toBeNull();
+    act(() => { center.open(); });
+    expect(region()).toHaveAttribute('aria-live', 'polite');
+    expect(region()).toHaveAttribute('aria-atomic', 'true');
+    // Inserted with the panel and again on the next frame, as the Toaster's regions.
+    expect(region()!.previousElementSibling).toBe(panel());
+    await act(async () => { await vi.advanceTimersByTimeAsync(400); });
+    // What was listed when it opened is not spoken.
+    expect(region()).toHaveTextContent('');
+
+    act(() => { controller.show({ id: 'new', title: 'New invoice', description: text('Paid') }); });
+    expect(region()).toHaveTextContent('');
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(region()).toHaveTextContent('New invoice. Paid');
+
+    act(() => {
+      center.add({ id: 'quiet', title: 'Quiet', announcementPriority: 'off' });
+      controller.show({ id: 'next', title: 'Second invoice', center: true });
+    });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(region()!.textContent).toBe('Second invoice');
+
+    act(() => { center.close(); });
+    expect(region()).toBeNull();
+    act(() => { controller.show({ id: 'later', title: 'Later', center: true }); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(document.body).not.toHaveTextContent('Later');
+  });
+});
