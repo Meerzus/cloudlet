@@ -10,6 +10,8 @@ import type { NotificationCenterLabels, NotificationCenterPart, NotificationCent
 import { content as announcementText, liveRegion } from './announcer.js';
 import { Body, defaultLabels as toasterLabels, glyph, Heading, partClasses, slotRenderer } from './card.js';
 import { attachCenterGestures } from './center-gestures.js';
+import { useTwoStepClear } from './center-clear.js';
+import type { TwoStepClear } from './center-clear.js';
 import { createCenterMotion, LAG_CARDS, resolveCenterMotion } from './center-motion.js';
 import type { CenterMotion } from './center-motion.js';
 import { focusIfVisible } from './focus.js';
@@ -76,6 +78,8 @@ export const defaultCenterLabels: NotificationCenterLabels = {
   retry: toasterLabels.retry, cancel: toasterLabels.cancel,
   group: key => key, more: (label, count) => `${label} · ${count} more`, stack: (label, count) => `${label}, ${count} notifications`,
   showLess: 'Show less',
+  clearGroup: 'Clear', clearGroupConfirm: count => `Clear ${count}`, clearStack: label => `Clear ${label}`,
+  clearAll: toasterLabels.clearAll, clearAllConfirm: toasterLabels.clearAllConfirm,
 };
 
 // The hook and the panel meet through the center: the panel's id for `aria-controls`, and the
@@ -138,7 +142,9 @@ const noForms = () => NO_FORMS;
 const navigate = () => {};
 const failedFormatters = new WeakSet<object>();
 /** Controls that act once: a double click must not run an action, a retry or a clear twice. */
-const ONE_SHOT = '[data-cloudlet-control="action"], [data-cloudlet-control="retry"], [data-cloudlet-control="cancel"], [data-cloudlet-control="clear"]';
+const ONE_SHOT = '[data-cloudlet-control="action"], [data-cloudlet-control="retry"], [data-cloudlet-control="cancel"], [data-cloudlet-control="clear"], '
+  // A double click on a two-step button arms it and no more.
+  + '[data-cloudlet-control="clear-all"], [data-cloudlet-control="group-clear"], [data-cloudlet-control="stack-clear"]';
 
 function subscribeScheme(listener: () => void) {
   const media = globalThis.matchMedia?.('(prefers-color-scheme: dark)');
@@ -184,6 +190,12 @@ function Panel(props: PanelProps) {
   const groupKey = useGroupKeys(groups);
   const toggle = useGroupToggle(actions, rootRef, groupKey, still);
   const lostFocus = useRefocus(groups, groupKey, rootRef, headingRef);
+  // The two-step buttons shown in this render: Clear all from two notifications, and per group of
+  // two or more its heading row's Clear (expanded) or its stack's clear button (collapsed).
+  const clearable = entries.length >= 2;
+  const present = groups.flatMap(group => group.key === null || group.entries.length < 2 ? [] : [`${group.expanded ? 'group' : 'stack'}:${group.key}`]);
+  if (clearable) present.push(ALL);
+  const twoStep = useTwoStepClear(present, open);
   useArrivals(open, center, entries, rootRef);
   const lang = doc.documentElement.lang;
   const labels: NotificationCenterLabels = { ...defaultCenterLabels, time: relative(lang), ...custom };
@@ -219,7 +231,12 @@ function Panel(props: PanelProps) {
       event.stopPropagation();
     }
   };
-  const card = (entry: NotificationCenterEntry<ReactNode>, extra: { lag?: number; place?: StackPlace; level: 'h3' | 'h4' }) =>
+  const confirmAll = format(labels.clearAllConfirm, defaultCenterLabels.clearAllConfirm, entries.length);
+  const armedGroup = twoStep.armed?.replace(/^(?:group|stack):/u, '');
+  const armedCount = twoStep.armed === null || twoStep.armed === ALL ? 0 : groups.find(group => group.key === armedGroup)?.entries.length ?? 0;
+  // What the armed button would clear, said once by the polite status as the Island's Clear all does.
+  const status = twoStep.armed === null ? '' : twoStep.armed === ALL ? confirmAll : format(labels.clearGroupConfirm, defaultCenterLabels.clearGroupConfirm, armedCount);
+  const card = (entry: NotificationCenterEntry<ReactNode>, extra: { lag?: number; place?: StackPlace; level: 'h3' | 'h4'; when?: ReactElement }) =>
     <Card key={`h:${entry.handle.id}`} entry={entry} actions={actions}
       form={forms.find(form => form.handle === entry.handle)} part={part} rejectFocus={rejectFocus} lostFocus={lostFocus} leave={leave}
       kind={format(labels.kind, defaultCenterLabels.kind, entry.kind)} time={format(labels.time, relative(lang), entry.time, now)} labels={labels} {...extra} />;
@@ -234,6 +251,13 @@ function Panel(props: PanelProps) {
     <div className="cloudlet-center-column">
       <div className={part('header', 'cloudlet-center-header')}>
         <h2 ref={headingRef} id={`${id}-title`} tabIndex={-1} className={part('heading', 'cloudlet-center-heading')}>{labels.title}</h2>
+        {clearable && <TwoStepButton control="clear-all" id={ALL} twoStep={twoStep} className={part('clear-all', 'cloudlet-clear cloudlet-center-clear-all')}
+          label={labels.clearAll} confirm={confirmAll} onClear={() => {
+            // The cards leave and the empty line takes their place: focus waits on the heading.
+            headingRef.current?.focus({ preventScroll: true });
+            actions.clearAll();
+          }} />}
+        <span role="status" className="cloudlet-live">{status}</span>
         <button type="button" data-cloudlet-control="dismiss" className={part('dismiss', 'cloudlet-close cloudlet-center-dismiss')} aria-label={labels.close}
           onClick={() => actions.setOpen(false)}>{glyph('m4.5 4.5 7 7m0-7-7 7')}</button>
       </div>
@@ -249,7 +273,10 @@ function Panel(props: PanelProps) {
               const count = group.entries.length;
               return <Group key={`g:${group.key}`} group={group} motionKey={groupKey(group.key)} lag={lag} part={part} card={card}
                 name={format(labels.stack, defaultCenterLabels.stack, label, count)} label={label}
-                more={format(labels.more, defaultCenterLabels.more, label, count - 1)} showLess={labels.showLess} toggle={toggle} />;
+                more={format(labels.more, defaultCenterLabels.more, label, count - 1)} showLess={labels.showLess} toggle={toggle}
+                clear={labels.clearGroup} clearStack={format(labels.clearStack, defaultCenterLabels.clearStack, label)}
+                confirm={format(labels.clearGroupConfirm, defaultCenterLabels.clearGroupConfirm, count)} twoStep={twoStep} lostFocus={lostFocus}
+                onClear={() => actions.clearGroup(group.key!)} />;
             })}</ul>
             : <p className={part('empty', 'cloudlet-center-empty')} data-cloudlet-lag="0">{labels.empty}</p>}
           {/* Cleared cards leave from here as inert copies, outside the list and its order. */}
@@ -258,6 +285,23 @@ function Panel(props: PanelProps) {
       </div>
     </div>
   </div>;
+}
+
+/** The id of the header's Clear all among the two-step buttons; a group's are `group:` and `stack:` with its key. */
+const ALL = 'all';
+
+/**
+ * A two-step text button: both labels share one cell, so it keeps its width when it arms; armed it
+ * takes the error tint and its label says what the next press clears.
+ */
+function TwoStepButton({ control, id, twoStep, className, label, confirm, onClear }: {
+  control: string; id: string; twoStep: TwoStepClear; className: string; label: string; confirm: string; onClear: () => void;
+}) {
+  const armed = twoStep.armed === id;
+  return <button type="button" data-cloudlet-control={control} className={className} data-armed={armed}
+    onClick={() => twoStep.press(id, onClear)} onBlur={() => twoStep.disarm(id)}>
+    <span aria-hidden={armed || undefined}>{label}</span><span aria-hidden={!armed || undefined}>{confirm}</span>
+  </button>;
 }
 
 /** A card's place in a collapsed stack: its top card, or one of the two edges under it. */
@@ -272,16 +316,33 @@ const EDGES = 2;
  * its count, and "Show less") stands over all its cards; both buttons collapse it. Its cards stay
  * the same elements, in the same nested list, either way.
  */
-function Group({ group, motionKey: key, lag, part, card, name, label, more, showLess, toggle }: {
+function Group({ group, motionKey: key, lag, part, card, name, label, more, showLess, toggle, clear, clearStack, confirm, twoStep, lostFocus, onClear }: {
   group: NotificationCenterGroup<ReactNode>; motionKey: string; lag: number; part: PartClass<NotificationCenterPart>;
-  card: (entry: NotificationCenterEntry<ReactNode>, extra: { place?: StackPlace; level: 'h3' | 'h4' }) => ReactElement;
+  card: (entry: NotificationCenterEntry<ReactNode>, extra: { place?: StackPlace; level: 'h3' | 'h4'; when?: ReactElement }) => ReactElement;
   name: string; label: string; more: string; showLess: string; toggle: (key: string, expanded: boolean, from: Element) => void;
+  clear: string; clearStack: string; confirm: string; twoStep: TwoStepClear; lostFocus: RefObject<NotificationHandle | null>; onClear: () => void;
 }) {
   const { expanded, entries } = group;
   const groupKey = group.key!;
   const set = (value: boolean) => (event: ReactMouseEvent) => toggle(groupKey, value, event.currentTarget);
   const shown = expanded ? entries : entries.slice(0, EDGES + 1);
-  return <li className={part('group', 'cloudlet-center-group')} data-expanded={String(expanded)}
+  const itemRef = useRef<HTMLLIElement>(null);
+  const last = useRef(entries);
+  last.current = entries;
+  // A group cleared with focus in its heading row hands focus on as its last card would: to what follows it.
+  useLayoutEffect(() => () => {
+    const item = itemRef.current;
+    if (lostFocus.current === null && item?.contains(item.ownerDocument.activeElement)) lostFocus.current = last.current[last.current.length - 1]!.handle;
+  }, [lostFocus]);
+  const stackId = `stack:${groupKey}`;
+  const stackArmed = twoStep.armed === stackId;
+  // In place of the top card's time on hover and focus; armed, it grows into a pill that says what it clears.
+  const stackClear = <button type="button" data-cloudlet-control="stack-clear" data-armed={stackArmed}
+    className={part('stack-clear', 'cloudlet-close cloudlet-card-clear cloudlet-center-stack-clear')} aria-label={stackArmed ? confirm : clearStack}
+    onClick={event => { event.stopPropagation(); twoStep.press(stackId, onClear); }} onBlur={() => twoStep.disarm(stackId)}>
+    {glyph('m4.5 4.5 7 7m0-7-7 7')}<span className="cloudlet-center-stack-clear-label" aria-hidden="true"><span>{confirm}</span></span>
+  </button>;
+  return <li ref={itemRef} className={part('group', 'cloudlet-center-group')} data-expanded={String(expanded)}
     data-peeks={expanded ? undefined : shown.length - 1} data-cloudlet-motion-key={key} data-cloudlet-lag={lag}>
     <div role="group" aria-label={name} className="cloudlet-center-group-box">
       {expanded && <div className={part('group-header', 'cloudlet-center-group-header')}>
@@ -293,12 +354,14 @@ function Group({ group, motionKey: key, lag, part, card, name, label, more, show
         </h3>
         <button type="button" data-cloudlet-control="show-less" className={part('show-less', 'cloudlet-action cloudlet-center-show-less')}
           onClick={set(false)}>{showLess}</button>
+        <TwoStepButton control="group-clear" id={`group:${groupKey}`} twoStep={twoStep} className={part('group-clear', 'cloudlet-clear cloudlet-center-group-clear')}
+          label={clear} confirm={confirm} onClear={onClear} />
       </div>}
       {/* A click on a collapsed stack, its top card or an edge, expands it; the button below is its keyboard way.
           The second click of a double click that collapsed the group lands here: it expands nothing. */}
       <ul className={part('group-list', 'cloudlet-center-group-list')}
         onClick={expanded ? undefined : event => { if (event.detail <= 1) set(true)(event); }}>
-        {shown.map((entry, index) => card(entry, expanded ? { level: 'h4' } : { place: index ? 'edge' : 'top', level: index ? 'h4' : 'h3' }))}
+        {shown.map((entry, index) => card(entry, expanded ? { level: 'h4' } : index ? { place: 'edge', level: 'h4' } : { place: 'top', level: 'h3', when: stackClear }))}
       </ul>
       {!expanded && <button type="button" data-cloudlet-control="more" className={part('more', 'cloudlet-center-more')}
         aria-expanded="false" onClick={set(true)}>{more}</button>}
@@ -364,15 +427,17 @@ function motionKey(handle: NotificationHandle): string {
 }
 
 /**
- * One card. In a collapsed stack (`place`) the top card shows its time without the clear button and
- * keeps its actions and fields inert, out of Tab and the accessibility tree, while its title and
+ * One card. In a collapsed stack (`place`) the top card shows the stack's clear button in place of its
+ * own (`when`) and keeps its actions and fields inert, out of Tab and the accessibility tree, while its title and
  * description read; an edge is inert and hidden altogether. `lag` only on the list's own items: a
  * group trails as one.
  */
-function Card({ entry, actions, form, part, rejectFocus, lostFocus, leave, lag, place, level, kind, time, labels }: {
+function Card({ entry, actions, form, part, rejectFocus, lostFocus, leave, lag, place, level, when, kind, time, labels }: {
   entry: NotificationCenterEntry<ReactNode>; actions: CenterPort; form: FormDraft | undefined; part: PartClass<NotificationCenterPart>;
   rejectFocus: (previous: EventTarget | null) => void; lostFocus: RefObject<NotificationHandle | null>;
   leave: (key: string, item: HTMLLIElement) => void; lag?: number | undefined; place?: StackPlace | undefined; level: 'h3' | 'h4';
+  /** The top card of a collapsed stack: the stack's clear button in place of the card's own. */
+  when?: ReactElement | undefined;
   kind: string; time: string; labels: NotificationCenterLabels;
 }) {
   const titleId = `${useId()}-title`;
@@ -404,6 +469,7 @@ function Card({ entry, actions, form, part, rejectFocus, lostFocus, leave, lag, 
         {!place && <button type="button" data-cloudlet-control="clear" className={part('clear', 'cloudlet-close cloudlet-card-clear')}
           aria-label={labels.clear} aria-describedby={titleId}
           onClick={() => actions.dismiss(entry.handle, 'close-button')}>{glyph('m4.5 4.5 7 7m0-7-7 7')}</button>}
+        {place === 'top' && when}
       </span>
     </div>
     <Body notification={entry} form={form} actions={actions} labels={labels} navigate={navigate} slot={slot} part={part} titleId={titleId} />
@@ -788,11 +854,12 @@ function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, 
 }
 
 /**
- * A card that leaves while focus is in it hands focus to the card that followed it in the list's
- * order, else to the panel's heading; a card that only moved (into a group, out of one when it
- * shrank) keeps focus on its own clear button. A card behind a collapsed stack stands for the stack:
- * focus goes to the button under it. The card reports itself from its layout cleanup; this runs
- * after the commit.
+ * A card that leaves while focus is in it hands focus to the card that followed it in its group, or
+ * to the first control of the list's next item (a group cleared from its heading row or its stack
+ * reports its last card), else to the panel's heading; a card that only moved (into a group, out of
+ * one when it shrank) keeps focus on its own clear button. A card behind a collapsed stack stands for
+ * the stack: focus goes to the button under it. The card reports itself from its layout cleanup;
+ * this runs after the commit.
  */
 function useRefocus(groups: readonly NotificationCenterGroup<ReactNode>[], groupKey: (key: string) => string,
   rootRef: RefObject<HTMLDivElement | null>, headingRef: RefObject<HTMLHeadingElement | null>): RefObject<NotificationHandle | null> {
@@ -800,7 +867,8 @@ function useRefocus(groups: readonly NotificationCenterGroup<ReactNode>[], group
   const listed = useRef(groups);
   useLayoutEffect(() => {
     const lost = lostFocus.current;
-    const before = listed.current.flatMap(group => group.entries);
+    const previous = listed.current;
+    const before = previous.flatMap(group => group.entries);
     lostFocus.current = null;
     listed.current = groups;
     const root = rootRef.current;
@@ -808,16 +876,21 @@ function useRefocus(groups: readonly NotificationCenterGroup<ReactNode>[], group
     const doc = root.ownerDocument;
     if (doc.activeElement && doc.activeElement !== doc.body) return;
     const groupOf = new Map(groups.flatMap(group => group.entries.map(entry => [entry.handle, group] as const)));
-    const next = groupOf.has(lost) ? lost
+    const stayed = groupOf.has(lost);
+    const next = stayed ? lost
       : before.slice(before.findIndex(entry => entry.handle === lost) + 1).find(entry => groupOf.has(entry.handle))?.handle;
     const group = next && groupOf.get(next);
     let target: HTMLElement | null | undefined = null;
     if (next && group) {
-      const card = root.querySelector(`.cloudlet-center-list [data-cloudlet-motion-key="${motionKey(next)}"]:not([data-cloudlet-place])`);
+      // The card itself when it stayed or follows in the same group; else the next item of the list
+      // takes focus on its first control: a card's clear button, a collapsed stack's clear button,
+      // an expanded group's name. A card that moved behind a collapsed stack stands for it: its button.
+      const from = previous.find(item => item.entries.some(entry => entry.handle === lost))?.key ?? null;
+      const card = stayed || group.key === null || group.entries.length < 2 || group.key === from
+        ? root.querySelector(`.cloudlet-center-list [data-cloudlet-motion-key="${motionKey(next)}"]:not([data-cloudlet-place])`) : null;
+      const item = group.key === null ? null : root.querySelector(`.cloudlet-center-list > [data-cloudlet-motion-key="${groupKey(group.key)}"]`);
       target = card ? card.querySelector<HTMLElement>('[data-cloudlet-control="clear"]')
-        : group.key === null ? null
-          : root.querySelector(`.cloudlet-center-list > [data-cloudlet-motion-key="${groupKey(group.key)}"]`)
-            ?.querySelector<HTMLElement>('.cloudlet-center-more, .cloudlet-center-group-title');
+        : item?.querySelector<HTMLElement>(stayed ? '.cloudlet-center-more, .cloudlet-center-group-title' : '.cloudlet-center-stack-clear, .cloudlet-center-group-title');
     }
     if (!focusIfVisible(target)) headingRef.current?.focus({ preventScroll: true });
   }, [groups, groupKey, rootRef, headingRef]);

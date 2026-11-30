@@ -239,9 +239,12 @@ test('the clear button takes the time\'s place on hover and on keyboard focus, a
   await expect(clear).toHaveCSS('opacity', '0');
   await expect(time).toHaveCSS('opacity', '1');
 
-  // Keyboard: from the heading, Tab reaches the panel's close button, then the first card's clear
-  // button, in every engine (the list's scroller is no Tab stop of its own, in Firefox either).
+  // Keyboard: from the heading, Tab reaches the header's Clear all and the panel's close button, then
+  // the first card's clear button, in every engine (the list's scroller is no Tab stop of its own, in
+  // Firefox either).
   const tab = await nativeTab(page, info);
+  await page.keyboard.press(tab);
+  await expect(dialog(page).getByRole('button', { name: 'Clear all' })).toBeFocused();
   await page.keyboard.press(tab);
   await expect(dialog(page).getByRole('button', { name: 'Close notifications' })).toBeFocused();
   await page.keyboard.press(tab);

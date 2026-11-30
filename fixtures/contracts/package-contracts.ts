@@ -118,6 +118,14 @@ const stackLabels: Partial<NotificationCenterLabels> = {
   stack: (label: string, count: number) => `${label}: ${count}`, showLess: 'Fewer',
 };
 const stackParts: readonly NotificationCenterPart[] = ['group', 'group-header', 'group-title', 'show-less', 'group-list', 'edge', 'more'];
+// Two-step clears: the group's, the stack's and the whole center's labels and parts.
+const clearLabels: Partial<NotificationCenterLabels> = {
+  clearGroup: 'Remove', clearGroupConfirm: (count: number) => `Remove ${count}`, clearStack: (label: string) => `Remove ${label}`,
+  clearAll: 'Remove all', clearAllConfirm: (count: number) => `Remove ${count}`,
+};
+const clearParts: readonly NotificationCenterPart[] = ['clear-all', 'group-clear', 'stack-clear'];
+// @ts-expect-error The count of `clearGroupConfirm` is a number.
+const wrongConfirm: Partial<NotificationCenterLabels> = { clearGroupConfirm: (count: string) => count };
 const stackMotion: NotificationCenterMotionOverrides = { stack: { step: 10 } };
 const stackStep: number = ({} as NotificationCenterMotionConstants).stack.step;
 // @ts-expect-error The count of `more` is a number.
@@ -130,7 +138,7 @@ function Bell(): ReactNode {
   return createElement('button', { type: 'button', ...state.triggerProps }, `Bell ${unseen}`);
 }
 void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComponent, drawerHook, part, labels, centerMotion, wrongMotion,
-  stackLabels, stackParts, stackMotion, stackStep, wrongMore, wrongPart];
+  stackLabels, stackParts, stackMotion, stackStep, wrongMore, wrongPart, clearLabels, clearParts, wrongConfirm];
 // @ts-expect-error The drawer needs its center.
 void createElement(NotificationCenter, {});
 // @ts-expect-error The side is physical: left or right.

@@ -131,8 +131,8 @@
 - The notification center's panel draws its groups. A group of two notifications or more is a
   stack: its newest card in full, up to two edges of the cards under it, and a button below,
   "Deploys · 2 more", that expands it, as a click anywhere on the stack does. The top card's
-  actions and fields are inert and its clear button is not there; its title and description read,
-  and the stack is one Tab stop, the button. Expanded, the group shows all its cards under a row
+  actions and fields are inert and its own clear button is not there; its title and description
+  read, and the stack's Tab stops are its clear button and the button. Expanded, the group shows all its cards under a row
   with its name and count, which collapses it, and "Show less". A notification without a group and
   a group of one are cards as before. The group is a `role="group"` named "Deploys, 3
   notifications", the button under a collapsed stack has `aria-expanded="false"` and the name of an
@@ -143,6 +143,22 @@
   `stack` and `showLess`, new parts `group`, `group-header`, `group-title`, `show-less`,
   `group-list`, `edge` and `more`, and a new motion constant `stack` (`step` 8 px, `shrink` 0.05)
   that `motion.overrides` takes.
+- The notification center clears a group and the whole center in two presses, as the Island's
+  Clear all does. An expanded group's heading row gets "Clear" after "Show less", a collapsed
+  stack a clear button in place of its top card's time on hover and focus, and the panel's header
+  "Clear all" before the close button while the center holds two notifications or more. The first
+  press arms the button: "Clear" and "Clear all" turn into "Clear 3" in the same width, the stack's
+  cross grows into a "Clear 3" pill, all in the error tint, and a polite status says "Clear 3". The
+  second press within 3 seconds clears the group's notifications (live toasts included) or every
+  notification of the center, each `closed` with `clear-button` from `user`. A button disarms when
+  its time runs out, when focus leaves it, and when it leaves (the group collapsed or expanded,
+  shrank to one card, the center fell to one notification or closed); one is armed at a time, its
+  count follows the group, and a double click only arms it. After a group is cleared, focus goes to
+  the first control of the next item of the list, else to the panel's heading; after Clear all, to
+  the heading over "No notifications". Under reduced motion the labels change without a blur. New
+  labels `clearGroup`, `clearGroupConfirm`, `clearStack` ("Clear Deploys", the stack's clear
+  button), `clearAll` and `clearAllConfirm`, new parts `clear-all`, `group-clear` and
+  `stack-clear`.
 
 ## 1.4.1 — 2026-11-29
 

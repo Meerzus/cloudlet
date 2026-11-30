@@ -31,11 +31,24 @@ export interface NotificationCenterLabels {
   readonly stack: (label: string, count: number) => string;
   /** The button that collapses an expanded group, beside its name. */
   readonly showLess: string;
+  /** The two-step button in an expanded group's heading row that clears the group: "Clear" by default. */
+  readonly clearGroup: string;
+  /** The same button armed, and the polite status then: "Clear 3" by default; `count` is the group's notifications. */
+  readonly clearGroupConfirm: (count: number) => string;
+  /**
+   * The accessible name of a collapsed stack's clear button, in place of its top card's time: "Clear
+   * Deploys" by default. Armed, it reads `clearGroupConfirm`.
+   */
+  readonly clearStack: (label: string) => string;
+  /** The two-step button in the panel's header that clears the whole center, shown from two notifications: "Clear all" by default. */
+  readonly clearAll: string;
+  /** The same button armed, and the polite status then: "Clear 5" by default; `count` is every notification of the center. */
+  readonly clearAllConfirm: (count: number) => string;
 }
 
 /** Styling hooks of the notification center; see `NotificationCenterProps.classNames`. */
 export type NotificationCenterPart = 'center' | 'header' | 'heading' | 'dismiss' | 'list' | 'card' | 'time' | 'clear' | 'empty'
-  | 'group' | 'group-header' | 'group-title' | 'show-less' | 'group-list' | 'edge' | 'more'
+  | 'group' | 'group-header' | 'group-title' | 'show-less' | 'group-list' | 'edge' | 'more' | 'clear-all' | 'group-clear' | 'stack-clear'
   | 'icon' | 'title' | 'body' | 'description' | 'actions' | 'action' | 'form' | 'field' | 'field-error';
 
 /**

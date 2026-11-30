@@ -332,11 +332,44 @@
 .cloudlet-center .cloudlet-time { color: var(--cloudlet-muted); font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .cloudlet-center .cloudlet-card-clear { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
 .cloudlet-center .cloudlet-card:is(:focus-within, [data-cloudlet-swapped]) .cloudlet-card-clear { opacity: 1; filter: none; }
-.cloudlet-center .cloudlet-card:not([data-cloudlet-place]):is(:focus-within, [data-cloudlet-swapped]) .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
+.cloudlet-center .cloudlet-card:not([data-cloudlet-place="edge"]):is(:focus-within, [data-cloudlet-swapped]) .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
 @media (hover: hover) {
   .cloudlet-center .cloudlet-card:hover .cloudlet-card-clear { opacity: 1; filter: none; }
-  .cloudlet-center .cloudlet-card:not([data-cloudlet-place]):hover .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
+  .cloudlet-center .cloudlet-card:not([data-cloudlet-place="edge"]):hover .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
 }
+/*
+ * A collapsed stack's clear button, in place of its top card's time: the card's round clear button,
+ * which armed grows into a pill that says what it clears (its label's column from 0fr to 1fr, the
+ * cross blurring out and the label in), in the error tint. Armed it stays without hover or focus.
+ */
+.cloudlet-host.cloudlet-center button.cloudlet-center-stack-clear {
+  display: grid; grid-template-columns: 0fr; justify-content: center; width: auto; min-width: 32px; border-radius: 16px;
+}
+.cloudlet-center .cloudlet-center-stack-clear > svg { position: absolute; inset: 0; margin: auto; }
+.cloudlet-center .cloudlet-center-stack-clear-label { min-width: 0; overflow: hidden; opacity: 0; filter: blur(2px); white-space: nowrap; }
+.cloudlet-center .cloudlet-center-stack-clear-label > span { display: block; padding-inline: 12px; font-size: .75rem; font-weight: 500; line-height: 32px; }
+.cloudlet-host.cloudlet-center button.cloudlet-center-stack-clear[data-armed="true"] {
+  grid-template-columns: 1fr; opacity: 1; filter: none;
+  color: color-mix(in oklab, var(--cloudlet-error) 70%, var(--cloudlet-foreground));
+  background: color-mix(in oklab, var(--cloudlet-error) 14%, transparent);
+}
+.cloudlet-center .cloudlet-center-stack-clear[data-armed="true"] > svg { opacity: 0; filter: blur(2px); }
+.cloudlet-center .cloudlet-center-stack-clear[data-armed="true"] > .cloudlet-center-stack-clear-label { opacity: 1; filter: none; }
+.cloudlet-center .cloudlet-card:has(.cloudlet-center-stack-clear[data-armed="true"]) .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
+@media (hover: hover) {
+  .cloudlet-host.cloudlet-center button.cloudlet-center-stack-clear[data-armed="true"]:hover { background: color-mix(in oklab, var(--cloudlet-error) 22%, transparent); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cloudlet-center:not([data-reduced-motion="true"]) .cloudlet-card .cloudlet-center-stack-clear {
+    transition: grid-template-columns .32s cubic-bezier(.32, .72, 0, 1), opacity var(--cloudlet-center-swap, 180ms), filter var(--cloudlet-center-swap, 180ms), background-color .15s, color .15s;
+  }
+  .cloudlet-center:not([data-reduced-motion="true"]) .cloudlet-center-stack-clear > * { transition: opacity .2s, filter .2s; }
+}
+/* Reduced motion: the pill is there at once, its labels fade without a blur. */
+.cloudlet-center[data-reduced-motion="true"] .cloudlet-center-stack-clear > * { filter: none; transition: opacity var(--cloudlet-center-reduced, 80ms); }
+/* The header's Clear all and a group's Clear: the Island's two-step pill (`.cloudlet-clear`), sized to the row. */
+.cloudlet-center .cloudlet-center-clear-all { flex: none; }
+.cloudlet-center .cloudlet-center-group-clear { flex: none; }
 @media (prefers-reduced-motion: no-preference) {
   .cloudlet-center:not([data-reduced-motion="true"]) :is(.cloudlet-time, .cloudlet-card-clear) {
     transition: opacity var(--cloudlet-center-swap, 180ms), filter var(--cloudlet-center-swap, 180ms), background-color .15s;
@@ -432,7 +465,7 @@
   .cloudlet-host .cloudlet-dot { background: Canvas; outline: 1px solid CanvasText; }
   .cloudlet-host .cloudlet-indicator [aria-current="true"] .cloudlet-dot { background: CanvasText; }
   .cloudlet-host :is(.cloudlet-close, .cloudlet-action, .cloudlet-clear, .cloudlet-overflow button) { border: 1px solid ButtonText; }
-  .cloudlet-host .cloudlet-clear[data-armed="true"] { border-width: 2px; }
+  .cloudlet-host :is(.cloudlet-clear, .cloudlet-center-stack-clear)[data-armed="true"] { border-width: 2px; }
   .cloudlet-host .cloudlet-field { color: FieldText; background: Field; border-color: CanvasText; }
   .cloudlet-host .cloudlet-field[aria-invalid="true"] { border-width: 2px; }
   .cloudlet-host .cloudlet-action.cloudlet-submit { forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: Highlight; }
