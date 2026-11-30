@@ -94,10 +94,10 @@ describe('the center record', () => {
     const t = setup();
     t.add('Mail');
     t.forget();
-    expect(t.record().actions).toEqual(['open']);
+    expect(t.record().actions).toEqual(['open', 'clear']);
     expect(done(await t.act('toaster:center', 'open'))).toEqual({ step: 0, ref: 'toaster:center' });
     expect(t.center.getSnapshot().open).toBe(true);
-    expect(t.record().actions).toEqual(['close']);
+    expect(t.record().actions).toEqual(['close', 'clear']);
     expect(done(await t.act('toaster:center', 'close'))).toEqual({ step: 0, ref: 'toaster:center' });
     expect(t.center.getSnapshot().open).toBe(false);
     expect(t.lines()).toEqual(['toaster:center open false>true agent', 'toaster:center open true>false agent']);
@@ -153,8 +153,8 @@ describe('the center record', () => {
     const t = setup();
     t.add('Mail');
     expect(error(await t.act('toaster:center', 'open', ['now']))).toBe('"open" on "toaster:center" takes no arguments.');
-    expect(error(await t.act('toaster:center', 'clear'))).toBe('"clear" is not available on "toaster:center" now. Available: open.');
-    expect(error(await t.act('toaster:center', 'close'))).toBe('"close" is not available on "toaster:center" now. Available: open.');
+    expect(error(await t.act('toaster:center', 'acknowledge'))).toBe('"acknowledge" is not available on "toaster:center" now. Available: open, clear.');
+    expect(error(await t.act('toaster:center', 'close'))).toBe('"close" is not available on "toaster:center" now. Available: open, clear.');
   });
 });
 
@@ -165,12 +165,12 @@ describe('a group record', () => {
     t.add('Deploy 2', { group: 'deploys' });
     t.center.open();
     const ref = t.group('deploys').ref;
-    expect(t.group('deploys').actions).toEqual(['expand']);
+    expect(t.group('deploys').actions).toEqual(['expand', 'clear']);
     t.forget();
     expect(done(await t.act(ref, 'expand'))).toEqual({ step: 0, ref });
-    expect(t.group('deploys')).toMatchObject({ expanded: true, actions: ['collapse'] });
+    expect(t.group('deploys')).toMatchObject({ expanded: true, actions: ['collapse', 'clear'] });
     done(await t.act(ref, 'collapse'));
-    expect(t.group('deploys')).toMatchObject({ expanded: false, actions: ['expand'] });
+    expect(t.group('deploys')).toMatchObject({ expanded: false, actions: ['expand', 'clear'] });
     expect(t.lines()).toEqual(['deploys expanded false>true agent', 'deploys expanded true>false agent']);
     expect(t.center.getSnapshot().groups[0]!.expanded).toBe(false);
   });
@@ -181,14 +181,14 @@ describe('a group record', () => {
     t.add('Alone', { group: 'single' });
     t.add('Deploy 2', { group: 'deploys' });
     const deploys = t.group('deploys').ref;
-    expect(t.group('deploys').actions).toEqual([]);
+    expect(t.group('deploys').actions).toEqual(['clear']);
     expect(error(await t.act(deploys, 'expand')))
       .toBe('The notification center is closed: "expand" needs it open. "show" on one of the group\'s notifications opens it there.');
     t.center.open();
-    expect(t.group('single').actions).toEqual([]);
+    expect(t.group('single').actions).toEqual(['clear']);
     expect(error(await t.act(t.group('single').ref, 'expand'))).toBe('The group "single" holds one notification, so it does not expand.');
     expect(error(await t.act(deploys, 'expand', [true]))).toBe(`"expand" on "${deploys}" takes no arguments.`);
-    expect(error(await t.act(deploys, 'collapse'))).toBe(`"collapse" is not available on "${deploys}" now. Available: expand.`);
+    expect(error(await t.act(deploys, 'collapse'))).toBe(`"collapse" is not available on "${deploys}" now. Available: expand, clear.`);
   });
 });
 
@@ -334,14 +334,6 @@ describe('a notification in the center', () => {
     expect(t.center.getSnapshot().groups[0]!.expanded).toBe(false);
   });
 
-  it('press and submit are not offered in the center yet', async () => {
-    const t = setup();
-    t.add('Undo', { action: { kind: 'command', label: 'Undo', run: vi.fn(), agent: 'allow' } });
-    const ref = t.listed('Undo').ref;
-    expect(t.listed('Undo').actions).toEqual(['dismiss', 'show']);
-    expect(error(await t.act(ref, 'press'))).toBe(`"press" is not available on "${ref}" now. Available: dismiss, show.`);
-  });
-
   it('a form value never reaches an answer or a refusal', async () => {
     const t = setup();
     const handle = t.add('Anna', { action: form() });
@@ -388,13 +380,13 @@ describe('verbs of the center', () => {
     for (const kind of ['center', 'center-group', 'center-notification']) {
       for (const verb of listedVerbs.get(kind) ?? []) expect(verbs[kind]?.[verb], `${kind} ${verb}`).toMatch(/\S/);
     }
-    expect([...listedVerbs.get('center')!].sort()).toEqual(['close', 'open']);
-    expect([...listedVerbs.get('center-group')!].sort()).toEqual(['collapse', 'expand']);
-    expect([...listedVerbs.get('center-notification')!].sort()).toEqual(['cancel', 'dismiss', 'fill', 'retry', 'show']);
+    expect([...listedVerbs.get('center')!].sort()).toEqual(['clear', 'close', 'open']);
+    expect([...listedVerbs.get('center-group')!].sort()).toEqual(['clear', 'collapse', 'expand']);
+    expect([...listedVerbs.get('center-notification')!].sort()).toEqual(['cancel', 'dismiss', 'fill', 'retry', 'show', 'submit']);
     // Every verb described is one a record can list, and clearing by one notification at a time is named as no way around a person.
-    expect(Object.keys(verbs.center!).sort()).toEqual(['close', 'open']);
-    expect(Object.keys(verbs['center-group']!).sort()).toEqual(['collapse', 'expand']);
-    expect(Object.keys(verbs['center-notification']!).sort()).toEqual(['cancel', 'dismiss', 'fill', 'retry', 'show']);
+    expect(Object.keys(verbs.center!).sort()).toEqual(['clear', 'close', 'open']);
+    expect(Object.keys(verbs['center-group']!).sort()).toEqual(['clear', 'collapse', 'expand']);
+    expect(Object.keys(verbs['center-notification']!).sort()).toEqual(['cancel', 'dismiss', 'fill', 'press', 'retry', 'show', 'submit']);
     expect(verbs['center-notification']!.dismiss).toContain("Clearing a group or the whole center is a person's step");
     expect(verbs['center-group']!.expand).toContain("Clearing a group or the whole center is a person's step");
   });

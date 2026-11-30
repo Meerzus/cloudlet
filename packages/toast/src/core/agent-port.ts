@@ -142,7 +142,7 @@ export interface ToasterPort<Slot> {
     => Changed | Rejection<HandleReason | 'no-form' | 'invalid-input' | 'already-pending' | 'too-long' | 'person-typed'>;
   /**
    * Starts the command or submits the form, and waits until it settles, its notification closes or
-   * `signal` aborts.
+   * `signal` aborts; a toast that leaves for the center meanwhile is waited for there.
    */
   readonly press: (handle: NotificationHandle, grant: StepGrant, signal: CancellationSignal)
     => Promise<PressOutcome> | Rejection<HandleReason | 'no-command' | 'already-pending' | 'stale'>;
@@ -171,6 +171,19 @@ export interface CenterSteps {
   readonly cancel: ToasterPort<unknown>['cancel'];
   readonly retry: ToasterPort<unknown>['retry'];
   readonly fill: ToasterPort<unknown>['fill'];
+  /** As the Toaster's `press`, for a notification that has left the Toaster for the center. */
+  readonly press: ToasterPort<unknown>['press'];
+  /**
+   * Closes, for the reason `clear`, what the center lists of the group with this key, or with null
+   * everything it lists, live toasts that go to it included.
+   */
+  readonly clear: (key: string | null) => { readonly status: 'cleared'; readonly count: number } | Rejection<'disposed'>;
+  /**
+   * Brings the notification (or, with null, the center itself) in front of the person for a step
+   * only they may take: opens the center on it and expands its group now, or once they stop using
+   * the Toaster (`waiting`). Never moves focus.
+   */
+  readonly summon: (handle: NotificationHandle | null) => { readonly status: 'shown' | 'waiting' | 'unchanged' } | Rejection<HandleReason | 'no-panel'>;
 }
 
 const STRICTNESS = { allow: 0, confirm: 1, deny: 2 } as const;
@@ -241,6 +254,10 @@ export function createToasterPort<Slot>(controller: object, center?: object): To
     const inCenter = <Args extends unknown[], Result>(action: (record: RecordState<Slot>, ...args: Args) => Result) =>
       withRecord((record: RecordState<Slot>, ...args: Args) => k.centerRecords.get(record.handle.id) === record ? action(record, ...args) : reject('stale-handle'), true);
     // A form in the center holds text the person typed: closing the drawer would interrupt them.
+    const summonRecord = inCenter((record) => {
+      if (!center.mounted()) return reject('no-panel');
+      return freeze({ status: k.summonCenter(record, () => center.reveal(record.handle, 'agent')) });
+    });
     const typing = () => [...k.centerRecords.values()].some((record) => {
       const form = k.formOf(record);
       return form !== null && k.dirty(record) && Object.values(form.authors).includes('user');
@@ -272,6 +289,16 @@ export function createToasterPort<Slot>(controller: object, center?: object): To
       cancel: inCenter(cancel),
       retry: inCenter(retry),
       fill: inCenter(fill),
+      press: inCenter((record, grant: StepGrant, signal: CancellationSignal) => press(k, record, grant, signal)),
+      clear: (key) => center.clear(key, 'agent') as { readonly status: 'cleared'; readonly count: number } | Rejection<'disposed'>,
+      summon(handle) {
+        if (handle === null) {
+          if (k.disposed) return reject('disposed');
+          if (!center.mounted()) return reject('no-panel');
+          return freeze({ status: k.summonCenter(null, () => center.setOpen(true, 'agent')) });
+        }
+        return summonRecord(handle);
+      },
     });
   };
 
@@ -359,7 +386,8 @@ function press<Slot>(k: ControllerKernel<Slot>, record: RecordState<Slot>, grant
       signal.removeEventListener('abort', abort);
       resolve(freeze(outcome));
     };
-    const abort = (): void => { finish({ status: 'pending', gone: k.records.get(handle.id) !== record }); };
+    // A toast that left the Toaster for the center meanwhile is still open there.
+    const abort = (): void => { finish({ status: 'pending', gone: !k.holds(record) }); };
     // Only the closing event says why the notification closed; state listeners run before it.
     const stopEvents = k.onEvent((event) => {
       if (event.type === 'closed' && event.handle === handle) {
@@ -367,7 +395,7 @@ function press<Slot>(k: ControllerKernel<Slot>, record: RecordState<Slot>, grant
       }
     });
     const stopState = k.subscribe(() => {
-      if (token === undefined || k.records.get(handle.id) !== record) return;
+      if (token === undefined || !k.holds(record)) return;
       const state = record.action;
       if (state.status === 'failed' && state.token === token) finish({ status: 'failed', message: state.message });
       else if (state.status === 'idle' || state.token !== token) finish({ status: 'pending', gone: false });
@@ -377,7 +405,7 @@ function press<Slot>(k: ControllerKernel<Slot>, record: RecordState<Slot>, grant
     const started = invokeAction(k, record, 'agent');
     if (started.status === 'invalid') { finish({ status: 'invalid', errors: started.errors }); return; }
     if (started.status !== 'started') {
-      finish(started.reason === 'action-replaced' ? { status: 'replaced' } : { status: 'pending', gone: k.records.get(handle.id) !== record });
+      finish(started.reason === 'action-replaced' ? { status: 'replaced' } : { status: 'pending', gone: !k.holds(record) });
       return;
     }
     if (settled) return;

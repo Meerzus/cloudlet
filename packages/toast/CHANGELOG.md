@@ -44,6 +44,24 @@
   over the person's text. `verbs` describes the `center`, `center-group` and `center-notification`
   records, and says that dismissing notifications one by one is no way around a person clearing a
   group or the whole center. Without `center`, `verbs` and every step are unchanged.
+- `toasterAgent(controller, { center })` takes the center's steps that need a person. `press` and
+  `submit` on a `center-notification` follow the action's `agent` marker, as on a toast: `allow`
+  runs, `confirm` runs only when the bridge's `allow` approves it, `deny` is never listed and never
+  runs. `clear` on the center's record (whenever the center holds something) and on a group's record
+  closes what the center lists there, live toasts that go to it included, for the reason `clear` by
+  the agent, and always needs the app's approval: the approval is for the notifications the check
+  saw, so a notification that joins or leaves before the step runs makes it stale and nothing is
+  cleared. Both are refused while a form there holds text the person typed. A step that needs a
+  person brings the center in front of them without moving focus: on the notification, with its
+  group expanded, for a press or a submit; open for a clear. While the person is using the Toaster
+  it waits for the end of the interaction and the attention delay, as the Island does, and the
+  newest request, for the Island or the center, wins; without a mounted `NotificationCenter` it says
+  so (`reached: false`). `verbs` says when each of these needs a person and that clearing one
+  notification at a time is no way around it. A toast's steps, and the Island they open, are
+  unchanged.
+- A press or a submit an agent started on a toast that then leaves for the notification center
+  waits for its outcome there: a failure in the center is reported as a failure, and a wait that
+  ends while the notification is open in the center is still pending rather than gone.
 - `createNotificationCenter` takes a `persist` setting, `{ key, storage?, revive? }`: after every
   change of its entries the center writes them to `localStorage` (or the `storage` given: anything
   with `getItem` and `setItem`, such as `sessionStorage` or localforage) under `key`, at most once

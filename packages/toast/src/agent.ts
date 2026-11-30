@@ -445,7 +445,12 @@ export interface ToasterCenterAgent extends AgentComponentShape<ToasterCenterAge
   readonly check: (step: AgentStepCallShape) => AgentStepCheckShape;
   /** As {@link ToasterAgent.run}: the controller and the center are read again before the step runs. */
   readonly run: (step: AgentStepCallShape, context: AgentRunContextShape) => AgentRunOutcomeShape | PromiseLike<AgentRunOutcomeShape>;
-  /** As {@link ToasterAgent.summon}. */
+  /**
+   * As {@link ToasterAgent.summon} for a toast. For a step on the center's records it opens the
+   * center instead: on the notification, with its group expanded, or for the group or the whole
+   * center; at once, or after the attention delay once the person stops using the Toaster. Without
+   * a mounted `NotificationCenter` it reaches nobody and says so in `note`.
+   */
   readonly summon: (step: AgentStepCallShape) => AgentSummonOutcomeShape;
   /** What each verb of the `toaster`, `notification`, `center`, `center-group` and `center-notification` records does, for an agent. */
   readonly verbs: AgentVerbsShape;
@@ -481,9 +486,9 @@ const VERBS: AgentVerbsShape = freeze({
     retry: 'No arguments. Starts the failed operation again; result "started".',
   }),
 });
-const CENTER_VERBS: ReadonlySet<string> = new Set(['open', 'close']);
-const GROUP_VERBS: ReadonlySet<string> = new Set(['expand', 'collapse']);
-const CENTER_NOTIFICATION_VERBS: ReadonlySet<string> = new Set(['dismiss', 'show', 'fill', 'cancel', 'retry']);
+const CENTER_VERBS: ReadonlySet<string> = new Set(['open', 'close', 'clear']);
+const GROUP_VERBS: ReadonlySet<string> = new Set(['expand', 'collapse', 'clear']);
+const CENTER_NOTIFICATION_VERBS: ReadonlySet<string> = new Set(['dismiss', 'show', 'press', 'fill', 'submit', 'cancel', 'retry']);
 // Clearing a group or the whole center is a person's step; an agent reads that where it would
 // try to get around it.
 const PERSON_CLEARS = "Clearing a group or the whole center is a person's step: dismissing its notifications one by one does not get around it.";
@@ -493,15 +498,19 @@ const CENTER_VERB_TEXTS: AgentVerbsShape = freeze({
   center: freeze({
     open: 'No arguments. Opens the notification center: every group opens collapsed, and toasts that go to the center leave the Toaster for it. Needs a mounted NotificationCenter; refused while the person is using the Toaster.',
     close: 'No arguments. Closes the notification center; refused while one of its forms holds text the person typed.',
+    clear: `No arguments. Closes every notification in the center, live toasts that go to it included. Needs a person: it runs only when the app approves it, otherwise the center opens for the person to clear it. If a notification comes or goes before it runs, nothing is cleared. Refused while one of its forms holds text the person typed. ${PERSON_CLEARS}`,
   }),
   'center-group': freeze({
     expand: `No arguments. Expands the group's stack in the open center, so each of its notifications shows; a group of one does not expand. ${PERSON_CLEARS}`,
     collapse: "No arguments. Collapses the group's stack in the open center back to its newest notification.",
+    clear: `No arguments. Closes every notification of the group, live toasts that go to it included; its record leaves the snapshot. Needs a person: it runs only when the app approves it, otherwise the center opens on the group for the person to clear it. If a notification joins or leaves the group before it runs, nothing is cleared. Refused while one of its forms holds text the person typed. ${PERSON_CLEARS}`,
   }),
   'center-notification': freeze({
     dismiss: `No arguments. Clears this notification from the center, as its close button does; its record leaves the snapshot. Refused when the person typed in its form. ${PERSON_CLEARS}`,
     show: "No arguments. Opens the center and expands this notification's group, without moving focus. Needs a mounted NotificationCenter; refused while the person is using the Toaster.",
+    press: 'No arguments. Runs the command action (action.kind "command") and waits for it: success closes the notification, result "pending" means it is still working. Under action.agent "confirm" it needs a person unless the app approves it: the center opens on this notification for them. Never under "deny". A link action has no verb: the bridge never opens it; its address is action.href.',
     fill: VERBS.notification!.fill!,
+    submit: 'No arguments. Sends the form action (action.kind "form") and waits for it: success closes the notification, result "pending" means it is still working. Under action.agent "confirm" it needs a person unless the app approves it: the center opens on this notification for them. Never under "deny". A refusal names the fields that were not accepted.',
     cancel: VERBS.notification!.cancel!,
     retry: VERBS.notification!.retry!,
   }),
@@ -549,6 +558,15 @@ const texts = {
   groupOfOne: (label: string) => `The group ${quote(label)} holds one notification, so it does not expand.`,
   centerTyping: 'The person is typing in a form in the notification center. Try again later.',
   personWrote: (field: string) => `The person typed in ${quote(field)}. Dismissing the notification would lose it.`,
+  personWroteIn: (title: string) => `The person typed in the form of ${quote(title)}. Clearing it would lose that.`,
+  centerOn: 'The notification center is open on it.',
+  centerOnLater: 'The notification center will open on it once they stop using the Toaster.',
+  groupOn: (label: string) => `The notification center is open on the group ${quote(label)}.`,
+  groupOnLater: (label: string) => `The notification center will open on the group ${quote(label)} once they stop using the Toaster.`,
+  centerShown: 'The notification center is open.',
+  centerLater: 'The notification center will open once they stop using the Toaster.',
+  noCenterShown: 'No notification center is on screen, so tell them what it does.',
+  noCenterToClear: 'No notification center is on screen, so tell them what to clear.',
 };
 
 /** A step as the adapter sees it right now: refused, or allowed under a class with a way to run it. */
@@ -558,8 +576,11 @@ type Plan =
     readonly available: true;
     readonly permission: AgentPermissionShape;
     readonly names?: AgentStepNamesShape;
-    /** The action object a press or a submit would run. */
-    readonly subject?: object;
+    /**
+     * What an approval is for: the action object a press or a submit would run, or the refs a
+     * clear would close. A step whose subject changed after its check is stale.
+     */
+    readonly subject?: unknown;
     readonly perform: (context: AgentRunContextShape) => AgentRunOutcomeShape | Promise<AgentRunOutcomeShape>;
   };
 
@@ -609,8 +630,18 @@ const outcome = (result: PortResult, done: AgentRunOutcomeShape, words: Readonly
  * the person is using the Toaster; `show` opens the center and expands the notification's group,
  * without moving focus. `close` is refused while a form in the center holds text the person typed,
  * and `dismiss` (as the card's close button, whatever action or operation runs) while its own form
- * does; `fill` never writes over the person's text. Clearing a group or the whole center is a
- * person's step, and `verbs` says that dismissing notifications one by one does not get around it.
+ * does; `fill` never writes over the person's text.
+ *
+ * The center's steps that need a person: `press` and `submit` on a `center-notification` follow the
+ * action's `agent` marker, as on a toast. `clear` on the center's record and on a group's record
+ * closes what the center lists there, live toasts that go to it included, for the reason `clear`,
+ * and always needs the app's approval (`confirm`); it is stale when a notification joined or left
+ * after its check, and refused while a form there holds text the person typed. A step that needs a
+ * person opens the center for them, without moving focus: on the notification, with its group
+ * expanded, for a press or a submit, and open for a clear; while they use the Toaster, after the
+ * same wait as the Island, and the newest request, for the Island or the center, wins. Without a
+ * mounted `NotificationCenter` nothing opens and `summon` says so. `verbs` says that dismissing
+ * notifications one by one does not get around clearing a group or the whole center.
  *
  * @throws TypeError for a controller that this copy of `@cloudlet/toast` did not create, and for a
  * `center` that is not the notification center of that controller.
@@ -730,7 +761,7 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     const { open } = state;
     const own: CenterEntry = centerTarget = freeze({
       ref: `${name}:center`, component: 'center' as const,
-      actions: freeze([...(!open && center.mounted ? ['open'] : []), ...(open ? ['close'] : [])]),
+      actions: freeze([...(!open && center.mounted ? ['open'] : []), ...(open ? ['close'] : []), ...(state.entries.length ? ['clear'] : [])]),
       open, mounted: center.mounted, count: state.entries.length, unseen: state.unseen,
     });
     const records: (CenterEntry | CenterGroupEntry | CenterNotificationEntry)[] = [own];
@@ -756,8 +787,8 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
 
   const groupEntry = (group: NotificationCenterGroup<Slot>, key: string, center: CenterReading<Slot>): CenterGroupEntry => freeze({
     ref: groupRefOf(key), component: 'center-group' as const,
-    // In the open center only: opening collapses every group.
-    actions: freeze(!center.snapshot.open ? [] : group.expanded ? ['collapse'] : group.entries.length > 1 ? ['expand'] : []),
+    // Expanding and collapsing in the open center only: opening collapses every group.
+    actions: freeze([...(!center.snapshot.open ? [] : group.expanded ? ['collapse'] : group.entries.length > 1 ? ['expand'] : []), 'clear']),
     label: key, count: group.entries.length,
     unseen: group.entries.filter((entry) => center.unseen.has(entry.handle)).length,
     expanded: group.expanded,
@@ -805,11 +836,11 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
         break;
       case 'press': {
         const command = item.content.action;
-        return command?.kind === 'command' ? pressPlan(item, command) : NOT_AVAILABLE;
+        return command?.kind === 'command' ? pressPlan(item, command, port.press) : NOT_AVAILABLE;
       }
       case 'submit': {
         const form = item.content.action;
-        return form?.kind === 'form' ? pressPlan(item, form) : NOT_AVAILABLE;
+        return form?.kind === 'form' ? pressPlan(item, form, port.press) : NOT_AVAILABLE;
       }
       case 'cancel':
       case 'retry': {
@@ -857,6 +888,7 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     if (step.args.length) return refuse(texts.noArguments(step));
     if (action === 'open' && !center.mounted) return refuse(texts.noCenter(action));
     if (!entry.actions.includes(action)) return NOT_AVAILABLE;
+    if (action === 'clear') return clearPlan(center, center.snapshot.entries, () => outcome(steps.clear(null), DONE));
     // A person busy with the Toaster is not interrupted; one typing in the center is not shut out.
     if (action === 'open' && source!.busy) return refuse(texts.busy);
     if (action === 'close' && typing(center)) return refuse(texts.centerTyping);
@@ -874,6 +906,10 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     const { action } = step;
     if (!GROUP_VERBS.has(action)) return NOT_AVAILABLE;
     if (step.args.length) return refuse(texts.noArguments(step));
+    if (action === 'clear') {
+      const group = center.snapshot.groups.find((item) => item.key === key);
+      return clearPlan(center, group?.entries ?? EMPTY, () => outcome(steps.clear(key), GONE));
+    }
     if (!center.snapshot.open) return refuse(texts.centerClosed(action));
     if (action === 'expand' && entry.count < 2) return refuse(texts.groupOfOne(entry.label));
     if (!entry.actions.includes(action)) return NOT_AVAILABLE;
@@ -889,6 +925,10 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     if (action === 'fill') return fillPlan(step, item, form, steps.fill);
     if (step.args.length) return refuse(texts.noArguments(step));
     if (action === 'show' && !center.mounted) return refuse(texts.noCenter(action));
+    if (action === 'press' || action === 'submit') {
+      const own = item.content.action;
+      return own?.kind === (action === 'press' ? 'command' : 'form') ? pressPlan(item, own as CommandAction | FormAction, steps.press) : NOT_AVAILABLE;
+    }
     if (action === 'cancel' || action === 'retry') {
       const refusal = operationRefusal(action, item.operation);
       if (refusal) return refusal;
@@ -908,6 +948,17 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
       case 'cancel': return allowed(() => cancelled(steps.cancel(handle)));
       default: return allowed(() => retried(steps.retry(handle)));
     }
+  };
+
+  /**
+   * Clearing a group or the whole center: a person's step the app may approve. The approval is for
+   * the notifications the check saw, so their refs are its subject; never over what the person typed.
+   */
+  const clearPlan = (center: CenterReading<Slot>, closing: readonly NotificationCenterEntry<Slot>[], perform: () => AgentRunOutcomeShape): Plan => {
+    for (const item of closing) {
+      if ([...(center.forms.get(item.handle)?.authors.values() ?? [])].includes('user')) return refuse(texts.personWroteIn(item.content.title));
+    }
+    return freeze({ available: true, permission: 'confirm', subject: closing.map((item) => refOf(item.handle)).join(' '), perform });
   };
 
   /** The open Island shows a notification whose form holds a draft. */
@@ -940,7 +991,7 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
   };
 
   /** A command's press or a form's submit: both follow the action's marker and wait for its run. */
-  const pressPlan = (item: NotificationSnapshot<Slot>, action: CommandAction | FormAction): Plan => {
+  const pressPlan = (item: ActionSource<Slot> & { readonly handle: NotificationHandle }, action: CommandAction | FormAction, press: ToasterPort<Slot>['press']): Plan => {
     const { label } = action;
     const permission = action.agent ?? 'confirm';
     const names = freeze({ target: label, within: item.content.title });
@@ -949,7 +1000,7 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
     return freeze({
       available: true, permission, names, subject: action,
       async perform({ signal, approved }: AgentRunContextShape): Promise<AgentRunOutcomeShape> {
-        const started = port.press(item.handle, approved, signal);
+        const started = press(item.handle, approved, signal);
         if (!(started instanceof Promise)) {
           return started.reason === 'stale' ? STALE : outcome(started, DONE, { 'already-pending': texts.running(label) });
         }
@@ -965,7 +1016,7 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
 
   // What a checked press or submit would have run, by step object: the bridge approves a step by
   // its ref and verb, so the action it named to the app or the person is held here until it runs.
-  const checked = new WeakMap<AgentStepCallShape, object>();
+  const checked = new WeakMap<AgentStepCallShape, unknown>();
 
   const check = (step: AgentStepCallShape): AgentStepCheckShape => {
     const verdict = plan(step);
@@ -989,6 +1040,22 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
   // attention queue, so a person busy with the Toaster is not interrupted.
   const summon = (step: AgentStepCallShape): AgentSummonOutcomeShape => {
     snapshot();
+    const steps = port.center;
+    if (steps) {
+      // The center opens for the person: on a notification that has left the Toaster for it (its
+      // group expanded), or for a step on a group or the whole center.
+      const listed = centerTargets.get(step.ref);
+      const group = groupTargets.get(step.ref);
+      if (listed || group || step.ref === centerTarget?.ref) {
+        const result = steps.summon(listed ? listed.item.handle : null);
+        if (result.status === 'rejected') return result.reason === 'no-panel' ? freeze({ reached: false, note: listed ? texts.noCenterShown : texts.noCenterToClear }) : false;
+        const later = result.status === 'waiting';
+        const note = listed ? later ? texts.centerOnLater : texts.centerOn
+          : group ? later ? texts.groupOnLater(group.entry.label) : texts.groupOn(group.entry.label)
+            : later ? texts.centerLater : texts.centerShown;
+        return freeze({ reached: true, note });
+      }
+    }
     const target = targets.get(step.ref);
     if (!target) return false;
     const result = port.summon(target.item.handle);
@@ -1277,12 +1344,18 @@ function centerNotification<Slot>(entry: NotificationCenterEntry<Slot>, ref: str
   const description = content.description;
   const progress = content.progress;
   const operation = entry.operation;
+  const action = actionEntry(entry, center.forms.get(entry.handle));
+  // As on a toast: `deny` stops pressing and submitting only.
+  const ready = entry.action.status !== 'pending';
+  const may = ready && action?.agent !== 'deny';
   return freeze({
     ref, component: 'center-notification' as const,
     actions: freeze([
       'dismiss',
       ...(!shown && center.mounted ? ['show'] : []),
-      ...(content.action?.kind === 'form' && entry.action.status !== 'pending' ? ['fill'] : []),
+      ...(action?.kind === 'command' && may ? ['press'] : []),
+      ...(action?.kind === 'form' && ready ? ['fill'] : []),
+      ...(action?.kind === 'form' && may ? ['submit'] : []),
       ...(operation?.canCancel ? ['cancel'] : []),
       ...(operation?.canRetry ? ['retry'] : []),
     ]),
@@ -1301,7 +1374,7 @@ function centerNotification<Slot>(entry: NotificationCenterEntry<Slot>, ref: str
       status: operation.status, attempt: operation.attempt, canCancel: operation.canCancel,
       canRetry: operation.canRetry, cancelRequested: operation.cancelRequested,
     }) : null,
-    action: actionEntry(entry, center.forms.get(entry.handle)),
+    action,
     time: place.time,
     unseen: place.unseen,
     group: place.group,

@@ -238,6 +238,7 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       setOpen: (next, by) => setOpen(next, by),
       setExpanded: (key, value, by) => setExpanded(key, value, by),
       reveal: (handle, by) => reveal(handle, by),
+      clear: (key, by) => key === null ? clear('clear', by) : clearGroup(key, 'clear', by),
     }),
   });
   // Panels of `NotificationCenter` mounted now; each one counts until it unmounts.
@@ -463,6 +464,19 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     try { return k.admitToCenter(valid, by); } finally { stamp = undefined; returning = undefined; }
   }
 
+  /** Closes what the center lists of the group with this key, live toasts that go to it included. */
+  function clearGroup(key: string, reason: CloseReason, by: ChangeSource): ClearResult {
+    if (k.disposed) return reject('disposed');
+    const group = getSnapshot().groups.find((item) => item.key === key);
+    const closing: RecordState<Slot>[] = [];
+    for (const { handle } of group?.entries ?? []) {
+      const record = k.centerRecords.get(handle.id) ?? k.records.get(handle.id);
+      if (record?.handle === handle && listed(record)) closing.push(record);
+    }
+    if (closing.length) k.mutate((deliveries) => { for (const record of closing) k.remove(record, reason, deliveries, by); });
+    return { status: 'cleared', count: closing.length };
+  }
+
   function clear(reason: CloseReason, by: ChangeSource): ClearResult {
     if (k.disposed) return reject('disposed');
     dropStored();
@@ -572,14 +586,7 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     },
     clearGroup(key: string): ClearResult {
       if (k.disposed) return reject('disposed');
-      const group = typeof key === 'string' ? getSnapshot().groups.find((item) => item.key === key) : undefined;
-      const closing: RecordState<Slot>[] = [];
-      for (const { handle } of group?.entries ?? []) {
-        const record = k.centerRecords.get(handle.id) ?? k.records.get(handle.id);
-        if (record?.handle === handle && listed(record)) closing.push(record);
-      }
-      if (closing.length) k.mutate((deliveries) => { for (const record of closing) k.remove(record, 'clear-button', deliveries, 'user'); });
-      return { status: 'cleared', count: closing.length };
+      return typeof key === 'string' ? clearGroup(key, 'clear-button', 'user') : { status: 'cleared', count: 0 };
     },
     clearAll: () => clear('clear-button', 'user'),
     mountPanel() {

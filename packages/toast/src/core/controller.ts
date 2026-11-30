@@ -79,6 +79,16 @@ export interface AttentionCandidate<Slot> {
   waiting: boolean;
 }
 
+/** What an agent asked the person to look at: the Island on a record, or the notification center. */
+interface AgentRequest<Slot> {
+  /** The record it is about; null for the center itself or one of its groups. */
+  readonly record: RecordState<Slot> | null;
+  /** Brings the center in front of the person; null for a request of the Island. */
+  readonly bring: (() => MutationResult) | null;
+  due: number;
+  waiting: boolean;
+}
+
 /** One committed change as it was when it was made. */
 export interface Announcement<Slot> {
   /** What the commit queued, events and callbacks alike. */
@@ -184,6 +194,12 @@ export interface CenterReader<Slot> {
   readonly setExpanded: (key: string, value: boolean, by: ChangeSource) => MutationResult;
   /** Opens the center and expands the entry's group, in one commit on behalf of `by`; never moves focus. */
   readonly reveal: (handle: NotificationHandle, by: ChangeSource) => MutationResult;
+  /**
+   * Closes, for the reason `clear` and on behalf of `by`, what the center lists of the group with
+   * this key, live toasts that go to it included; with null, everything the center lists, as its
+   * own `clear()` does.
+   */
+  readonly clear: (key: string | null, by: ChangeSource) => ClearResult;
 }
 
 export const ATTENTION_DELAY = 600;
@@ -265,6 +281,14 @@ export interface ControllerKernel<Slot> {
    * delay once they stop interacting. Callers check that a host is attached.
    */
   readonly summon: (record: RecordState<Slot>) => 'shown' | 'waiting' | 'unchanged';
+  /**
+   * The same request for the notification center: `bring` opens it (on `record`, when there is
+   * one) at once, or after the attention delay once the person stops interacting with the Toaster.
+   * It takes the place of a pending request of the Island and the other way round, and it is dropped
+   * when `record` closes or no panel of the center is mounted any more. Callers check that a panel
+   * is mounted.
+   */
+  readonly summonCenter: (record: RecordState<Slot> | null, bring: () => MutationResult) => 'shown' | 'waiting' | 'unchanged';
   focusRequest: FocusRequest | null;
   focused: NotificationHandle | null;
   overflowAnnounced: number;
@@ -361,7 +385,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
   let attentionEpoch = 0;
   // A record an agent asked the person to look at while they were busy. It is kept apart from the
   // auto-open candidate, so neither replaces the other, and it goes first.
-  let summoned: AttentionCandidate<Slot> | null = null;
+  let summoned: AgentRequest<Slot> | null = null;
   let cancelSummon: Unsubscribe | null = null;
   let summonEpoch = 0;
   let overflow = 0;
@@ -682,20 +706,33 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     }
     // A busy person is never interrupted: the request waits for the end of the interaction.
     if (interacting()) {
-      summoned = { record, due: 0, waiting: true };
+      summoned = { record, bring: null, due: 0, waiting: true };
       return 'waiting';
     }
     // Only an agent asks for a person; without its step the Island would not have opened.
     mutate(() => reach(record, 'agent'));
     return 'shown';
   }
+  function summonCenter(record: RecordState<Slot> | null, bring: () => MutationResult): 'shown' | 'waiting' | 'unchanged' {
+    const replaced = summoned !== null;
+    summoned = null;
+    stopSummon();
+    // The same wait as the Island's: a person busy with the Toaster is not interrupted.
+    if (interacting()) {
+      summoned = { record, bring, due: 0, waiting: true };
+      return 'waiting';
+    }
+    if (bring().status === 'applied') return 'shown';
+    if (replaced) armAttention(clock.now());
+    return 'unchanged';
+  }
   /** The attention automaton's waiting rule, for an agent's request. */
   function armSummon(now: number): void {
     stopSummon();
     const request = summoned;
     if (!request) return;
-    // Without a host nobody can see the record any more: the request is dropped.
-    if (disposed || lease === null) { summoned = null; return; }
+    // Without a host, or a panel for the center, nobody can see it any more: the request is dropped.
+    if (disposed || (request.bring ? !center?.reader.mounted() : lease === null)) { summoned = null; return; }
     if (request.waiting) {
       if (interacting()) return;
       request.waiting = false;
@@ -709,8 +746,9 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       cancelSummon = null;
       if (interacting()) { request.waiting = true; return; }
       summoned = null;
-      if (island?.current === request.record) armAttention(at);
-      else mutate(() => reach(request.record, 'agent'));
+      if (request.bring) { if (request.bring().status !== 'applied') armAttention(at); }
+      else if (island?.current === request.record) armAttention(at);
+      else mutate(() => reach(request.record!, 'agent'));
     });
   }
   const autoDismissing = (host: boolean | undefined) => (host ?? options.autoDismiss) !== false;
@@ -757,8 +795,10 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     if (excess) remove(excess, 'clear', deliveries, 'system');
   }
   function remove(record: RecordState<Slot>, reason: CloseReason, deliveries: Delivery[], source: ChangeSource): void {
-    if (centerRecords.get(record.handle.id) === record) centerRecords.delete(record.handle.id);
-    else leave(record, source);
+    if (centerRecords.get(record.handle.id) === record) {
+      centerRecords.delete(record.handle.id);
+      if (summoned?.record === record) summoned = null;
+    } else leave(record, source);
     if (record.operation) deliveries.push(record.operation.detach());
     deliveries.push({ type: 'closed', source, handle: record.handle, reason });
     if (record.onClose) {
@@ -1223,7 +1263,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     get focusRequest() { return focusRequest; }, set focusRequest(value) { focusRequest = value; },
     get focused() { return focused; }, set focused(value) { focused = value; },
     get overflowAnnounced() { return overflowAnnounced; }, set overflowAnnounced(value) { overflowAnnounced = value; },
-    interacting, dirty, reach, summon,
+    interacting, dirty, reach, summon, summonCenter,
     token, diagnostic, failure, mutate, commit, settle, assign, newest, formOf, handleError, withRecord,
     autoDismissing, setHostAutoDismiss, dismiss, holds, close, toCenter, remove,
     admitToCenter: (spec, source) => insert(spec, undefined, true, source), acknowledgeOverflow, clear,

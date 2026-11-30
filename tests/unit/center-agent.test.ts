@@ -118,7 +118,7 @@ describe('toasterAgent with a notification center', () => {
     t.add('Build 3');
     const group = t.find('center-group', 'Build') as CenterGroupEntry;
     expect(group).toEqual({
-      ref: 'toaster:group:1', component: 'center-group', actions: [], label: 'Build', count: 3, unseen: 1, expanded: false,
+      ref: 'toaster:group:1', component: 'center-group', actions: ['clear'], label: 'Build', count: 3, unseen: 1, expanded: false,
       entries: [t.find('center-notification', 'Build 3').ref, t.find('center-notification', 'Build 2').ref, t.find('center-notification', 'Build 1').ref],
     });
     // A key `groupBy` gives a group of one is still a group; it is never expanded.
@@ -138,7 +138,7 @@ describe('toasterAgent with a notification center', () => {
     });
     t.add('Shared', { description: { kind: 'rich', content: { type: 'b' }, announcement: 'Shared with Anna' } });
     expect(t.find('center-notification', 'Deploy failed')).toEqual({
-      ref: 'toaster:2', component: 'center-notification', actions: ['dismiss'],
+      ref: 'toaster:2', component: 'center-notification', actions: ['dismiss', 'press'],
       label: 'Deploy failed', text: 'More', kind: 'error', priority: 'high', occurrences: 1,
       progress: { kind: 'determinate', value: 0.25, label: 'Quarter' }, draft: false, operation: null,
       action: { kind: 'command', label: 'Retry', status: 'idle', message: null, agent: 'allow' },
