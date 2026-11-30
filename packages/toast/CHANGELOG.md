@@ -161,14 +161,14 @@
 - The notification center's stacks move. Expanding a group spreads its cards out of the stack to
   their places in the list, and collapsing gathers them back, each card from where it looks (an
   edge lower and narrower) on a spring that a click mid-way turns from its place and speed; the
-  cards behind the edges are in the document now, inert and hidden, and fade in and out as they
+  cards behind the edges stay in the document, inert and hidden, and fade in and out as they
   come and go, an edge's content shows with a blur, the cards below the group move on the reflow,
   and the heading row and the button under the stack swap with a blur. While the cards still spread
   out, a click on them (not on a control) collapses the group again. A notification arriving in a
   collapsed stack grows in on top as the old top card sinks into the first edge; a cleared group or
   center leaves as inert copies all at once, edges included, while the rest moves up and "No
   notifications" fades in. Under reduced motion the cards take their places at once and only
-  opacity changes. The motion constant `stack` gains `expand` and `collapse` (448, critically
+  opacity changes. The motion constant `stack` also holds `expand` and `collapse` (448, critically
   damped), `reveal` (160 ms), `blur` (4 px) and `cascade` (0), all taken by `motion.overrides`,
   springs partially.
 
