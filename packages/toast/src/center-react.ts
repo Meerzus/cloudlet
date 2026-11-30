@@ -23,7 +23,6 @@ export interface NotificationCenterLabels {
   readonly time: (time: number, now: number) => string;
   readonly retry: CloudletLabels['retry'];
   readonly cancel: CloudletLabels['cancel'];
-  readonly cancellationRequested: CloudletLabels['cancellationRequested'];
 }
 
 /** Styling hooks of the notification center; see `NotificationCenterProps.classNames`. */

@@ -68,8 +68,8 @@
   the person; its time ("now", "2m", "1h", "3d", then a date) gives way to a clear button on hover
   and while focus is in the card, and that button closes the notification with `close-button` from
   `user`. A link in a card leaves the notification in the center. Props: `center`, `side`, `theme`,
-  `dir`, `labels` (`title`, `close`, `clear`, `empty`, `kind`, `time`, `retry`, `cancel`,
-  `cancellationRequested`) and `classNames` by part. The column is `--cloudlet-center-width` wide
+  `dir`, `labels` (`title`, `close`, `clear`, `empty`, `kind`, `time`, `retry`, `cancel`) and
+  `classNames` by part. The column is `--cloudlet-center-width` wide
   (392px, never more than the viewport less 12px); the panel's root carries `.cloudlet-host`, so the
   Toaster's tokens and themes style it too. The server and the first client render draw no panel,
   even for an open center. Opening and closing are instant for now.

@@ -189,7 +189,7 @@ export function SlidePreview({ notification, labels, part }: { notification: Car
         {content.action?.kind === 'command' && lookalike(content.action.label, true)}
         {content.action?.kind === 'link' && <a className={`${action} cloudlet-primary`}>{content.action.label}</a>}
         {retryable(operation) && lookalike(labels.retry)}
-        {operation?.canCancel && lookalike(operation.cancelRequested ? labels.cancellationRequested : labels.cancel)}
+        {operation?.canCancel && lookalike(labels.cancel)}
       </div>
       {notification.action.status === 'failed' && <p className="cloudlet-action-error">{notification.action.message}</p>}
     </div>
@@ -199,7 +199,7 @@ export function SlidePreview({ notification, labels, part }: { notification: Car
 /** Island slide body: description, progress, actions and the action error. */
 export function Body({ notification, form, actions, labels, navigate, slot, part, titleId }: {
   notification: CardNotification; form: FormDraft | undefined; actions: CardActions;
-  labels: Pick<CloudletLabels, 'retry' | 'cancel' | 'cancellationRequested'>; navigate: (handle: NotificationHandle) => void; slot: (value: ReactNode) => ReactNode; part: PartClass<CardPart>; titleId: string;
+  labels: Pick<CloudletLabels, 'retry' | 'cancel'>; navigate: (handle: NotificationHandle) => void; slot: (value: ReactNode) => ReactNode; part: PartClass<CardPart>; titleId: string;
 }) {
   const { handle, content, operation, action, kind } = notification;
   // The primary action is tinted with the status; retry and cancel stay neutral.
@@ -228,9 +228,8 @@ export function Body({ notification, form, actions, labels, navigate, slot, part
         onClick={event => activateLink(event.nativeEvent)}
         onAuxClick={event => { if (event.button === 1) activateLink(event.nativeEvent); }}>{command.label}</a>}
       {retryable(operation) && control('retry', labels.retry, () => actions.retryOperation(handle, operation.token), { className: neutral })}
-      {operation?.canCancel && control('cancel', operation.cancelRequested ? labels.cancellationRequested : labels.cancel, () => {
-        if (!operation.cancelRequested) actions.cancelOperation(handle, operation.token);
-      }, { className: neutral, 'aria-disabled': operation.cancelRequested })}
+      {/* `canCancel` turns false once cancellation is requested: the button leaves and the title says so. */}
+      {operation?.canCancel && control('cancel', labels.cancel, () => actions.cancelOperation(handle, operation.token), { className: neutral })}
     </div>
     {action.status === 'failed' && <p id={`${id}-action-error`} className="cloudlet-action-error">{action.message}</p>}
   </div>;

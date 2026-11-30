@@ -70,7 +70,7 @@ const relative = (lang: string) => (time: number, now: number) => {
 export const defaultCenterLabels: NotificationCenterLabels = {
   title: 'Notifications', close: 'Close notifications', clear: 'Clear notification', empty: 'No notifications',
   kind: kind => kinds[kind] ?? '', time: relative(''),
-  retry: toasterLabels.retry, cancel: toasterLabels.cancel, cancellationRequested: toasterLabels.cancellationRequested,
+  retry: toasterLabels.retry, cancel: toasterLabels.cancel,
 };
 
 // The hook and the panel meet through the center: the panel's id for `aria-controls`, and the
