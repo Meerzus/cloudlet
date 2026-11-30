@@ -262,6 +262,33 @@ describe('revive', () => {
     expect(t.diagnostics).toMatchObject([{ code: 'callback-error', source: 'center.revive', error: failure }]);
   });
 
+  it('stores an entry taken as stored the way it came back, keeping data, so a later revive by data still restores it', async () => {
+    const s = spyStorage();
+    s.put([{ id: 'a', time: NOW, action: { kind: 'command', label: 'Undo' }, data: { button: 'undo' } },
+      { id: 'b', time: NOW - 1, description: 'Bold text', rich: true, data: { rich: 'b' } }]);
+    const broken = connected({ key: KEY, storage: s.storage, revive: () => { throw new Error('Not deployed yet'); } });
+    await flush();
+    expect(broken.reports()).toEqual(['callback-error:center.revive']);
+    // Written again at once as shown: no command, the rich content as text; the data stays.
+    expect(s.stored()!.entries).toEqual([
+      expect.objectContaining({ id: 'a', rich: false, data: { button: 'undo' } }),
+      expect.objectContaining({ id: 'b', description: 'Bold text', rich: false, data: { rich: 'b' } }),
+    ]);
+    expect(s.stored()!.entries[0]).not.toHaveProperty('action');
+
+    const run = vi.fn();
+    const fixed = connected({ key: KEY, storage: s.storage, revive: (stored) => {
+      const data = stored.data as { readonly button?: string; readonly rich?: string };
+      if (data.button === 'undo') return { action: { kind: 'command', label: 'Undo', run } };
+      if (data.rich) return { description: { kind: 'rich', content: { node: data.rich }, announcement: stored.description! } };
+      return undefined;
+    } });
+    await flush();
+    expect(fixed.entry('a')!.content.action).toMatchObject({ kind: 'command', label: 'Undo' });
+    expect(fixed.entry('b')!.content.description).toEqual({ kind: 'rich', content: { node: 'b' }, announcement: 'Bold text' });
+    expect(fixed.reports()).toEqual([]);
+  });
+
   it('takes an entry as stored when what it returns is not content, and says so once', async () => {
     const s = spyStorage();
     s.put([{ id: 'a', time: NOW, description: 'Kept' }, { id: 'b', time: NOW - 1 }, { id: 'c', time: NOW - 2 }, { id: 'd', time: NOW - 3 }]);

@@ -15,7 +15,8 @@
   entries back the way `add` admits one, with their id, time, group and unseen mark; the app's
   `revive(stored)` gives each back what the storage could not keep (a command, a form, rich content,
   an icon), returns `null` to drop it, or nothing to take it as stored (a link works, a command or a
-  form is gone, rich content shows its announcement). A notification already shown with the same
+  form is gone, rich content shows its announcement; it is stored again that way, its `data` kept
+  for a later `revive`). A notification already shown with the same
   id of the app wins over the stored one; text that is not a stored document leaves the center
   empty with one `invalid-input` diagnostic from `center.persist`, and a `revive` that throws or
   gives invalid content reports one diagnostic from `center.revive`. Nothing is written until the

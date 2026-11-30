@@ -171,6 +171,12 @@ export interface NotificationCenterPersist<Slot = never> {
    * entry. A form comes back with its fields' default values. If it throws, the entry comes back as
    * stored and the center reports one `callback-error` diagnostic from `center.revive`; a result
    * that is not valid content does the same with one `invalid-input` diagnostic from `center.revive`.
+   *
+   * The center stores what it shows: an entry that came back without its command, form or rich
+   * content (no `revive`, or one that threw or gave nothing for it) is written again that way as
+   * soon as the entries are back, with no `action` of that kind and `rich: false`. Its `data` is
+   * kept, so recognise an entry by its `data` rather than by `action` or `rich`, and a later
+   * `revive` can still give the entry everything back.
    */
   readonly revive?: (stored: NotificationCenterStoredEntry) => NotificationCenterRevived<Slot> | null | undefined;
 }
