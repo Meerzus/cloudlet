@@ -589,6 +589,7 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       return typeof key === 'string' ? clearGroup(key, 'clear-button', 'user') : { status: 'cleared', count: 0 };
     },
     clearAll: () => clear('clear-button', 'user'),
+    openedBy: () => openedBy,
     mountPanel() {
       // The mark changes only on the first panel and after the last one, each in a commit of its
       // own without events, so a reader of the core sees it as a change.

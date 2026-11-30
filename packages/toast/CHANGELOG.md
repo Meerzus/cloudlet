@@ -170,7 +170,7 @@
   button or on the page's body, and no other Escape handler hears it; Escape in a field of the page
   or during an IME composition is left alone. A primary press anywhere outside the panel and the
   hook's button closes it too, and the press goes on to the page, so the page under the center stays
-  live. Opening moves focus to the panel's heading; closing from inside the panel (or with focus on
+  live. Opening moves focus to the panel's heading (unless an agent opened it); closing from inside the panel (or with focus on
   the body) moves it back to the hook's button, or without one to what had focus before the panel
   opened, if a person can still reach it. A card cleared while focus is in it hands focus to the
   card that followed it, else to the heading. A notification that arrives while the center is open

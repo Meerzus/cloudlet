@@ -1029,7 +1029,7 @@ function inertCopy(copy: HTMLElement) {
 
 /**
  * Escape, a press outside and focus in and out of the panel while it is open. Focus goes to the
- * heading at each opening and, when the center closes while focus is inside the panel or on the
+ * heading at each opening (unless an agent opened it) and, when the center closes while focus is inside the panel or on the
  * body, back to the hook's button or else to what had focus before it opened, if a person can
  * reach it. A closing panel (its drawer still leaving) hears nothing.
  */
@@ -1042,7 +1042,8 @@ function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, 
     const view = doc.defaultView!;
     const active = doc.activeElement;
     const previous = active instanceof view.HTMLElement && active !== doc.body && !root.contains(active) ? active : null;
-    headingRef.current?.focus({ preventScroll: true });
+    // An agent opens the center for the person to look, not to take their focus from where it is.
+    if (actions.openedBy() !== 'agent') headingRef.current?.focus({ preventScroll: true });
     const owned = (target: EventTarget | null) => {
       const trigger = centerTrigger(center);
       return target instanceof view.Node && (root.contains(target) || !!trigger?.contains(target));

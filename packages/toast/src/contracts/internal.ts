@@ -1,6 +1,6 @@
 /** Package-private contracts; never exported from the package entrypoint. */
 import type { ClearResult, CloudletController, ControllerOptions, FocusTarget, MutationResult } from './controller.js';
-import type { Diagnostic, SemanticEvent } from './events.js';
+import type { ChangeSource, Diagnostic, SemanticEvent } from './events.js';
 import type { ActionAttemptToken, HandleRejection, NotificationHandle, OperationAttemptToken, Unsubscribe } from './identity.js';
 import type { CloseReason } from './notifications.js';
 import type { CancellationSignal } from './operations.js';
@@ -224,6 +224,11 @@ export interface CenterPort extends CardActions {
   readonly dismiss: (handle: NotificationHandle, reason: CenterCloseReason) => MutationResult;
   /** Opens or closes the center as the person. */
   readonly setOpen: (open: boolean) => MutationResult;
+  /**
+   * Who opened or closed the center last; null before the first time. The panel moves focus to its
+   * heading when it opens, except when an agent opened it: an agent never moves the person's focus.
+   */
+  readonly openedBy: () => ChangeSource | null;
   /**
    * Expands or collapses a group of the snapshot as the person: one commit without events, the
    * snapshot's `expanded` changed. A key no group of two entries or more has is `stale-handle` (the
