@@ -3,8 +3,10 @@ import type { CloudletController } from './contracts/controller.js';
 import type { CancellationSignal } from './contracts/operations.js';
 import { createNotificationCenter as connect } from './core/center.js';
 
-// The notification center's entry. It carries no React and no client directive; the root entry
-// never imports it, so an app without a center does not load its code.
+// The notification center's entry. It carries no client directive itself: the panel and the hook
+// come through the client facade `center-react.ts`, as the root's React exports come through
+// `react.ts`, so `createNotificationCenter` still connects and reads on the server. The root entry
+// never imports this one, so an app without a center does not load its code.
 
 export type {
   NotificationCenterController,
@@ -12,6 +14,16 @@ export type {
   NotificationCenterSnapshot,
   NotificationCenterSpec,
 } from './contracts/center.js';
+export { NotificationCenter, useNotificationCenter } from './center-react.js';
+export type {
+  NotificationCenterComponent,
+  NotificationCenterLabels,
+  NotificationCenterPart,
+  NotificationCenterProps,
+  NotificationCenterTriggerProps,
+  UseNotificationCenter,
+  UseNotificationCenterResult,
+} from './center-react.js';
 
 /**
  * Connects the notification center to a controller. Connect it right after creating the controller:

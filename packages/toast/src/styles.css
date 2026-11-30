@@ -10,6 +10,8 @@
   --cloudlet-tail-scale: .9;
   --cloudlet-control-min-size: 44px;
   --cloudlet-viewport-gutter: 16px;
+  /* The notification center's column; it never takes more than the viewport less 12px. */
+  --cloudlet-center-width: 392px;
   --cloudlet-font-family: system-ui, sans-serif;
   --cloudlet-font-size: .875rem;
   /* Light theme; the dark values follow `data-theme` below. Border and neutral controls derive from the foreground. */
@@ -260,6 +262,65 @@
 .cloudlet-host[data-align="left"] .cloudlet-stack { margin-right: auto; }
 .cloudlet-host[data-align="right"] .cloudlet-stack { margin-left: auto; }
 @media (min-width: 48rem) { .cloudlet-host[data-position="auto"] { top: calc(var(--cloudlet-viewport-top, 0px) + var(--cloudlet-top)); bottom: auto; } }
+/*
+ * The notification center: a column of cards at the left or right edge (`data-side`, physical, also
+ * in RTL). Its root carries `.cloudlet-host` for the tokens, the reset, the themes and the card
+ * parts, and `.cloudlet-center` for its own place. The column catches the pointer, gaps between cards
+ * included; the tone under it does not.
+ */
+.cloudlet-host.cloudlet-center {
+  top: 0; bottom: 0; left: auto; right: 0; width: min(var(--cloudlet-center-width), 100vw - 12px);
+  max-width: none; max-height: none; margin: 0;
+}
+.cloudlet-host.cloudlet-center[data-side="left"] { left: 0; right: auto; }
+.cloudlet-center .cloudlet-center-tone {
+  position: absolute; top: 0; bottom: 0; right: 0; width: min(calc(100% + 220px), 100vw); pointer-events: none;
+  background: linear-gradient(to left, color-mix(in oklab, var(--cloudlet-background) 45%, transparent), transparent);
+}
+.cloudlet-center[data-side="left"] .cloudlet-center-tone { right: auto; left: 0; background: linear-gradient(to right, color-mix(in oklab, var(--cloudlet-background) 45%, transparent), transparent); }
+.cloudlet-center .cloudlet-center-column {
+  position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; pointer-events: auto;
+  padding-top: var(--cloudlet-safe-top);
+}
+.cloudlet-center[data-side="right"] .cloudlet-center-column { padding-right: var(--cloudlet-safe-right); }
+.cloudlet-center[data-side="left"] .cloudlet-center-column { padding-left: var(--cloudlet-safe-left); }
+.cloudlet-center .cloudlet-center-header { display: flex; align-items: center; gap: 8px; flex: none; padding-block: 16px 8px; padding-inline: 26px 18px; }
+.cloudlet-center .cloudlet-center-heading { flex: 1; min-width: 0; font-size: .9375rem; font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
+.cloudlet-center .cloudlet-center-heading:focus { outline: none; }
+.cloudlet-center .cloudlet-center-heading:focus-visible { outline: 2px solid var(--cloudlet-focus); outline-offset: 2px; border-radius: 4px; }
+.cloudlet-host.cloudlet-center .cloudlet-close { position: relative; top: auto; inset-inline-end: auto; flex: none; }
+.cloudlet-center .cloudlet-center-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: clip; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
+  padding-block: 4px calc(12px + var(--cloudlet-safe-bottom)); padding-inline: 12px;
+}
+.cloudlet-center .cloudlet-center-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.cloudlet-center .cloudlet-center-empty { padding: 28px 16px; text-align: center; color: var(--cloudlet-muted); }
+/* A card is the Island's card: the same parts, a CSS surface in place of the morphing SVG. */
+.cloudlet-center .cloudlet-card {
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere;
+  border: 1px solid var(--cloudlet-border); border-radius: var(--cloudlet-island-radius);
+  background: var(--cloudlet-background); box-shadow: var(--cloudlet-shadow);
+}
+.cloudlet-center .cloudlet-card-head { display: flex; align-items: flex-start; min-width: 0; }
+.cloudlet-center .cloudlet-card .cloudlet-heading { padding-block: 10px 6px; padding-inline: 14px 8px; }
+.cloudlet-center .cloudlet-card .cloudlet-title {
+  margin: 0; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
+.cloudlet-host.cloudlet-center .cloudlet-body { max-height: none; overflow: visible; touch-action: pan-y; }
+/* The time, and the clear button in its place on hover and while focus is in the card. */
+.cloudlet-center .cloudlet-when { position: relative; display: grid; place-items: center; flex: none; min-width: 32px; height: 32px; margin-block-start: 8px; margin-inline-end: 8px; }
+.cloudlet-center .cloudlet-when > * { grid-area: 1 / 1; }
+.cloudlet-center .cloudlet-time { color: var(--cloudlet-muted); font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cloudlet-center .cloudlet-card-clear { opacity: 0; }
+.cloudlet-center .cloudlet-card:focus-within .cloudlet-card-clear { opacity: 1; }
+.cloudlet-center .cloudlet-card:focus-within .cloudlet-time { opacity: 0; }
+@media (hover: hover) {
+  .cloudlet-center .cloudlet-card:hover .cloudlet-card-clear { opacity: 1; }
+  .cloudlet-center .cloudlet-card:hover .cloudlet-time { opacity: 0; }
+}
+/* Without hover a tap on the time never hits the hidden button; there cards clear by swipe. */
+@media (hover: none) { .cloudlet-center .cloudlet-card:not(:focus-within) .cloudlet-card-clear { pointer-events: none; } }
+@media (prefers-reduced-transparency: reduce) { .cloudlet-center .cloudlet-center-tone { display: none; } }
 /* Dark theme: forced, or `system` on a dark page. Border and neutral controls follow the foreground. */
 .cloudlet-host[data-theme="dark"] {
   --cloudlet-background: #1c1c1e; --cloudlet-foreground: #f5f5f7; --cloudlet-muted: #a1a1aa; --cloudlet-focus: #93b4ff;
@@ -301,4 +362,6 @@
   .cloudlet-host .cloudlet-field { color: FieldText; background: Field; border-color: CanvasText; }
   .cloudlet-host .cloudlet-field[aria-invalid="true"] { border-width: 2px; }
   .cloudlet-host .cloudlet-action.cloudlet-submit { forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: Highlight; }
+  .cloudlet-center .cloudlet-center-tone { display: none; }
+  .cloudlet-center .cloudlet-card { border-color: CanvasText; box-shadow: none; }
 }

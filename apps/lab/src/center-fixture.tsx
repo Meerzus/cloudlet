@@ -2,7 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { CloudletProvider, Toaster, createCloudlet } from '@cloudlet/toast';
 import type { AdmissionResult, ClearResult, MutationResult, OperationHandle, ReactCloudletController } from '@cloudlet/toast';
-import { createNotificationCenter } from '@cloudlet/toast/center';
+import { NotificationCenter, createNotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
 import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterSpec } from '@cloudlet/toast/center';
 import { Choice } from './choice.js';
 import { fixtureLabels, nonce } from './fixture-kit.js';
@@ -13,6 +13,8 @@ type Entry = NotificationCenterEntry<ReactNode>;
 
 const groups = [['none', 'None'], ['mail', 'mail'], ['builds', 'builds'], ['chat', 'chat']] as const;
 type Group = typeof groups[number][0];
+const sides = [['right', 'Right'], ['left', 'Left']] as const;
+type Side = typeof sides[number][0];
 
 /** A record loaded "from the backend" is an hour old, so it sorts below live toasts. */
 const BACKEND_AGE = 60 * 60 * 1000;
@@ -39,7 +41,8 @@ const describe = (result: AdmissionResult | MutationResult | ClearResult) =>
 /**
  * `?fixture=center`: one controller with the notification center connected right after it, a
  * Toaster and the "Center" panel — the center's entries as text, its unseen count, toasts of each
- * kind, records "from the backend", opening, clearing and the controller's close events.
+ * kind, records "from the backend", opening, clearing and the controller's close events; the
+ * NotificationCenter drawer itself, opened by a button on its hook or by "Center open".
  */
 export function createCenterFixture() {
   const controller = createCloudlet();
@@ -54,6 +57,7 @@ function CenterFixture({ controller, center }: { controller: ReactCloudletContro
   const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
   const toaster = useSyncExternalStore(controller.subscribe, controller.getSnapshot, controller.getServerSnapshot);
   const [group, setGroup] = useState<Group>('mail');
+  const [side, setSide] = useState<Side>('right');
   const [result, setResult] = useState('—');
   const [log, setLog] = useState<readonly string[]>([]);
   // A tick re-renders the relative times; each render reads the clock itself, so a fresh entry never shows as older.
@@ -146,7 +150,9 @@ function CenterFixture({ controller, center }: { controller: ReactCloudletContro
       </section>
       <section aria-labelledby="center-panel" data-lab-keep-island="">
         <h2 id="center-panel">Center</h2>
+        <Choice label="Side" value={side} onChange={setSide} options={sides} />
         <div className="controls">
+          <Bell center={center} />
           <label className="center-toggle"><input type="checkbox" checked={snapshot.open}
             onChange={event => report(event.target.checked ? center.open() : center.close())} />Center open</label>
           <button type="button" onClick={backend}>From backend</button>
@@ -171,7 +177,16 @@ function CenterFixture({ controller, center }: { controller: ReactCloudletContro
       </section>
     </main>
     <Toaster labels={fixtureLabels} {...(nonce() ? { nonce: nonce()! } : {})} />
+    <NotificationCenter center={center} side={side} />
   </>;
+}
+
+/** The app's own button on the center's hook: it opens and closes the drawer and shows the unseen count. */
+function Bell({ center }: { center: Center }) {
+  const { unseen, triggerProps } = useNotificationCenter(center);
+  return <button type="button" className="center-bell" {...triggerProps}>
+    Notifications{unseen > 0 && <span className="center-bell-count"><span aria-hidden="true">{unseen}</span><span className="center-hidden">, {unseen} unseen</span></span>}
+  </button>;
 }
 
 function retryOf(operations: ReadonlyMap<string, OperationHandle<void>>, entry: Entry) {

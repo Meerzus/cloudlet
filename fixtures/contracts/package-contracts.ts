@@ -68,7 +68,11 @@ const agentView: ToasterAgent = toasterAgent(createCloudlet(), { name: 'consumer
 void agentView.snapshot();
 
 // The notification center subpath resolves from the tarball too; its types infer the controller's slot.
-import { createNotificationCenter, type NotificationCenterController, type NotificationCenterSpec } from '@cloudlet/toast/center';
+import {
+  NotificationCenter, createNotificationCenter, useNotificationCenter,
+  type NotificationCenterComponent, type NotificationCenterController, type NotificationCenterLabels, type NotificationCenterPart,
+  type NotificationCenterProps, type NotificationCenterSpec, type UseNotificationCenter, type UseNotificationCenterResult,
+} from '@cloudlet/toast/center';
 const center: NotificationCenterController<ReactNode> = createNotificationCenter(createCloudlet());
 const backend: NotificationCenterSpec<ReactNode> = { id: 'invoice', title: 'Invoice paid', group: 'billing', time: 0 };
 void center.add(backend);
@@ -79,3 +83,26 @@ void center.add({ title: 'Twice', dedupeKey: 'same' });
 void center.add({ title: 'Flagged', center: true });
 // @ts-expect-error The time is milliseconds since the epoch, not a date.
 void center.add({ title: 'Dated', time: new Date() });
+
+// The drawer and the hook come from the same subpath and take the center itself.
+const drawer: NotificationCenterProps = {
+  center, side: 'left', theme: 'dark', dir: 'rtl',
+  labels: { title: 'Inbox', kind: (kind) => kind, time: (time, now) => `${Math.round((now - time) / 1000)}s` },
+  classNames: { center: 'app-center', card: 'app-card', 'field-error': 'app-error' },
+};
+const drawerComponent: NotificationCenterComponent = NotificationCenter;
+const drawerHook: UseNotificationCenter = useNotificationCenter;
+const part: NotificationCenterPart = 'clear';
+const labels: Partial<NotificationCenterLabels> = { empty: 'Nothing here' };
+function Bell(): ReactNode {
+  const state: UseNotificationCenterResult = useNotificationCenter(center);
+  const unseen: number = state.unseen;
+  return createElement('button', { type: 'button', ...state.triggerProps }, `Bell ${unseen}`);
+}
+void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComponent, drawerHook, part, labels];
+// @ts-expect-error The drawer needs its center.
+void createElement(NotificationCenter, {});
+// @ts-expect-error The side is physical: left or right.
+void createElement(NotificationCenter, { center, side: 'start' });
+// @ts-expect-error A part outside the center's parts.
+void ({ classNames: { pill: 'x' } } satisfies Partial<NotificationCenterProps>);

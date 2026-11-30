@@ -4,7 +4,7 @@ import type { CardActions, FormDraft } from '../contracts/internal.js';
 import type { NotificationHandle } from '../contracts/identity.js';
 import type { FormAction, FormField, NotificationKind } from '../contracts/notifications.js';
 import type { NotificationSnapshot } from '../contracts/snapshots.js';
-import type { CloudletLabels, CloudletPart, ToasterProps } from '../react.js';
+import type { CloudletLabels, CloudletPart } from '../react.js';
 
 export const defaultLabels: CloudletLabels = {
   region: 'Notifications', island: 'Current notifications', carousel: 'carousel', slide: 'slide',
@@ -74,16 +74,22 @@ function control(name: string, children: ReactNode, onClick: () => void, props?:
   return <button type="button" data-cloudlet-control={name} {...props} onClick={onClick}>{children}</button>;
 }
 
-function glyph(path: string) {
+export function glyph(path: string) {
   return <svg aria-hidden="true" viewBox="0 0 16 16"><path d={path} /></svg>;
 }
 
 /** How the determinate progress ring reaches its value: the host's tween, or at once. */
 export type RingMode = 'tweened' | 'static';
 
+/** The parts of a card, shared by the Island and the notification center. */
+export type CardPart = 'icon' | 'title' | 'body' | 'description' | 'actions' | 'action' | 'form' | 'field' | 'field-error';
+
+/** What a card shows: the fields the Toaster's snapshot and a notification center entry both have. */
+export type CardNotification = Pick<NotificationSnapshot<ReactNode>, 'handle' | 'kind' | 'content' | 'operation' | 'action'>;
+
 /** Adds the application's `classNames` part to an own `cloudlet-*` class, never replacing it. */
-export type PartClass = (part: CloudletPart, own: string) => string;
-export function partClasses(classNames: ToasterProps['classNames']): PartClass {
+export type PartClass<Part extends string = CloudletPart> = (part: Part, own: string) => string;
+export function partClasses<Part extends string = CloudletPart>(classNames: Partial<Record<Part, string>> | undefined): PartClass<Part> {
   return (part, own) => {
     const extra = classNames?.[part];
     return typeof extra === 'string' && extra.trim() ? `${own} ${extra.trim()}` : own;
@@ -107,7 +113,7 @@ const glyphs: Record<Exclude<NotificationKind, 'loading'>, string> = {
  * `preview` draws it at once for the inert swipe neighbour, which is no progressbar.
  */
 export function StatusIcon({ notification, slot, part, preview = false, ring = 'tweened' }: {
-  notification: NotificationSnapshot<ReactNode>; slot: (value: ReactNode) => ReactNode; part: PartClass; preview?: boolean;
+  notification: CardNotification; slot: (value: ReactNode) => ReactNode; part: PartClass<CardPart>; preview?: boolean;
   ring?: RingMode | undefined;
 }) {
   const { content, kind } = notification;
@@ -141,7 +147,7 @@ export function slotRenderer(actions: CardActions, handle: NotificationHandle,
  * so opening never re-creates them and the title can receive focus in place.
  */
 export function Heading({ notification, slot, part, titleId, level: Title = 'h2', ring }: {
-  notification: NotificationSnapshot<ReactNode>; slot: (value: ReactNode) => ReactNode; part: PartClass;
+  notification: CardNotification; slot: (value: ReactNode) => ReactNode; part: PartClass<CardPart>;
   /** Omitted for the inert neighbour preview: no id, focus target, data hook or live progress. */
   titleId?: string;
   /** The title's heading element: `h2` in the Island, `h3` under the center's own heading. */
@@ -160,7 +166,7 @@ export function Heading({ notification, slot, part, titleId, level: Title = 'h2'
 export const previewSlot = (value: ReactNode) => <div className="cloudlet-slot">{value}</div>;
 
 /** A settled factory can always retry through the API; only an unsuccessful attempt offers the button. */
-type Operation = NotificationSnapshot<ReactNode>['operation'];
+type Operation = CardNotification['operation'];
 const retryable = (operation: Operation): operation is NonNullable<Operation> => !!operation?.canRetry && operation.status !== 'fulfilled';
 
 /**
@@ -168,7 +174,7 @@ const retryable = (operation: Operation): operation is NonNullable<Operation> =>
  * the same layout as a live slide, but every control is a lookalike without
  * handlers, ids, links or tab stops. The caller puts it in an `inert` container.
  */
-export function SlidePreview({ notification, labels, part }: { notification: NotificationSnapshot<ReactNode>; labels: CloudletLabels; part: PartClass }) {
+export function SlidePreview({ notification, labels, part }: { notification: CardNotification; labels: CloudletLabels; part: PartClass<CardPart> }) {
   const { content, operation, kind } = notification;
   const action = part('action', 'cloudlet-action');
   const lookalike = (children: ReactNode, primary = false) =>
@@ -192,8 +198,8 @@ export function SlidePreview({ notification, labels, part }: { notification: Not
 
 /** Island slide body: description, progress, actions and the action error. */
 export function Body({ notification, form, actions, labels, navigate, slot, part, titleId }: {
-  notification: NotificationSnapshot<ReactNode>; form: FormDraft | undefined; actions: CardActions;
-  labels: Pick<CloudletLabels, 'retry' | 'cancel' | 'cancellationRequested'>; navigate: (handle: NotificationHandle) => void; slot: (value: ReactNode) => ReactNode; part: PartClass; titleId: string;
+  notification: CardNotification; form: FormDraft | undefined; actions: CardActions;
+  labels: Pick<CloudletLabels, 'retry' | 'cancel' | 'cancellationRequested'>; navigate: (handle: NotificationHandle) => void; slot: (value: ReactNode) => ReactNode; part: PartClass<CardPart>; titleId: string;
 }) {
   const { handle, content, operation, action, kind } = notification;
   // The primary action is tinted with the status; retry and cancel stay neutral.
@@ -253,8 +259,8 @@ function fitRows(element: HTMLTextAreaElement): void {
  * never waits for a snapshot round trip.
  */
 function Form({ action, draft, notification, actions, part, titleId, actionErrorId }: {
-  action: FormAction; draft: FormDraft; notification: NotificationSnapshot<ReactNode>; actions: CardActions;
-  part: PartClass; titleId: string; actionErrorId: string;
+  action: FormAction; draft: FormDraft; notification: CardNotification; actions: CardActions;
+  part: PartClass<CardPart>; titleId: string; actionErrorId: string;
 }) {
   const id = useId();
   const fields = useRef(new Map<string, HTMLInputElement | HTMLTextAreaElement>());

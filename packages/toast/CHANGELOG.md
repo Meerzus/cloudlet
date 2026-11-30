@@ -16,8 +16,9 @@
   notifications that have left the Toaster for it with `toast: false`), each with its wall-clock
   `time` and its `group`, along with `open` and the `unseen` count; the snapshot object stays the
   same until the center changes, `subscribe` reports only such changes, and `getServerSnapshot()`
-  is a frozen empty one, so it fits `useSyncExternalStore`. The subpath carries no React; the root
-  entry does not load it, and a controller without a center behaves exactly as before.
+  is a frozen empty one, so it fits `useSyncExternalStore`. `createNotificationCenter` connects and
+  reads on the server without the DOM; the root entry does not load the subpath, and a controller
+  without a center behaves exactly as before.
 - With a notification center connected, a toast that goes to the center stays 8 seconds when its
   spec gives no `duration` (a number or `null` still decides), and an Island that opened by itself
   no longer holds its time; one the person opened still does. When its time runs out it leaves the
@@ -54,6 +55,24 @@
   that goes to it in one commit (`clear` from `app`) and answers with how many it closed; "Saved"
   and other toasts that do not go to the center stay, and `controller.clear()` and the Island's
   Clear all still leave the center alone.
+- The notification center has an interface of its own in `@cloudlet/toast/center`:
+  `<NotificationCenter center={center} />` and `useNotificationCenter(center)`. The hook gives
+  `open`, `unseen` and `triggerProps` for the app's own button (`aria-expanded`, `aria-haspopup:
+  'dialog'`, `aria-controls` naming the panel while it is open, and a click that opens or closes the
+  center as the person). The panel is a non-modal dialog portalled into `document.body` on the
+  Toaster's layer, named by its visible heading "Notifications", with a round close button and a
+  column of cards at the right edge (`side="left"` for the left; physical, also in RTL), newest
+  first, or "No notifications". Each card is the Island's card: its status icon and an `h3` title
+  (with a hidden word for its kind), the description, the form, the action, the link, retry and
+  cancellation of its operation, its progress ring at its value and an action's error, all acting as
+  the person; its time ("now", "2m", "1h", "3d", then a date) gives way to a clear button on hover
+  and while focus is in the card, and that button closes the notification with `close-button` from
+  `user`. A link in a card leaves the notification in the center. Props: `center`, `side`, `theme`,
+  `dir`, `labels` (`title`, `close`, `clear`, `empty`, `kind`, `time`, `retry`, `cancel`,
+  `cancellationRequested`) and `classNames` by part. The column is `--cloudlet-center-width` wide
+  (392px, never more than the viewport less 12px); the panel's root carries `.cloudlet-host`, so the
+  Toaster's tokens and themes style it too. The server and the first client render draw no panel,
+  even for an open center. Opening and closing are instant for now.
 
 ## 1.4.1 — 2026-11-29
 
