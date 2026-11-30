@@ -221,9 +221,10 @@ export interface ControllerKernel<Slot> {
   readonly remove: (record: RecordState<Slot>, reason: CloseReason, deliveries: Delivery[], source: ChangeSource) => void;
   /**
    * Admits a validated spec straight into the center, whether it is open or not: no toast and no
-   * place in the Toaster's capacity. The center checks its own capacity first.
+   * place in the Toaster's capacity. The center checks its own capacity first. `source` is who
+   * admits it: the app's `add`, or the system bringing a stored entry back.
    */
-  readonly admitToCenter: (spec: NotificationSpec<Slot>) => AdmissionResult;
+  readonly admitToCenter: (spec: NotificationSpec<Slot>, source: ChangeSource) => AdmissionResult;
   readonly acknowledgeOverflow: (source: ChangeSource) => typeof APPLIED | typeof UNCHANGED | Rejected<'disposed'>;
   readonly clear: (reason: 'clear' | 'clear-button', source: ChangeSource) => ClearResult;
   readonly reportRendererLoadError: (error: unknown) => void;
@@ -721,7 +722,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     return insert(spec);
   }
   // `toCenterNow` is the center's own `add`: the record goes straight to the center, open or not.
-  function insert(spec: NotificationSpec<Slot>, initialize?: (record: RecordState<Slot>) => void, toCenterNow = false): AdmissionResult {
+  function insert(spec: NotificationSpec<Slot>, initialize?: (record: RecordState<Slot>) => void, toCenterNow = false,
+    source: ChangeSource = 'app'): AdmissionResult {
     if (spec.id !== undefined && (records.has(spec.id) || centerRecords.has(spec.id))) return reject('id-conflict');
     const existing = spec.dedupeKey === undefined ? undefined : [...records.values()].find((record) => record.dedupeKey === spec.dedupeKey);
     if (existing) {
@@ -786,7 +788,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       initialize?.(record);
       nominate(record, now);
     }
-    const deliveries: Delivery[] = [{ type: 'admitted', source: 'app', handle }];
+    const deliveries: Delivery[] = [{ type: 'admitted', source, handle }];
     if (record.operation) {
       const operation = record.operation.getSnapshot();
       deliveries.push({ type: 'operation-started', source: 'app', handle, token: operation.token, attempt: operation.attempt });
@@ -1124,7 +1126,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     interacting, dirty, reach, summon,
     token, diagnostic, failure, mutate, commit, settle, assign, newest, formOf, handleError, withRecord,
     autoDismissing, setHostAutoDismiss, dismiss, holds, close, toCenter, remove,
-    admitToCenter: (spec) => insert(spec, undefined, true), acknowledgeOverflow, clear,
+    admitToCenter: (spec, source) => insert(spec, undefined, true, source), acknowledgeOverflow, clear,
     reportRendererLoadError(error) {
       if (!disposed) diagnostic({ code: 'renderer-load-error', source: 'Toaster', message: 'Toaster renderer failed to load', error });
     },

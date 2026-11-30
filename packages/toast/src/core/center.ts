@@ -1,5 +1,6 @@
 import type {
   NotificationCenterController, NotificationCenterEntry, NotificationCenterGroup, NotificationCenterOptions, NotificationCenterSnapshot,
+  NotificationCenterStoredEntry,
 } from '../contracts/center.js';
 import type { ClearResult, MutationResult } from '../contracts/controller.js';
 import type { ChangeSource, Diagnostic } from '../contracts/events.js';
@@ -9,8 +10,10 @@ import type { AdmissionResult, CloseReason, NotificationContent, NotificationSpe
 import type { OperationBinding, RecordState } from './controller.js';
 import { APPLIED, UNCHANGED, getControllerKernel, reject, type ControllerKernel } from './controller.js';
 import { invokeAction, setFormValue } from './actions.js';
-import { validateSpec } from './validation.js';
-import { checkPersist, createStorageWriter, encodeStored, inPage, storedEntry } from './center-persist.js';
+import { copyData, validateSpec } from './validation.js';
+import {
+  checkPersist, createStorageLink, decodeStored, encodeStored, givenByController, inPage, revivedSpec, storedEntry, storedSpec,
+} from './center-persist.js';
 
 // The notification center's side of a controller. Only the `center` entry imports this module, so
 // the root entry and the renderer chunk never carry it. The core keeps one slot for it (`center`
@@ -43,11 +46,19 @@ import { checkPersist, createStorageWriter, encodeStored, inPage, storedEntry } 
 // every commit, so `groupBy` runs while the commit is delivered rather than in a renderer's read,
 // and a group forgets it was expanded in the commit that shrank it.
 //
-// With `persist`, the center writes its entries to the app's storage after every commit that
-// changed them (`center-persist.ts` holds the format and the writer). What it writes is taken in
-// the commit itself, so the commit of `dispose()`, which closes every record, writes nothing and
-// the entries written last stay. Without `persist`, or where there is no `document`, no storage is
-// ever touched.
+// With `persist`, the center brings back the entries its storage holds, in a microtask after it
+// connects, and then writes its entries there after every commit that changed them
+// (`center-persist.ts` holds the format, the reading and the writing). Each stored entry comes back
+// the way `add` admits one, with its own time, its id and the system as the source, after the app's
+// `revive` gave it what the storage could not keep. A live notification with the app's id wins over
+// a stored one with that id; an id the controller gave comes back as it was unless a live
+// notification has it, and then under a new one. Stored entries that were unseen are unseen again;
+// the others arrive below everything the center has seen. Nothing is written until the reading is
+// over, and then once, only if what the center holds differs from what was read. `clear()` before
+// then drops what is read and removes the key; `dispose()` brings back and writes nothing. What the
+// center writes is taken in the commit itself, so the commit of `dispose()`, which closes every
+// record, writes nothing and the entries written last stay. Without `persist`, or where there is no
+// `document`, no storage is ever touched.
 
 const freeze = Object.freeze;
 const EMPTY: readonly never[] = freeze([]);
@@ -190,12 +201,18 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
   // The time of the record `add` is admitting; any other record takes the time it is admitted. The
   // record's admission takes it, so a listener that shows a toast while the add commits does not.
   let stamp: number | undefined;
+  // The place in arrival order of a stored entry coming back as seen: below every arrival, so it
+  // never counts as unseen. A stored entry coming back unseen arrives as any record does.
+  let returning: number | undefined;
+  // Stops the bringing back of stored entries that has not finished; `clear()` calls it.
+  let dropStored = () => {};
 
   const takes = (record: RecordState<Slot>) => arrivals.has(record) && goesToCenter(record as RecordState<unknown>);
   k.center = freeze({
     admitted(record: RecordState<Slot>) {
-      arrivals.set(record, { time: stamp ?? Date.now(), order: ++arrived });
+      arrivals.set(record, { time: stamp ?? Date.now(), order: returning ?? ++arrived });
       stamp = undefined;
+      returning = undefined;
       if (open) seen = arrived;
     },
     receives: (spec: NotificationSpec<Slot>, operation: boolean) => open && rule(spec.center, spec, operation),
@@ -348,17 +365,22 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       k.diagnostic({ code: 'invalid-input', source: 'center.add', message: 'Invalid notification specification' });
       return { ...reject('invalid-input'), issues };
     }
-    const valid = spec as NotificationSpec<Slot>;
+    return enter(spec as NotificationSpec<Slot>, time ?? Date.now(), 'app');
+  }
+
+  /** Admits a checked spec at `at`, as `add` does; `order` places a stored entry that comes back seen. */
+  function enter(valid: NotificationSpec<Slot>, at: number, by: ChangeSource, order?: number): AdmissionResult {
     if (valid.id !== undefined && (k.records.has(valid.id) || k.centerRecords.has(valid.id))) return reject('id-conflict');
-    const at = time ?? Date.now();
     // A full center takes a newer record in place of its oldest; one older than all it refuses.
     if (k.centerRecords.size >= CAPACITY && at < arrivals.get(oldest()!)!.time) return reject('capacity');
     stamp = at;
-    try { return k.admitToCenter(valid); } finally { stamp = undefined; }
+    returning = order;
+    try { return k.admitToCenter(valid, by); } finally { stamp = undefined; returning = undefined; }
   }
 
   function clear(reason: CloseReason, by: ChangeSource): ClearResult {
     if (k.disposed) return reject('disposed');
+    dropStored();
     const closing = [...k.centerRecords.values(), ...[...k.records.values()].filter(takes)];
     if (closing.length) k.mutate((deliveries) => { for (const record of closing) k.remove(record, reason, deliveries, by); });
     return { status: 'cleared', count: closing.length };
@@ -493,18 +515,107 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
   inners.set(center, { setOpen, clear, port });
   // Read after every commit: `groupBy` runs and a shrunk group forgets it was expanded there.
   k.subscribe(() => { getSnapshot(); });
+  /**
+   * Brings back the entries of a stored document. Reports a document that is not one, entries left
+   * out, and a `revive` that throws or gives what is not content, once each. `stopped` tells that
+   * `clear()` or `dispose()` came in between, from `revive` or from a listener.
+   */
+  function bringBack(value: unknown, revive: ((stored: NotificationCenterStoredEntry) => unknown) | undefined, stopped: () => boolean): void {
+    const decoded = decodeStored(value);
+    if (decoded.problem !== undefined) {
+      k.diagnostic({ code: 'invalid-input', source: 'center.persist', message: `Stored notifications ignored: ${decoded.problem}` });
+      return;
+    }
+    let skipped = decoded.skipped;
+    let threw = false;
+    let invalid = false;
+    const taken = (id: string) => k.records.has(id) || k.centerRecords.has(id);
+    const coming: { readonly spec: NotificationSpec<Slot>; readonly time: number; readonly unseen: boolean; readonly id: string; readonly own: boolean }[] = [];
+    for (const entry of decoded.entries) {
+      if (stopped()) return;
+      const own = !givenByController(entry.id);
+      // A live notification with the app's id is the same notification: it wins.
+      if (own && taken(entry.id)) continue;
+      const stored = check(storedSpec(entry, true));
+      if (stored.issues.length) {
+        skipped += 1;
+        continue;
+      }
+      let spec = stored.spec;
+      if (revive) {
+        const frozen = freeze({ ...entry, data: copyData(entry.data) });
+        try {
+          const result = revive(frozen);
+          if (result === null) continue;
+          if (result !== undefined) {
+            const laid = revivedSpec(storedSpec(entry, true), result);
+            const revived = laid && check(laid);
+            if (revived && !revived.issues.length) spec = revived.spec;
+            else if (!invalid) {
+              invalid = true;
+              k.diagnostic({ code: 'invalid-input', source: 'center.revive', message: 'Invalid revived notification content' });
+            }
+          }
+        } catch (error) {
+          if (!threw) {
+            threw = true;
+            k.failure('callback-error', 'center.revive', error);
+          }
+        }
+      }
+      coming.push({ spec: spec as NotificationSpec<Slot>, time: entry.time, unseen: entry.unseen, id: entry.id, own });
+    }
+    if (skipped) {
+      k.diagnostic({ code: 'invalid-input', source: 'center.persist',
+        message: `${skipped} stored ${skipped === 1 ? 'notification' : 'notifications'} skipped` });
+    }
+    // Newest first, as stored: only the newest the center can hold come back, oldest first.
+    const kept = coming.slice(0, CAPACITY).reverse();
+    // Entries that come back seen take places below every arrival, in their stored order.
+    let below = -kept.filter((item) => !item.unseen).length;
+    for (const item of kept) {
+      if (stopped()) return;
+      const order = item.unseen ? undefined : below++;
+      let spec = item.spec;
+      if (!item.own && taken(item.id)) {
+        // The controller gave this id to a live notification: the stored one takes a new one.
+        const copy: { -readonly [Key in keyof NotificationSpec<Slot>]?: NotificationSpec<Slot>[Key] } = { ...spec };
+        delete copy.id;
+        spec = copy as NotificationSpec<Slot>;
+      }
+      enter(spec, item.time, 'system', order);
+    }
+  }
+
   if (persist && inPage()) {
-    const writer = createStorageWriter(persist.key, persist.storage, (error) => k.failure('callback-error', 'center.storage', error));
+    const link = createStorageLink(persist.key, persist.storage, (error) => k.failure('callback-error', 'center.storage', error));
+    let reading = true;
+    let dropped = false;
+    dropStored = () => { if (reading) dropped = true; };
     // What is stored changes with the entries, or with the unseen count: seen only moves forward,
     // so an entry stops being unseen exactly when the count drops.
     let written = snapshot;
-    k.subscribe(() => {
-      const next = getSnapshot();
-      if (k.disposed || (next.entries === written.entries && next.unseen === written.unseen)) return;
-      written = next;
+    const store = () => {
+      written = getSnapshot();
       const taken = rows;
       const last = seen;
-      writer.schedule(() => encodeStored(taken.flatMap(({ entry, arrival }) => storedEntry(entry, arrival.order > last) ?? [])));
+      link.schedule(() => encodeStored(taken.flatMap(({ entry, arrival }) => storedEntry(entry, arrival.order > last) ?? [])));
+    };
+    k.subscribe(() => {
+      const next = getSnapshot();
+      if (reading || k.disposed || (next.entries === written.entries && next.unseen === written.unseen)) return;
+      store();
+    });
+    // Never inside this call or a render: the first snapshot a page reads is the empty one.
+    void Promise.resolve().then(() => {
+      if (k.disposed) return;
+      if (!dropped) {
+        const read = link.read();
+        if (read && read.value !== null) bringBack(read.value, persist.revive, () => dropped || k.disposed);
+      }
+      reading = false;
+      dropStored = () => {};
+      if (!k.disposed) store();
     });
   }
   return center;

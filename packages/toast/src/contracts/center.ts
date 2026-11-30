@@ -110,9 +110,24 @@ export interface NotificationCenterRevived<Slot = never> {
 /**
  * Keeping a center's entries across page loads, in the browser only.
  *
+ * In a microtask after `createNotificationCenter` (never inside the call or a render), the center
+ * reads `key` and brings its entries back the way `add` admits one: with their id, time, kind,
+ * group and unseen mark, through `revive` when given, and with the system as the source of their
+ * `admitted` event. A page that hydrates server markup reads the center's empty server snapshot
+ * first; the entries come right after. A notification already shown or added with the same id wins
+ * over the stored one, which is left out; an `add` of that id afterwards is an `id-conflict`. An id
+ * the controller gave comes back as it was, or under a new one when a live notification has it. The
+ * center keeps its usual capacity: of more stored entries, the newest come back. Text that is not a
+ * stored document (not JSON, another shape, another version) leaves the center empty and reports one
+ * `invalid-input` diagnostic from `center.persist`; an entry that is not valid is left out, with one
+ * such diagnostic for all of them. `clear()` before the entries are back drops them and removes the
+ * key; after `dispose()` nothing comes back and nothing is written.
+ *
  * After every change of its entries the center writes them under `key` (once per microtask, and
  * only when the written text would differ) as `{"version":1,"entries":[…]}`, newest first; an
- * empty center removes the key, so `clear()` leaves nothing behind. An entry still loading (an
+ * empty center removes the key, so `clear()` leaves nothing behind. Nothing is written before the
+ * stored entries are back; then the center writes once, when what it holds differs from what it
+ * read, so a document it could not read is replaced then. An entry still loading (an
  * operation in progress or the kind `loading`) is not stored; a settled one is stored as it ended.
  * Values typed into a form are never stored. Where there is no `document` (on the server) the
  * storage is never called. A write that fails (the quota, a blocked storage, a rejected promise)
@@ -138,9 +153,13 @@ export interface NotificationCenterPersist<Slot = never> {
   readonly storage?: NotificationCenterStorage;
   /**
    * Gives a stored entry back what the storage could not keep: called once for each entry coming
-   * back, synchronously. Return the parts to lay over the stored content, `undefined` (or `{}`) to
-   * take the entry as stored (a link works, a command or a form is gone, rich content shows its
-   * announcement), or `null` to drop the entry.
+   * back, synchronously, with the entry as it was stored (its stored id, even where it comes back
+   * under a new one). Return the parts to lay over the stored content, such as the command of a
+   * button by the entry's `data`; `undefined` (or `{}`) to take the entry as stored (a link works,
+   * a command or a form is gone, rich content shows its announcement as text); or `null` to drop the
+   * entry. A form comes back with its fields' default values. If it throws, the entry comes back as
+   * stored and the center reports one `callback-error` diagnostic from `center.revive`; a result
+   * that is not valid content does the same with one `invalid-input` diagnostic from `center.revive`.
    */
   readonly revive?: (stored: NotificationCenterStoredEntry) => NotificationCenterRevived<Slot> | null | undefined;
 }
@@ -179,7 +198,10 @@ export interface NotificationCenterController<Slot = never> {
   readonly open: () => MutationResult;
   /** Closes the center; nothing goes back to the Toaster. */
   readonly close: () => MutationResult;
-  /** Adds a notification straight to the center, without a toast. */
+  /**
+   * Adds a notification straight to the center, without a toast. Give one loaded from a server its
+   * own stable `id`: with `persist`, the stored copy and the live one are then the same notification.
+   */
   readonly add: <Name extends string = string>(spec: NotificationCenterSpec<Slot, Name>) => AdmissionResult;
   /** Closes every notification of the center, live toasts that go to it included. */
   readonly clear: () => ClearResult;

@@ -11,9 +11,17 @@
   it is unseen); an entry still loading is not stored, and values typed into a form never are. An
   empty center removes the key. Without `persist`, and on the server, no storage is touched; a
   failed write reports one `callback-error` diagnostic from `center.storage` and the center goes on
-  in memory. The types `NotificationCenterPersist`, `NotificationCenterStorage`,
-  `NotificationCenterStoredEntry` and `NotificationCenterRevived` come from
-  `@cloudlet/toast/center`.
+  in memory. In a microtask after it connects, the center reads `key` and brings the stored
+  entries back the way `add` admits one, with their id, time, group and unseen mark; the app's
+  `revive(stored)` gives each back what the storage could not keep (a command, a form, rich content,
+  an icon), returns `null` to drop it, or nothing to take it as stored (a link works, a command or a
+  form is gone, rich content shows its announcement). A notification already shown with the same
+  id of the app wins over the stored one; text that is not a stored document leaves the center
+  empty with one `invalid-input` diagnostic from `center.persist`, and a `revive` that throws or
+  gives invalid content reports one diagnostic from `center.revive`. Nothing is written until the
+  entries are back; `clear()` before then drops them and removes the key. The types
+  `NotificationCenterPersist`, `NotificationCenterStorage`, `NotificationCenterStoredEntry` and
+  `NotificationCenterRevived` come from `@cloudlet/toast/center`.
 - `show`, `track` and the center's `add` take an optional `data` field: the app's own JSON data
   about the notification (`NotificationData`, exported from the root), such as which record of the
   app it stands for. It is a plain JSON value of at most 4096 characters as `JSON.stringify` writes

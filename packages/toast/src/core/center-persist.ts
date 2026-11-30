@@ -1,4 +1,5 @@
 import type { NotificationCenterEntry, NotificationCenterPersist, NotificationCenterStorage, NotificationCenterStoredEntry } from '../contracts/center.js';
+import type { NotificationData, NotificationKind, Priority } from '../contracts/notifications.js';
 
 // Keeping a notification center's entries in the browser's storage. Only `core/center.ts` imports
 // this module, so it loads with the center's subpath and never with the root.
@@ -11,7 +12,9 @@ import type { NotificationCenterEntry, NotificationCenterPersist, NotificationCe
 // loading is left out: its outcome is unknown after a reload.
 //
 // The document is `{"version":1,"entries":[…]}`, newest first. A later version of the format
-// reads this one; this one reads no other.
+// reads this one; this one reads no other. Reading gives the stored entries back as they were
+// written, or the reason the document is not one; an entry that does not have the stored shape is
+// left out and counted.
 
 const freeze = Object.freeze;
 // The core is typed without the DOM: the page's globals are read through this view.
@@ -86,7 +89,129 @@ export function checkPersist(value: unknown): { readonly issues: readonly string
     ...(revive === undefined ? {} : { revive: revive as NonNullable<NotificationCenterPersist<unknown>['revive']> }) }) };
 }
 
-export interface StorageWriter {
+const KINDS: readonly NotificationKind[] = ['info', 'success', 'warning', 'error'];
+const PRIORITIES: readonly Priority[] = ['normal', 'high'];
+const TARGETS: readonly unknown[] = ['_self', '_blank', '_parent', '_top'];
+
+/**
+ * An id the controller gave a notification without one (`cloudlet-1:notification-3`). After a
+ * reload the controller gives the same ids again, to other notifications.
+ */
+export const givenByController = (id: string) => /^cloudlet-\d+:notification-\d+$/.test(id);
+
+const plain = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === 'object' && !Array.isArray(value);
+const optionalString = (value: unknown) => value === undefined || typeof value === 'string';
+
+/** A stored entry as it was written, or null for anything else. `data` is the parsed value, not yet checked or frozen. */
+function readEntry(value: unknown): NotificationCenterStoredEntry | null {
+  if (!plain(value)) return null;
+  const { id, time, kind, priority, title, description, rich, group, action, data, unseen } = value;
+  if (typeof id !== 'string' || id.length === 0 || typeof time !== 'number' || !Number.isFinite(time)
+    || !KINDS.includes(kind as NotificationKind) || !PRIORITIES.includes(priority as Priority) || typeof title !== 'string'
+    || !optionalString(description) || typeof rich !== 'boolean' || (rich && description === undefined) || !optionalString(group)
+    || !('data' in value) || typeof unseen !== 'boolean') return null;
+  let stored: NotificationCenterStoredEntry['action'];
+  if (action !== undefined) {
+    if (!plain(action) || typeof action.label !== 'string') return null;
+    if (action.kind === 'link') {
+      if (typeof action.href !== 'string' || (action.target !== undefined && !TARGETS.includes(action.target)) || !optionalString(action.rel)) return null;
+      stored = freeze({ kind: 'link', label: action.label, href: action.href,
+        ...(action.target === undefined ? {} : { target: action.target as '_self' }), ...(action.rel === undefined ? {} : { rel: action.rel as string }) });
+    } else if (action.kind === 'command' || action.kind === 'form') {
+      stored = freeze({ kind: action.kind, label: action.label });
+    } else return null;
+  }
+  return freeze({
+    id, time, kind: kind as NotificationKind, priority: priority as Priority, title,
+    ...(description === undefined ? {} : { description: description as string }),
+    rich,
+    ...(group === undefined ? {} : { group: group as string }),
+    ...(stored ? { action: stored } : {}),
+    data: data as NotificationData,
+    unseen,
+  });
+}
+
+/** What a stored document holds: its entries newest first and how many were left out, or why it is not a document. */
+export type Decoded =
+  | { readonly entries: readonly NotificationCenterStoredEntry[]; readonly skipped: number; readonly problem?: undefined }
+  | { readonly problem: string };
+
+/**
+ * Reads a stored document. Text that is not JSON, JSON of another shape and a version other than
+ * this one give the problem; an entry without the stored shape, or with the id of an entry before
+ * it, is left out and counted.
+ */
+export function decodeStored(text: unknown): Decoded {
+  if (typeof text !== 'string') return { problem: 'Expected a string' };
+  let document: unknown;
+  try {
+    document = JSON.parse(text);
+  } catch {
+    return { problem: 'Not JSON' };
+  }
+  if (!plain(document) || !('version' in document)) return { problem: 'Expected {"version":1,"entries":[…]}' };
+  if (document.version !== FORMAT_VERSION) return { problem: `Unsupported version ${JSON.stringify(document.version) ?? String(document.version)}` };
+  if (!Array.isArray(document.entries)) return { problem: 'Expected {"version":1,"entries":[…]}' };
+  const entries: NotificationCenterStoredEntry[] = [];
+  const ids = new Set<string>();
+  let skipped = 0;
+  for (const value of document.entries as unknown[]) {
+    const entry = readEntry(value);
+    if (!entry || ids.has(entry.id)) skipped += 1;
+    else {
+      ids.add(entry.id);
+      entries.push(entry);
+    }
+  }
+  return { entries, skipped };
+}
+
+/**
+ * The spec a stored entry comes back with before `revive`: its own content, a rich description as
+ * the text of its announcement, a link but no command or form, and its time. The id is left out
+ * where the controller is to give a new one.
+ */
+export function storedSpec(entry: NotificationCenterStoredEntry, keepId: boolean): Record<string, unknown> {
+  return {
+    ...(keepId ? { id: entry.id } : {}),
+    kind: entry.kind,
+    priority: entry.priority,
+    title: entry.title,
+    ...(entry.description === undefined ? {} : { description: { kind: 'text', text: entry.description } }),
+    ...(entry.group === undefined ? {} : { group: entry.group }),
+    ...(entry.action?.kind === 'link' ? { action: entry.action } : {}),
+    ...(entry.data === null ? {} : { data: entry.data }),
+    time: entry.time,
+  };
+}
+
+/** What `revive` may give back, laid over the stored spec. */
+const REVIVED = ['description', 'icon', 'action'];
+
+/**
+ * The stored spec with what `revive` gave laid over it, or null when the result is not a plain
+ * object of `description`, `icon` and `action`. Reads the result's own properties, so a getter
+ * that throws throws here.
+ */
+export function revivedSpec(spec: Record<string, unknown>, revived: unknown): Record<string, unknown> | null {
+  if (revived === null || typeof revived !== 'object'
+    || (Object.getPrototypeOf(revived) !== Object.prototype && Object.getPrototypeOf(revived) !== null)) return null;
+  const keys = Reflect.ownKeys(revived);
+  if (keys.some((key) => typeof key !== 'string' || !REVIVED.includes(key))) return null;
+  const result = { ...spec };
+  for (const key of keys as string[]) result[key] = (revived as Record<string, unknown>)[key];
+  return result;
+}
+
+export interface StorageLink {
+  /**
+   * Reads the stored value: a string, null without one, or `undefined` when nothing could be read
+   * (no storage, or reading threw, which is reported once). The value read is what the storage is
+   * known to hold, so writing the same text again writes nothing.
+   */
+  readonly read: () => { readonly value: unknown } | undefined;
   /**
    * Writes the document `read` gives at the end of the current task. A later call before then
    * replaces it; the text is read once, then, and written only when it differs from the last one
@@ -96,12 +221,13 @@ export interface StorageWriter {
 }
 
 /**
- * Writes a center's document under `key`. The storage is resolved at the first write: the one
- * given, else `globalThis.localStorage`; none there, nothing is written; reading it throws, nothing
- * is written and `report` hears it once. A write that throws or whose promise rejects goes to
- * `report` once until a write succeeds again. Callers create it only where there is a `document`.
+ * Reads and writes a center's document under `key`. The storage is resolved at the first use: the
+ * one given, else `globalThis.localStorage`; none there, nothing is read or written; reading it
+ * throws, nothing is and `report` hears it once. A read or write that throws, or a write whose
+ * promise rejects, goes to `report` once until a write succeeds again. Callers create it only where
+ * there is a `document`.
  */
-export function createStorageWriter(key: string, given: NotificationCenterStorage | undefined, report: (error: unknown) => void): StorageWriter {
+export function createStorageLink(key: string, given: NotificationCenterStorage | undefined, report: (error: unknown) => void): StorageLink {
   let storage: NotificationCenterStorage | null | undefined = given;
   // The text the storage holds as far as the center knows: the last write that did not fail.
   let written: string | null = null;
@@ -155,6 +281,28 @@ export function createStorageWriter(key: string, given: NotificationCenterStorag
   }
 
   return freeze({
+    read() {
+      const target = resolve();
+      if (!target) return undefined;
+      let value: unknown;
+      try {
+        value = target.getItem(key);
+      } catch (error) {
+        fail(error);
+        return undefined;
+      }
+      if (value !== null && (typeof value === 'object' || typeof value === 'function') && typeof (value as PromiseLike<unknown>).then === 'function') {
+        // A storage that answers with a promise is not read yet: the center starts empty and the
+        // storage is taken to hold nothing, so a page where nothing happens writes nothing.
+        Promise.resolve(value).then(undefined, () => {});
+        written = EMPTY;
+        return undefined;
+      }
+      // Without a value the storage holds what an empty center would leave; anything but a string
+      // is not a document, and the next write replaces it.
+      written = typeof value === 'string' ? value : value === null || value === undefined ? EMPTY : null;
+      return { value: value ?? null };
+    },
     schedule(read: () => string) {
       if (!pending) void Promise.resolve().then(flush);
       pending = read;

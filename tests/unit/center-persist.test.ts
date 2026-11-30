@@ -92,7 +92,7 @@ describe('what a center writes', () => {
     t.center.add({ id: 'plain', title: 'Plain', time: NOW - 90_000, action: { kind: 'link', label: 'Docs', href: 'https://example.com' } });
     expect(s.calls).toEqual([]);
     await flush();
-    expect(s.calls.map(([method, key]) => [method, key])).toEqual([['setItem', KEY]]);
+    expect(s.calls.map(([method, key]) => [method, key])).toEqual([['getItem', KEY], ['setItem', KEY]]);
     expect(s.stored()).toEqual({ version: 1, entries: [
       { id: 'form', time: NOW - 10_000, kind: 'info', priority: 'normal', title: 'Reply', rich: false,
         action: { kind: 'form', label: 'Send' }, data: null, unseen: true },
@@ -179,7 +179,8 @@ describe('what a center writes', () => {
     t.center.open();
     await flush();
     expect(s.calls.filter(([method]) => method === 'setItem')).toHaveLength(2);
-    expect(s.calls.every(([method]) => method !== 'getItem')).toBe(true);
+    // The stored entries are read once, when the center connects.
+    expect(s.calls.filter(([method]) => method === 'getItem')).toHaveLength(1);
   });
 
   it('removes the key when the center empties, or writes an empty list to a storage without removeItem', async () => {
@@ -212,7 +213,7 @@ describe('what a center writes', () => {
     await flush();
     // The change before `dispose()` in the same task is written; the disposal's closing is not.
     expect(s.stored()!.entries.map((entry) => entry.id)).toEqual(['b', 'a']);
-    expect(s.calls.map(([method]) => method)).toEqual(['setItem', 'setItem']);
+    expect(s.calls.map(([method]) => method)).toEqual(['getItem', 'setItem', 'setItem']);
   });
 
   it('writes to localStorage by default', async () => {
