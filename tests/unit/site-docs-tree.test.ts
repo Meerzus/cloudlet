@@ -247,13 +247,25 @@ describe('site docs tree', () => {
   });
 
   it('gives every component an Agent section before its API Reference, linking to the Agents page', () => {
-    for (const page of [`${TOASTER}/index`, 'components/color-picker', 'components/color-palette', 'components/onboarding']) {
+    for (const page of [`${TOASTER}/index`, 'components/notification-center', 'components/color-picker', 'components/color-palette', 'components/onboarding']) {
       const { body } = frontmatter(page);
       const headings = [...body.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
       expect(headings.indexOf('Agent'), `${page}: ## Agent`).toBe(headings.indexOf('API Reference') - 1);
       const section = body.split('\n## Agent\n')[1]?.split('\n## ')[0] ?? '';
       expect(section, `${page}: Agent links to /docs/agents`).toContain('](/docs/agents)');
     }
+  });
+
+  it('connects the notification center through the Toaster adapter, with no demo of its own on the Agents page', () => {
+    const center = frontmatter('components/notification-center').body.split('\n## Agent\n')[1]?.split('\n## ')[0] ?? '';
+    expect(center, 'the adapter given the center').toContain('toasterAgent(cloudlet, { center })');
+    expect(center, 'the reference of the adapter').toContain('](/docs/agents/api/toast#notification-center)');
+    const guide = frontmatter('agents/index').body;
+    expect(guide.split('\n## Connect\n')[1]?.split('\n## ')[0], 'Connect: the center and its Agent section').toContain('](/docs/components/notification-center#agent)');
+    expect(guide.split('\n## Demo\n')[1]?.split('\n## ')[0], 'Demo: the center is not in it').not.toMatch(/center/iu);
+    const reference = frontmatter('agents/api/toast').body;
+    expect(reference).toContain('\n## Notification center\n');
+    expect(reference).toContain('](/docs/components/notification-center#agent)');
   });
 
   it('has the Agents guide in Getting started and its recipes and references in a group of their own', () => {

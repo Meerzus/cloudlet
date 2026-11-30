@@ -63,7 +63,7 @@ export function Workspace() {
 }
 ```
 
-Now `agent.snapshot()` holds the Toaster, its notifications and the picker. Each component's page has an Agent section with its verbs: [Toaster](/docs/components/toaster#agent), [Color picker](/docs/components/color-picker#agent), [Color palette](/docs/components/color-palette#agent).
+Now `agent.snapshot()` holds the Toaster, its notifications and the picker. A notification center connects through the same adapter: `toasterAgent(cloudlet, { center })` instead of `toasterAgent(cloudlet)` adds the center, its groups and the notifications it keeps ([Notification center](/docs/components/notification-center#agent)). Each component's page has an Agent section with its verbs: [Toaster](/docs/components/toaster#agent), [Notification center](/docs/components/notification-center#agent), [Color picker](/docs/components/color-picker#agent), [Color palette](/docs/components/color-palette#agent).
 
 ## Permissions
 
@@ -177,4 +177,4 @@ WebMCP is **experimental**: a draft, in Chrome and Edge only behind `chrome://fl
 
 - [Connect a model](/docs/agents/models): the Vercel AI SDK, the Anthropic SDK, OpenAI's JSON Schema, and a tool of your own.
 - [createAgent](/docs/agents/api/agent): every method and type of `@cloudlet/agent`.
-- [toasterAgent](/docs/agents/api/toast): the Toaster's records, verbs, refusals and changes.
+- [toasterAgent](/docs/agents/api/toast): the records, verbs, refusals and changes of the Toaster and its notification center.

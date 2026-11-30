@@ -348,6 +348,40 @@ Open the center while the question is in the Toaster: it moves there with what y
 
 <Example name="notification-center/button" />
 
+## Agent
+
+An agent in your app reads the center and acts on it through the [agent bridge](/docs/agents), experimental for now. The Toaster's adapter covers both: give `toasterAgent` the center of the same controller. Render this component inside the owner from [Usage](#usage), next to `NotificationCenter`:
+
+```tsx title="components/notification-agent.tsx"
+'use client';
+import { createAgent } from '@cloudlet/agent';
+import { useOptionalCloudlet } from '@cloudlet/toast';
+import { toasterAgent } from '@cloudlet/toast/agent';
+import { useEffect } from 'react';
+import { useCenter } from './notification-owner';
+
+const agent = createAgent();
+
+export function ConnectNotificationAgent() {
+  const cloudlet = useOptionalCloudlet();
+  const center = useCenter();
+  useEffect(() => {
+    if (!cloudlet || !center) return;
+    // One adapter for the Toaster and its center; the cleanup disconnects it.
+    return agent.connect(toasterAgent(cloudlet, { center }));
+  }, [cloudlet, center]);
+  return null;
+}
+```
+
+It takes the place of `toasterAgent(cloudlet)`: the bridge connects one component per name, and both are `toaster` unless you name them.
+
+The snapshot then holds the Toaster and its toasts, each with its place in the center, then the center, a record for each `group` and each notification that has left the Toaster. A notification keeps one `ref` for its whole life: the toast `toaster:3` stays `toaster:3` in the center. Neither a form's values nor the notifications' `data` reach the agent.
+
+On its own, unless your `allow` says no, the agent opens and closes the center, expands and collapses a group in the open center, and on a notification in the center takes `dismiss`, `show`, `fill`, `cancel` and `retry`. `open` and `show` need a mounted `NotificationCenter` and are refused while the person uses the Toaster. Nothing the agent does goes over what the person typed: `close`, `dismiss` and `fill` are refused there.
+
+A person is needed for the rest. `press` and `submit` follow the action's `agent` marker, as on a toast: `confirm`, the default, runs only with your approval, `deny` never. Clearing a group or the whole center always needs your approval, and nothing is cleared when a notification came or went since the agent looked. A step nobody approved opens the center for the person: on the notification, with its group expanded, or for the group or the whole center. Focus stays where it was, and while they use the Toaster the center opens once they stop. The Toaster's own `clear` still closes only its toasts; the center's notifications stay. Records, verbs, refusals and changes: [toasterAgent](/docs/agents/api/toast#notification-center).
+
 ## API Reference
 
 Everything here is exported from `@cloudlet/toast/center`, except the [registry item](#registry-item)'s two components. With React the center's slot is `ReactNode`: `NotificationCenterController<ReactNode>` is the center of a `ReactCloudletController`.
