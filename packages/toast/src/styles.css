@@ -15,12 +15,13 @@
   /*
    * The center's backdrop: the band it covers reaches this far past the column into the page; the
    * strongest blur radius, at the edge; the tone over the blur and the tone without one, each the
-   * share of the background at the edge.
+   * share of the background under the whole column, fading out across the band. The tones keep the
+   * column's own text at 4.5:1 over a busy page in both themes.
    */
   --cloudlet-center-backdrop-reach: 220px;
   --cloudlet-center-blur: 24px;
-  --cloudlet-center-blur-tint: 30%;
-  --cloudlet-center-tint: 45%;
+  --cloudlet-center-blur-tint: 65%;
+  --cloudlet-center-tint: 70%;
   --cloudlet-font-family: system-ui, sans-serif;
   --cloudlet-font-size: .875rem;
   /* Light theme; the dark values follow `data-theme` below. Border and neutral controls derive from the foreground. */
@@ -286,15 +287,21 @@
  * The backdrop (`data-backdrop`): a container at the edge, the column's width and the reach wide,
  * holding its layers, the tone last. The drawer's position fades each layer, never the container: an
  * `opacity`, `filter`, `mask`, `clip-path` or `will-change` here or on the root would cut a blur in
- * it off from the page.
+ * it off from the page. The tone is even under the whole column (its share of the background,
+ * `--cloudlet-center-tone-share`: `--cloudlet-center-tint`, or `--cloudlet-center-blur-tint` over
+ * blur layers) and fades out across the reach.
  */
 .cloudlet-center .cloudlet-center-backdrop {
   position: absolute; top: 0; bottom: 0; right: 0; width: min(calc(100% + var(--cloudlet-center-backdrop-reach)), 100vw); pointer-events: none;
+  --cloudlet-center-tone-to: left; --cloudlet-center-tone-share: var(--cloudlet-center-tint);
 }
-.cloudlet-center[data-side="left"] .cloudlet-center-backdrop { right: auto; left: 0; }
+.cloudlet-center[data-side="left"] .cloudlet-center-backdrop { right: auto; left: 0; --cloudlet-center-tone-to: right; }
 .cloudlet-center .cloudlet-center-backdrop > * { position: absolute; inset: 0; }
-.cloudlet-center .cloudlet-center-tone { background: linear-gradient(to left, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-tint), transparent), transparent); }
-.cloudlet-center[data-side="left"] .cloudlet-center-tone { background: linear-gradient(to right, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-tint), transparent), transparent); }
+.cloudlet-center .cloudlet-center-tone {
+  --cloudlet-center-column: min(var(--cloudlet-center-width), 100vw - 12px);
+  background: linear-gradient(to var(--cloudlet-center-tone-to), color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-tone-share), transparent) var(--cloudlet-center-column),
+    transparent calc(var(--cloudlet-center-column) + var(--cloudlet-center-backdrop-reach)));
+}
 /*
  * `blur` (`data-backdrop-layers`, 1 to 8): blur layers under the tone, each in a box only as wide as
  * its band, since a blur costs by its area. The zone, the reach and 90px into the column, splits into
@@ -303,8 +310,8 @@
  * and falling over the last, so neighbours overlap and no line shows where one ends; the strongest
  * (0) reaches the edge. Radii halve from `--cloudlet-center-blur` away from the edge; a single layer
  * blurs 0.7 of it and fades in over the whole zone. The tone over them is
- * `--cloudlet-center-blur-tint`, rising across the zone. A window narrower than 48rem and a browser
- * without `backdrop-filter` show no blur layers, only the tone of `tint`.
+ * `--cloudlet-center-blur-tint`. A window narrower than 48rem and a browser without `backdrop-filter`
+ * show no blur layers, only the tone of `tint`.
  */
 .cloudlet-center .cloudlet-center-blur { display: none; }
 .cloudlet-center[data-backdrop-layers="1"] { --cloudlet-center-layers: 1; }
@@ -341,12 +348,7 @@
       mask-image: linear-gradient(to left, transparent, #000 var(--cloudlet-center-step), #000 calc(2 * var(--cloudlet-center-step)), transparent calc(3 * var(--cloudlet-center-step)));
     }
     .cloudlet-center[data-side="left"] .cloudlet-center-blur[data-cloudlet-layer="0"] { left: 0; mask-image: linear-gradient(to left, transparent, #000 var(--cloudlet-center-step)); }
-    .cloudlet-center[data-backdrop-layers] .cloudlet-center-tone {
-      background: linear-gradient(to right, transparent, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-blur-tint), transparent) calc(var(--cloudlet-center-backdrop-reach) + 90px));
-    }
-    .cloudlet-center[data-side="left"][data-backdrop-layers] .cloudlet-center-tone {
-      background: linear-gradient(to left, transparent, color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-blur-tint), transparent) calc(var(--cloudlet-center-backdrop-reach) + 90px));
-    }
+    .cloudlet-center[data-backdrop-layers] .cloudlet-center-backdrop { --cloudlet-center-tone-share: var(--cloudlet-center-blur-tint); }
   }
 }
 .cloudlet-center .cloudlet-center-column {
@@ -534,13 +536,27 @@
 .cloudlet-center :is(.cloudlet-center-group-title, .cloudlet-center-more)::before {
   content: ""; position: absolute; inset-block: -10px; inset-inline: 0;
 }
+/*
+ * Text that stands on a backdrop (`blur`, `tint`) rather than on a card, the empty line, the button
+ * under a stack and a group's count, takes the foreground: the muted grey falls under 4.5:1 over a
+ * busy page through any tone that still shows the page.
+ */
+.cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-empty, .cloudlet-center-more, .cloudlet-center-group-count) { color: var(--cloudlet-foreground); }
 @media (hover: hover) {
-  .cloudlet-center .cloudlet-center-group-title:hover { background: var(--cloudlet-action-background); }
+  .cloudlet-center :is(.cloudlet-center-group-title, .cloudlet-center-more):hover { background: var(--cloudlet-action-background); }
   .cloudlet-center .cloudlet-center-more:hover { color: var(--cloudlet-foreground); }
 }
 /* Without hover a tap on the time never hits the hidden button; there cards clear by swipe. */
 @media (hover: none) { .cloudlet-center .cloudlet-card:not(:focus-within) .cloudlet-card-clear { pointer-events: none; } }
-@media (prefers-reduced-transparency: reduce) { .cloudlet-center .cloudlet-center-backdrop { display: none; } }
+/*
+ * The system's reduced transparency: the tone of `tint` in place of the blur (the app's way, `tint`
+ * and `data-reduced-transparency`, says it in `data-backdrop`). These rules come after the blur's
+ * and outrank or match them.
+ */
+@media (prefers-reduced-transparency: reduce) {
+  .cloudlet-center .cloudlet-center-backdrop > .cloudlet-center-blur { display: none; }
+  .cloudlet-center[data-backdrop-layers] .cloudlet-center-backdrop { --cloudlet-center-tone-share: var(--cloudlet-center-tint); }
+}
 /* Dark theme: forced, or `system` on a dark page. Border and neutral controls follow the foreground. */
 .cloudlet-host[data-theme="dark"] {
   --cloudlet-background: #1c1c1e; --cloudlet-foreground: #f5f5f7; --cloudlet-muted: #a1a1aa; --cloudlet-focus: #93b4ff;

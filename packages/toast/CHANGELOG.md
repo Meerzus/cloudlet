@@ -175,17 +175,24 @@
   other value being `blur`; it changes live without reopening, and the panel's root says which in
   `data-backdrop`. `blur` blurs the page under the column and a band past it progressively: five
   layers of `backdrop-filter`, the strongest at the edge and each next one half as strong towards the
-  column's inner side, every layer in a box only as wide as its masked band, under a tone that rises
-  across the band; Safari and every browser on iOS and iPadOS get one blur layer fading in from the
-  band's inner edge, and the root says how many in `data-backdrop-layers`. In a window narrower than
-  48rem and in a browser without `backdrop-filter` (Safari before 18 among them) `blur` shows the tone
-  of `tint`. `tint` is the tone the panel had, a gradient of the background from the edge over the
-  column and the band; `none` draws nothing under the column, so the header and "No notifications"
-  stand on the page. The backdrop fades in and out with the drawer's position as the tone did. New
-  tokens on `.cloudlet-host` set its look without JavaScript: `--cloudlet-center-tint` (45%, the
-  tone's share of the background at the edge), `--cloudlet-center-backdrop-reach` (220px, how far
-  the band reaches past the column), `--cloudlet-center-blur` (24px, the strongest radius) and
-  `--cloudlet-center-blur-tint` (30%, the tone over the blur). In forced colours a center with a
+  column's inner side, every layer in a box only as wide as its masked band, under a tone; Safari and
+  every browser on iOS and iPadOS get one blur layer fading in from the band's inner edge, and the
+  root says how many in `data-backdrop-layers`. In a window narrower than 48rem and in a browser
+  without `backdrop-filter` (Safari before 18 among them) `blur` shows the tone of `tint`. `tint` is
+  a tone of the background, even under the whole column and fading out across the band; `none`
+  draws nothing under the column, so the header and "No notifications" stand on the page, their
+  contrast the app's. The backdrop fades in and out with the drawer's position as the tone did. The
+  blur turns into the tone of `tint` under the system's `prefers-reduced-transparency: reduce` and
+  under `data-reduced-transparency` on an ancestor of the panel (by presence, live, `<html>` or
+  `<body>`; the way for Safari, which does not tell the page the system's setting), which also makes
+  `data-backdrop` say `tint`; an app cannot turn the blur on against either. New tokens on
+  `.cloudlet-host` set its look without JavaScript: `--cloudlet-center-tint` (70%, the tone's share
+  of the background under the column), `--cloudlet-center-backdrop-reach` (220px, how far the band
+  reaches past the column), `--cloudlet-center-blur` (24px, the strongest radius) and
+  `--cloudlet-center-blur-tint` (65%, the tone over the blur). With them the text that stands on the
+  backdrop keeps 4.5:1 over a busy page in both themes; on a backdrop the empty line, the button
+  under a stack and a group's count are in the foreground colour (muted with `none`), and the button
+  under a stack shows a hover background as a group's heading does. In forced colours a center with a
   backdrop gets a solid `Canvas` column instead, and one with `none` nothing. `motion.overrides`
   takes `backdrop: { layers, scrollTint }` for the laboratory (`layers` from 1 to 8, which also
   applies in Apple engines), and `NotificationCenterBackdropConstants` is exported.

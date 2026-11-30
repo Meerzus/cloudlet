@@ -158,6 +158,90 @@ describe('NotificationCenter backdrop', () => {
     expect(diagnostics).toEqual([]);
   });
 
+  describe('with data-reduced-transparency on an ancestor', () => {
+    afterEach(() => {
+      document.documentElement.removeAttribute('data-reduced-transparency');
+      document.body.removeAttribute('data-reduced-transparency');
+    });
+    /** Lets the ancestors' MutationObserver deliver and the panel render. */
+    const settle = () => act(async () => { await Promise.resolve(); });
+
+    it('draws the tone of tint in place of blur when <html> has it before the panel opens, with no blur layer ever in the document', () => {
+      document.documentElement.setAttribute('data-reduced-transparency', '');
+      const { center, diagnostics } = setup();
+      const observer = new MutationObserver(() => undefined);
+      observer.observe(document.body, { childList: true, subtree: true });
+      act(() => { center.open(); });
+      render(<NotificationCenter center={center} />);
+      // A blur layer drawn and dropped at once would be among the removed nodes.
+      const records = observer.takeRecords();
+      observer.disconnect();
+      const touched = records.flatMap((record) => [...record.addedNodes, ...record.removedNodes]);
+      expect(root()).toHaveAttribute('data-backdrop', 'tint');
+      expect(root()).not.toHaveAttribute('data-backdrop-layers');
+      expect(blurs()).toEqual([]);
+      expect([...container()!.children].map((child) => child.className)).toEqual(['cloudlet-center-tone']);
+      expect(touched.some((node) => node instanceof HTMLElement && (node.matches('.cloudlet-center-blur') || !!node.querySelector('.cloudlet-center-blur')))).toBe(false);
+      // By presence: any value, "false" too.
+      document.documentElement.setAttribute('data-reduced-transparency', 'false');
+      expect(root()).toHaveAttribute('data-backdrop', 'tint');
+      expect(diagnostics).toEqual([]);
+    });
+
+    it('follows the attribute on <body>, an ancestor between <html> and the panel, set and removed while the panel is open', async () => {
+      const { center } = setup();
+      act(() => { center.open(); });
+      render(<NotificationCenter center={center} />);
+      const panel = root();
+      expect(panel).toHaveAttribute('data-backdrop', 'blur');
+      expect(blurs()).toHaveLength(5);
+
+      document.body.setAttribute('data-reduced-transparency', 'true');
+      await settle();
+      expect(root()).toBe(panel);
+      expect(panel).toHaveAttribute('data-backdrop', 'tint');
+      expect(panel).not.toHaveAttribute('data-backdrop-layers');
+      expect(blurs()).toEqual([]);
+
+      document.body.removeAttribute('data-reduced-transparency');
+      await settle();
+      expect(panel).toHaveAttribute('data-backdrop', 'blur');
+      expect(panel).toHaveAttribute('data-backdrop-layers', '5');
+      expect(blurs()).toHaveLength(5);
+
+      // On <html> too, live; the panel's own root never carries it.
+      document.documentElement.setAttribute('data-reduced-transparency', '');
+      await settle();
+      expect(panel).toHaveAttribute('data-backdrop', 'tint');
+      expect(panel).not.toHaveAttribute('data-reduced-transparency');
+      document.documentElement.removeAttribute('data-reduced-transparency');
+      await settle();
+      expect(panel).toHaveAttribute('data-backdrop', 'blur');
+    });
+
+    it('is an "or" with the prop: tint stays tint, none stays none, and blur comes back only when both allow it', async () => {
+      const { center } = setup();
+      act(() => { center.open(); });
+      const { rerender } = render(<NotificationCenter center={center} backdrop="tint" />);
+      expect(root()).toHaveAttribute('data-backdrop', 'tint');
+      document.body.setAttribute('data-reduced-transparency', '');
+      await settle();
+      expect(root()).toHaveAttribute('data-backdrop', 'tint');
+      rerender(<NotificationCenter center={center} backdrop="none" />);
+      expect(root()).toHaveAttribute('data-backdrop', 'none');
+      expect(container()).toBeNull();
+      rerender(<NotificationCenter center={center} backdrop="blur" motion={{ overrides: { backdrop: { layers: 3 } } }} />);
+      expect(root()).toHaveAttribute('data-backdrop', 'tint');
+      expect(blurs()).toEqual([]);
+      document.body.removeAttribute('data-reduced-transparency');
+      await settle();
+      expect(root()).toHaveAttribute('data-backdrop', 'blur');
+      expect(root()).toHaveAttribute('data-backdrop-layers', '3');
+      rerender(<NotificationCenter center={center} backdrop="tint" />);
+      expect(root()).toHaveAttribute('data-backdrop', 'tint');
+    });
+  });
+
   describe('with the drawer moving', () => {
     beforeEach(() => { vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }); });
 

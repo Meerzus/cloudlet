@@ -1,5 +1,7 @@
-import type { ReactElement } from 'react';
+import { useLayoutEffect, useState } from 'react';
+import type { ReactElement, RefObject } from 'react';
 import type { NotificationCenterBackdropConstants } from '../center-react.js';
+import { watchAncestorAttribute } from './reduced.js';
 
 // The notification center's backdrop: what lies under its column and a band past it, at the panel's
 // edge. One container, the root's first drawn child, holds the backdrop's layers, the tone last; it
@@ -14,13 +16,41 @@ import type { NotificationCenterBackdropConstants } from '../center-react.js';
 // the backdrop without JavaScript; the markup only says how many layers there are and which is
 // which. A window narrower than 48rem and a browser without `backdrop-filter` hide the layers by
 // CSS and keep the tone.
+//
+// Reduced transparency turns the blur into the tone, never the other way: the app's way is `tint`
+// or `data-reduced-transparency` on any ancestor of the root (Safari does not tell the page the
+// system's setting); the system's `prefers-reduced-transparency: reduce` is CSS.
 
 /** The backdrop the app asks for: anything but `tint` and `none` is `blur`, the default. */
 export type CenterBackdrop = 'blur' | 'tint' | 'none';
 
-/** The `backdrop` prop as the panel uses it: `tint` and `none` as given, anything else `blur`. */
-export function resolveBackdrop(value: unknown): CenterBackdrop {
-  return value === 'tint' || value === 'none' ? value : 'blur';
+/**
+ * The `backdrop` prop as the panel uses it: `tint` and `none` as given, anything else `blur`; with
+ * the app's reduced transparency (`reduced`), `tint` in place of `blur`.
+ */
+export function resolveBackdrop(value: unknown, reduced = false): CenterBackdrop {
+  if (value === 'tint' || value === 'none') return value;
+  return reduced ? 'tint' : 'blur';
+}
+
+/** The ancestor attribute by which an app asks for reduced transparency, by presence. */
+export const REDUCED_TRANSPARENCY = 'data-reduced-transparency';
+
+/**
+ * Whether an ancestor of the panel's root has `data-reduced-transparency`, live. The panel is
+ * portalled into `document.body`, so its first render reads from there and draws no blur layers it
+ * would drop at once; the root's own ancestors are watched once it is in the document.
+ */
+export function useReducedTransparency(rootRef: RefObject<HTMLElement | null>): boolean {
+  const [reduced, setReduced] = useState(() => typeof document !== 'undefined' && !!document.body?.closest(`[${REDUCED_TRANSPARENCY}]`));
+  useLayoutEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const ancestors = watchAncestorAttribute(root, REDUCED_TRANSPARENCY, () => setReduced(ancestors.present()));
+    setReduced(ancestors.present());
+    return () => ancestors.dispose();
+  }, [rootRef]);
+  return reduced;
 }
 
 /**

@@ -149,9 +149,13 @@ export interface NotificationCenterProps {
    * one blur layer in Safari and other Apple engines; the tone of `tint` in a window narrower than
    * 48rem and where `backdrop-filter` is unsupported), `tint` (a tone fading from the edge,
    * `--cloudlet-center-tint` of `--cloudlet-background`) or `none` (nothing: the panel's header and
-   * empty line then stand on the page, whose contrast is the app's). Any other value is `blur`. The
-   * panel's root says which in `data-backdrop`, and with `blur` how many blur layers it has in
-   * `data-backdrop-layers`. Read on every render.
+   * empty line then stand on the page, whose contrast is the app's). Any other value is `blur`.
+   * Reduced transparency draws the tone of `tint` in place of `blur`: `data-reduced-transparency` on
+   * an ancestor of the panel (it is portalled into the body, so on `<body>` or `<html>`; by presence,
+   * live) and the system's `prefers-reduced-transparency: reduce`; an app cannot turn the blur on
+   * against the system. The panel's root says the app's result in `data-backdrop` (`tint` under the
+   * attribute; the system's setting is CSS and stays out of it), and with `blur` how many blur layers
+   * it has in `data-backdrop-layers`. Read on every render.
    */
   readonly backdrop?: 'blur' | 'tint' | 'none';
   /** Read on every render. */

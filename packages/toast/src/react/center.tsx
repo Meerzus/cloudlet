@@ -9,7 +9,7 @@ import { getCenterPort } from '../core/center.js';
 import type { NotificationCenterLabels, NotificationCenterPart, NotificationCenterProps, UseNotificationCenterResult } from '../center-react.js';
 import { content as announcementText, liveRegion } from './announcer.js';
 import { Body, defaultLabels as toasterLabels, glyph, Heading, partClasses, slotRenderer } from './card.js';
-import { appleEngine, BACKDROP_LAYERS, CenterBackdropLayers, resolveBackdrop, resolveCenterBackdrop } from './center-backdrop.js';
+import { appleEngine, BACKDROP_LAYERS, CenterBackdropLayers, resolveBackdrop, resolveCenterBackdrop, useReducedTransparency } from './center-backdrop.js';
 import { attachCenterGestures } from './center-gestures.js';
 import { useTwoStepClear } from './center-clear.js';
 import type { TwoStepClear } from './center-clear.js';
@@ -170,14 +170,15 @@ type PanelProps = NotificationCenterProps & {
 
 function Panel(props: PanelProps) {
   const { center, side, theme, dir, labels: custom, classNames, nonce, open, entries, groups } = props;
-  const backdrop = resolveBackdrop(props.backdrop);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // The app's reduced transparency (an ancestor's attribute) or `tint` draw the tone in place of blur.
+  const backdrop = resolveBackdrop(props.backdrop, useReducedTransparency(rootRef));
   // The engine is read once, when the panel mounts.
   const [apple] = useState(appleEngine);
   const layers = resolveCenterBackdrop(props.motion?.overrides?.backdrop, apple).layers;
   const actions = port(center);
   const forms = useSyncExternalStore(actions.subscribe, actions.forms, noForms);
   const dark = useSyncExternalStore(subscribeScheme, darkScheme, () => false);
-  const rootRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
