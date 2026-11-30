@@ -307,3 +307,43 @@ The panel is a Cloudlet host, `.cloudlet-host.cloudlet-center` in a portal in `<
 The tones keep the header and the lines on the backdrop readable over a busy page; lowering them makes that contrast yours. `classNames` adds your classes per part (`center`, `header`, `card`, `group`, `clear-all` and the rest) next to the own `cloudlet-*` classes. `theme` takes `system`, `light` or `dark`: pass your app's resolved theme, as to the Toaster; the root keeps it in `data-theme` and the active one in `data-resolved-theme`. `dir` follows the document's `dir` unless you give one. `side` is physical: the panel stays at the right edge in right-to-left pages too, until you pass `side="left"`.
 
 The registry item's `notification-center.css` maps your shadcn tokens (`--popover`, `--popover-foreground`, `--muted-foreground`, `--border`, `--ring`, `--accent`, `--font-sans`) onto the panel's. The bell takes a `className`, and `--notification-center-button-radius`, `--notification-center-badge` and `--notification-center-badge-foreground` on it change its corners and its badge.
+
+## Examples
+
+Each example takes the controller and the center that this page's owner created, as a component of your app takes them from yours ([Usage](#usage)). What they send goes to the same center as the Preview's.
+
+### Connect
+
+A component that has the controller only shows notifications: one with a description moves into the center when its eight seconds in the Toaster are up, or at once when you open the center. `center.open()` opens it from any button.
+
+<Example name="notification-center/connect" />
+
+### A group as a stack
+
+Three notifications with one `group` stand as one stack. Open the center and press the stack: it expands into three cards.
+
+<Example name="notification-center/groups" />
+
+### From your backend
+
+`center.add` with each notification's own `id` and `time`: no toast, and the entries stand by their time. Load them again, and the same ids answer `id-conflict`.
+
+<Example name="notification-center/backend" />
+
+### Keep across reloads
+
+This page creates its center with `persist`, and its `revive` calls `reviveDelivery` from this file. Order a cloud, open the center, then reload the page: the entry and its Track button are still there, and Track works.
+
+<Example name="notification-center/keep" />
+
+### A form in a notification
+
+Open the center while the question is in the Toaster: it moves there with what you typed. Send answers from the card, and the reply appears in the center at once.
+
+<Example name="notification-center/form" />
+
+### A button of your own
+
+`useNotificationCenter` gives your button the count and the props that open the center. A center answers to one button, where the focus returns when it closes, and on this page that is the Preview's bell, so this inbox owns a controller and a center of its own. Before the center exists the button is the disabled twin of [Your own button](#your-own-button) in Usage.
+
+<Example name="notification-center/button" />

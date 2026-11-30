@@ -1,6 +1,7 @@
 import type { CommandAction, NotificationData, ReactCloudletController } from '@cloudlet/toast';
 import type { NotificationCenterController, NotificationCenterPersist } from '@cloudlet/toast/center';
 import type { ReactNode } from 'react';
+import { reviveDelivery } from '@/components/docs/examples/notification-center/keep';
 
 /**
  * What the notification center's page sends to its center: the Preview's three buttons and the
@@ -68,10 +69,13 @@ export function sendFromBackend(center: PageCenter, now = Date.now()) {
 const isForecast = (data: NotificationData | null) =>
   typeof data === 'object' && data !== null && !Array.isArray(data) && (data as { readonly [key: string]: NotificationData })['demo'] === 'forecast';
 
-/** The page center's storage: the docs' key, and the forecast's button back by its `data`. */
+/**
+ * The page center's storage: the docs' key; the forecast's button back by its `data`, and the
+ * button of the live example that keeps a notification across reloads by the revive its file shows.
+ */
 export function docsCenterPersist(controller: ReactCloudletController): NotificationCenterPersist<ReactNode> {
   return {
     key: DOCS_CENTER_KEY,
-    revive: (stored) => (isForecast(stored.data) ? { action: remindMe(controller) } : undefined),
+    revive: (stored) => (isForecast(stored.data) ? { action: remindMe(controller) } : reviveDelivery(controller, stored)),
   };
 }
