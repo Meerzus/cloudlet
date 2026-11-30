@@ -1,7 +1,6 @@
 import { codeToTokens } from 'shiki';
 import { SHIKI_THEME } from './shiki-theme';
-import type { CodeTable } from './code-table';
-import type { CodeToken } from './toaster-settings';
+import type { CodeTable, CodeToken } from './code-table';
 
 /**
  * TSX as lines of tokens coloured by the documentation's Shiki theme, for code that does not come

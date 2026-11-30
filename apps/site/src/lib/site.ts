@@ -28,6 +28,8 @@ export const COLOR_PALETTE_PATH = `${COLOR_PICKER_PATH}#palette`;
 export const COLOR_PALETTE_DOCS_PATH = `${DOCS_PATH}/components/color-palette`;
 /** The onboarding tour's page in the docs; until it has a landing, its page in the Components panel too. */
 export const ONBOARDING_DOCS_PATH = `${DOCS_PATH}/components/onboarding`;
+/** The notification center's page in the docs, where the docs' Toaster runs on a controller with a center. */
+export const NOTIFICATION_CENTER_DOCS_PATH = `${DOCS_PATH}/components/notification-center`;
 /** The kit's page about the agent bridge, with its live demo. */
 export const AGENTS_DOCS_PATH = `${DOCS_PATH}/agents`;
 /** A component of the kit, as the header's Components panel and the footers list it. */

@@ -1,0 +1,33 @@
+---
+title: Notification center
+description: A panel at the edge of the screen that keeps the notifications your Toaster let go, in groups that expand into stacks, with a bell that counts what is new. Part of @cloudlet/toast, with a shadcn registry item for the bell.
+---
+
+`NotificationCenter` keeps what your Toaster lets go. A toast with a description, an action or an operation moves to the center when its time in the Toaster is up, and a notification your server kept arrives there directly with `center.add`. The center opens as a panel over the page, at its edge, where notifications of one `group` stand as a stack that expands. `useNotificationCenter` gives your own button the count of what arrived while the center was closed.
+
+## Preview
+
+The bell opens this page's own center. A notification you send moves into it after eight seconds, or straight away while the center is open. This page keeps its center in your browser's storage: reload, and the notifications are still there.
+
+<NotificationCenterPreview />
+
+## Installation
+
+The center ships in `@cloudlet/toast`, at its own entry `@cloudlet/toast/center`: with the Toaster installed, there is nothing new to add. It needs `@cloudlet/toast` 1.5.0 or newer.
+
+### From npm
+
+<InstallCommand command="npm install @cloudlet/toast" />
+
+Import `createNotificationCenter`, `NotificationCenter` and `useNotificationCenter` from `@cloudlet/toast/center`. The panel's styles are in the same `@cloudlet/toast/styles.css` as the Toaster's ([Import the styles](/docs/components/toaster#import-the-styles)).
+
+### The shadcn registry item
+
+<InstallCommand command="npx shadcn@latest add https://cloudlet.dev/r/notification-center.json" />
+
+The `notification-center` item copies two files into your project and adds `@cloudlet/toast` as a dependency:
+
+- **`components/ui/notification-center.tsx`**: `NotificationCenter`, the package's panel with every prop as it is and a `center` that may be `null` until you create it, and `NotificationCenterButton`, a bell button with a badge of new notifications.
+- **`components/ui/notification-center.css`**: the bridge from your shadcn tokens to the panel's, and the bell's styles.
+
+Neither file creates the center: the client component that creates your controller creates the center too, right after it, since notifications admitted before never reach the center. With the `toaster` item already installed, its files stay as they are and `package.json` does not change: both items use the same package.

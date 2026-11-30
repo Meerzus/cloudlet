@@ -459,6 +459,13 @@ html:has(.docs-shell) { background: var(--background); }
   font-family: var(--font-geist-mono), ui-monospace, monospace; font-size: 0.8125rem; color: var(--muted-foreground);
 }
 
+/* The notification center Preview: the bell, then the three ways to send. The site's controls are pills, and so is its bell. */
+.docs-center-preview { --notification-center-button-radius: 9999px; }
+/* On the dotted stage the ghost bell gets the triggers' rim and height, so it reads as the control it is. */
+.docs-center-preview .notification-center-button { width: 2.5rem; height: 2.5rem; border: 1px solid var(--border); }
+.docs-center-preview .docs-demo-stage { flex-direction: column; flex-wrap: nowrap; gap: 1rem; }
+.docs-center-triggers { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; }
+
 /* The onboarding Preview: a small app whose header the tour walks, Start tour, and what onFinish said. */
 .docs-onboarding-preview .docs-demo-stage { flex-direction: column; flex-wrap: nowrap; gap: 1rem; }
 .docs-tour-app {

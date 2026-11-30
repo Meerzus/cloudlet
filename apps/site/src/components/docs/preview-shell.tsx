@@ -4,7 +4,7 @@ import { Check, Copy } from 'lucide-react';
 import { Fragment, type ReactNode, type Ref } from 'react';
 import { useCopied } from '@/components/site/use-copied';
 import { DOCS_UI } from '@/lib/docs-ui-strings';
-import { codeText, type CodeToken } from '@/lib/toaster-settings';
+import { codeText, type CodeToken } from '@/lib/code-table';
 import { cn } from '@/lib/utils';
 
 /**

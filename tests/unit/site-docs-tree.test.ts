@@ -23,6 +23,7 @@ const SPEC_ORDER = [
   'components/color-picker',
   'components/color-palette',
   'components/onboarding',
+  'components/notification-center',
   '---Toaster guides---',
   `${TOASTER}/notifications`,
   `${TOASTER}/operations`,
@@ -99,7 +100,7 @@ describe('site docs tree', () => {
 
   it('lists only component pages under Components', () => {
     const group = meta.pages.slice(meta.pages.indexOf('---Components---') + 1, meta.pages.indexOf('---Toaster guides---'));
-    expect(group).toEqual([`${TOASTER}/index`, 'components/color-picker', 'components/color-palette', 'components/onboarding']);
+    expect(group).toEqual([`${TOASTER}/index`, 'components/color-picker', 'components/color-palette', 'components/onboarding', 'components/notification-center']);
   });
 
   it('has the notification Guides written, with Run blocks', () => {
@@ -211,6 +212,24 @@ describe('site docs tree', () => {
         new RegExp(`^\\| \`${name}\` \\| [^|]+ \\| \\[(?:createCloudlet|Toaster props)\\]\\(/docs/components/toaster/api/[^)]+\\) \\|$`, 'mu'),
       );
     }
+  });
+
+  it('keeps the notification center on one component page, its sections in the order of the others', () => {
+    const { fields, body } = frontmatter('components/notification-center');
+    expect(fields['title']).toBe('Notification center');
+    // Usage, Examples, Agent and API Reference follow in this order as they are written.
+    const order = ['Preview', 'Installation', 'Usage', 'Examples', 'Agent', 'API Reference'];
+    const headings = [...body.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
+    expect(headings.slice(0, 2)).toEqual(['Preview', 'Installation']);
+    expect(headings, 'sections in the order of the component pages').toEqual(order.filter((heading) => headings.includes(heading)));
+    const section = (name: string) => body.split(`\n## ${name}\n`)[1]?.split('\n## ')[0] ?? '';
+    expect(section('Preview'), 'Preview: the live preview of the page center').toMatch(/^<NotificationCenterPreview \/>$/mu);
+    const installation = section('Installation');
+    expect(installation, 'Installation: the version that has the center').toContain('`@cloudlet/toast` 1.5.0 or newer');
+    expect(installation, 'Installation: the entry it is imported from').toContain('`@cloudlet/toast/center`');
+    const commands = [...installation.matchAll(/<InstallCommand command="([^"]+)" \/>/gu)].map((match) => match[1]);
+    expect(commands).toEqual([INSTALL_COMMAND, 'npx shadcn@latest add https://cloudlet.dev/r/notification-center.json']);
+    for (const file of ['components/ui/notification-center.tsx', 'components/ui/notification-center.css']) expect(installation, file).toContain(`\`${file}\``);
   });
 
   it('runs the whole demo catalog in Examples, a group per heading with its blurb, in catalog order', () => {
