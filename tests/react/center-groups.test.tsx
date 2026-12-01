@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
+import { StrictMode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NotificationItem } from '@cloudlet/toast/center';
@@ -668,5 +669,84 @@ describe('NotificationCenter groups: two-step clears', () => {
     await user.click(groupClear());
     await user.click(groupClear());
     expect(onDismiss.mock.calls).toEqual([['deploy-3'], ['deploy-2'], ['deploy-1']]);
+  });
+});
+
+describe('NotificationCenter groups: shrinking to one card under StrictMode', () => {
+  const step = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }); });
+
+  /** Three deploys of one group and nothing else, in StrictMode, as a Next.js page in development renders them. */
+  async function strict(): Promise<CenterHarness> {
+    const now = Date.now();
+    const harness = createCenterHarness([1, 2, 3].map((index) => ({ id: `deploy-${index}`, title: `Deploy ${index}`, description: `Build ${index}`, group: 'Deploys', time: now - (10 - index) * MINUTE })));
+    render(<StrictMode><harness.App /></StrictMode>);
+    harness.open();
+    await step(1000);
+    return harness;
+  }
+  const exits = () => panel().querySelector('.cloudlet-center-exits')!;
+  const clearOf = (title: string) => within(within(panel()).getByRole('heading', { name: title }).closest('li')!).getByRole('button', { name: 'Clear notification' });
+  /** The lone card stands in the list as a card of its own: no place in a stack, nothing written on it. */
+  function expectLone(title: string) {
+    expect(within(panel()).queryByRole('group')).toBeNull();
+    expect(items()).toHaveLength(1);
+    const [card] = items();
+    expect(card).toHaveClass('cloudlet-card');
+    expect(card).not.toHaveAttribute('data-cloudlet-place');
+    expect(within(card!).getByRole('heading', { level: 3, name: title })).toBeInTheDocument();
+    expect(rules()[`[data-cloudlet-motion-key="${card!.getAttribute('data-cloudlet-motion-key')}"]`] ?? '').toBe('');
+  }
+  /** The last card is cleared: one copy leaves, and once it has gone the empty line stays. */
+  async function expectGoneForGood(title: string) {
+    act(() => { (clearOf(title) as HTMLButtonElement).click(); });
+    expect(exits().querySelectorAll('.cloudlet-card')).toHaveLength(1);
+    expect(new Set([...exits().children].map((copy) => copy.getAttribute('data-cloudlet-motion-key'))).size).toBe(exits().children.length);
+    await step(1000);
+    expect(exits().children).toHaveLength(0);
+    expect(within(panel()).getByText('No notifications')).toBeInTheDocument();
+    expect(panel().querySelector('.cloudlet-center-list')).toBeNull();
+    await step(1000);
+    expect(exits().children).toHaveLength(0);
+  }
+
+  it('dismisses the cards of an expanded group one by one down to empty, each leaving once and for good', async () => {
+    const harness = await strict();
+    act(() => { (more() as HTMLButtonElement).click(); });
+    await step(1000);
+    for (const title of ['Deploy 3', 'Deploy 2']) {
+      act(() => { (clearOf(title) as HTMLButtonElement).click(); });
+      expect(exits().querySelectorAll('.cloudlet-card')).toHaveLength(1);
+      await step(1000);
+      expect(exits().children).toHaveLength(0);
+    }
+    expectLone('Deploy 1');
+    await expectGoneForGood('Deploy 1');
+    expect(harness.calls.dismiss).toEqual(['deploy-3', 'deploy-2', 'deploy-1']);
+    expect(harness.items()).toEqual([]);
+  });
+
+  it('keeps the card an app\'s clear leaves of an expanded group a plain card that clears for good', async () => {
+    const harness = await strict();
+    act(() => { (more() as HTMLButtonElement).click(); });
+    await step(1000);
+    // The app clears two of the three at once (its own Clear, a server's answer).
+    harness.remove('deploy-3', 'deploy-2');
+    await step(1000);
+    expect(exits().children).toHaveLength(0);
+    expectLone('Deploy 1');
+    await expectGoneForGood('Deploy 1');
+  });
+
+  it('turns a collapsed stack that shrinks to one into a plain card that clears for good', async () => {
+    const harness = await strict();
+    harness.remove('deploy-1');
+    await step(1000);
+    expect(within(panel()).getByRole('group', { name: 'Deploys, 2 notifications' })).toBeInTheDocument();
+    harness.remove('deploy-3');
+    await step(1000);
+    expect(exits().children).toHaveLength(0);
+    expectLone('Deploy 2');
+    await expectGoneForGood('Deploy 2');
   });
 });

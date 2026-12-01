@@ -1186,6 +1186,11 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       inertCopy(copy);
     }
     const { top, left } = offsetIn(item, stack);
+    // A card leaves once: the latest capture replaces an earlier one. StrictMode's simulated unmount
+    // of a card that just mounted captures it after this commit's copies were made, and that capture
+    // waits for the next commit; were it the one where the card leaves, two copies under one key
+    // would share its exit, and the one whose completion was replaced would stay for good.
+    state.leaving = state.leaving.filter(leaving => leaving.key !== key);
     state.leaving.push({ key, item, copy, top, left, width: item.offsetWidth });
   }, []);
 
@@ -1203,6 +1208,8 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       inertCopy(copy);
       const opacity = Number(view.getComputedStyle(element).opacity);
       const { top, left } = offsetIn(element, stackRef.current);
+      // As a card's: the latest capture of one element replaces an earlier one.
+      state.texts = state.texts.filter(text => text.element !== element);
       state.texts.push({ element, copy, top, left, width: element.offsetWidth, opacity: Number.isFinite(opacity) ? opacity : 1 });
     },
   }), []);

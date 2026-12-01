@@ -349,6 +349,46 @@ test('Clear all in the panel\'s header clears the whole center with the second p
   await expect(dialog(page)).toBeVisible();
 });
 
+test('the cards of an expanded group dismissed one by one: the last one stands as a full card and leaves for good', async ({ page }) => {
+  await open(page);
+  await openCenter(page);
+  await deploys(page);
+  const item = groupItem(page, 'Deploys');
+  await dialog(page).getByRole('button', { name: 'Deploys · 2 more', exact: true }).click();
+  await expect(item).toHaveAttribute('data-expanded', 'true');
+  await still(page);
+  const width = (locator: Locator) => locator.evaluate(element => element.getBoundingClientRect().width);
+  const card = (title: string) => panel(page).locator('.cloudlet-center-list li.cloudlet-card').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
+  // A card of the expanded group is as wide as the list: a normal card's width.
+  const full = await width(card(DEPLOYS[0]!));
+  expect(full).toBeGreaterThan(200);
+  for (const title of DEPLOYS.slice(0, 2)) {
+    await card(title).hover();
+    await card(title).getByRole('button', { name: 'Clear notification' }).click();
+    // One copy leaves and is gone: `still` waits for an empty exits layer.
+    await still(page);
+  }
+  // The group shrank to one: a card of its own, no heading row, as wide as before, at rest.
+  const lone = topLevel(page);
+  await expect(lone).toHaveCount(1);
+  await expect(lone).toHaveClass(/cloudlet-card/);
+  await expect(lone).not.toHaveAttribute('data-cloudlet-place', /.*/);
+  await expect(lone.getByRole('heading', { level: 3 })).toHaveText(DEPLOYS[2]!);
+  await expect(dialog(page).getByRole('group')).toHaveCount(0);
+  expect(Math.abs(await width(lone) - full)).toBeLessThan(0.5);
+  expect(await lone.evaluate(element => getComputedStyle(element).transform)).toBe('none');
+  await lone.hover();
+  await lone.getByRole('button', { name: 'Clear notification' }).click();
+  await expect(dialog(page).getByText('No notifications')).toBeVisible();
+  await still(page);
+  // The empty line stays: no card comes back, in the list or as a copy that never left.
+  await page.waitForTimeout(600);
+  await expect(dialog(page).getByText('No notifications')).toBeVisible();
+  await expect(panel(page).locator('li')).toHaveCount(0);
+  await expect(panel(page).locator('.cloudlet-center-exits > *')).toHaveCount(0);
+  await expect(page.getByTestId('center-state')).toContainText('0 notifications');
+});
+
 test('with the keyboard a stack expands and collapses; after a group is cleared focus goes to the next item, after the last to the heading', async ({ page }, info) => {
   await open(page);
   await fillGroups(page);
