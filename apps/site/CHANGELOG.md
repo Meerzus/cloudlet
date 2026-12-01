@@ -5,6 +5,41 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
+## Unreleased
+
+### Onboarding
+
+- A step with `advanceOn` keeps Next and →: pressing its target (or its `advanceOn` event there)
+  goes on, and so does Next, so a person who would rather read on is never stuck. The new step flag
+  `requireAction: true` brings back the strict step: no Next, → does nothing, and the agent's `next`
+  is refused; without `advanceOn` it goes on by a press on the target. Through the agent adapter,
+  `waitsForPerson` is true only for such steps. In the checklist a task with a target is still marked
+  only by acting on it — `requireAction` is `true` there unless the step says `requireAction: false`,
+  which gives its show a Done that marks the task too.
+- A step's `target` can also be `{ id }` (found by `getElementById`, no escaping), `{ testId }`
+  (found by `data-testid`, or the attribute the new `testIdAttribute` prop of `Onboarding` and
+  `OnboardingChecklist` names, such as `data-cy`; the value is escaped) or an element itself;
+  selectors, refs and functions work as before. In development the console warns about a target that
+  can never point at anything and about a `testIdAttribute` that is not an attribute name, and the
+  agent's `waiting.target` names the new forms (`id "billing"`, `test id "billing" ([data-testid])`,
+  `element <button#create>`). A target the page replaces with a new element is found again and
+  followed, and `advanceOn` listens on the new one.
+- Steps that ask the person to drag something: while a pointer is pressed and moved, an HTML drag
+  runs (or a library such as dnd-kit moves the target with a transform), and for a few calm frames
+  after it, a key or a transition, the tour measures its target every frame, so the cutout and the
+  ring stay on it. During the drag the pill holds its place and lets the pointer and drops through,
+  the page is not scrolled to the target, focus stays put, and Esc and the arrows belong to the drag
+  — also while focus is on something draggable — instead of skipping or paging the tour; once the
+  drag ends the pill springs beside the target. A step's new `areas` (drop zones, in the same forms as
+  `target`) are cut out of the dimming beside the target, outlined, kept live and in the Tab round,
+  followed as they move, and listened on by `advanceOn`, so `advanceOn: { event: "drop" }` goes on
+  when something lands there. New `--onboarding-area-edge` and `--onboarding-area-ring` variables
+  style their outline; the layer carries `data-dragging` during a drag.
+- The Onboarding page has Targets, Acting on the target and Interactive steps and drag and drop
+  sections, a live Drag and drop example (a card dragged into a column with plain pointer events; the
+  step goes on when it lands, and Next works too), and the new props and step fields in its
+  references. The registry item carries the changes.
+
 ## 2026-11-29
 
 ### Website
