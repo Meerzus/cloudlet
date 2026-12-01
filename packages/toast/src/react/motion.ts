@@ -33,16 +33,23 @@ export const MOTION = {
   /** Reduced motion: every transition becomes an opacity change of this length; swipes are off. */
   reduced: 80,
   /**
-   * Swipes: the axis is decided after `intent` px; a release commits past
-   * `distance` of the swiped dimension, or after `minDistance` px with `velocity` px/ms
-   * towards the commit (a flick back cancels). Edges resist with the rubber-band
-   * coefficient; a trackpad swipe ends after `wheelIdle` ms without wheel events and commits
-   * as soon as its release would; for `wheelLock` ms after that the same stream cannot commit
-   * again (one gesture keeps accelerating), later only a faster or reversed delta starts a new swipe.
-   * Released offsets spring home with the `slide` spring and the release velocity.
-   * Collapsing towards the screen edge has little room: it also commits after `edge` px.
+   * Swipes: the axis is decided after `intent` px; the content follows the finger 1:1. A release
+   * commits past `distance` of the swiped dimension, or as a flick: at least `flick` px of travel
+   * with a release speed of `velocity` px/ms or more towards the commit (a flick back cancels).
+   * The release speed is the travel over the last `window` ms of input, at most `maxVelocity`
+   * px/ms, so events that arrive in a burst (a stall, batched trackpad deltas) are no flick, and a
+   * pause before letting go is none either. Edges resist with the rubber-band coefficient over
+   * `resist` px where the swipe has nowhere to go; a trackpad swipe ends after `wheelIdle` ms
+   * without wheel events and commits as soon as its release would; for `wheelLock` ms after that
+   * the same stream cannot commit again (one gesture keeps accelerating), later only a faster or
+   * reversed delta starts a new swipe. Released offsets spring home with the `slide` spring and the
+   * release velocity. Collapsing towards the screen edge has little room: it also commits after
+   * `edge` px.
    */
-  swipe: { intent: 8, distance: 0.3, minDistance: 24, velocity: 0.5, edge: 32, rubberBand: 0.55, wheelIdle: 140, wheelLock: 400, suppressClick: 500 },
+  swipe: {
+    intent: 8, distance: 0.4, flick: 60, velocity: 0.6, maxVelocity: 3, window: 100, resist: 24,
+    edge: 32, rubberBand: 0.55, wheelIdle: 140, wheelLock: 400, suppressClick: 500,
+  },
 } as const;
 
 /** The tunable part of MOTION: everything but the swipe thresholds. */

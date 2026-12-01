@@ -15,6 +15,11 @@ main label { display: grid; gap: 0.3rem; }
 main :focus-visible { outline: 3px solid #2755c4; outline-offset: 3px; }
 @media (max-width: 32rem) { main { margin-block: 2rem 10rem; padding: 1rem; } }
 main output { display: block; margin-block: 1rem; overflow-wrap: anywhere; }
+/* `&cssZoom=`: a CSS zoom on the page; `nested` multiplies two (2 on <html>, 0.75 on <body>, where the Toaster portals) into 1.5. */
+html[data-lab-zoom="1.5"] { zoom: 1.5; }
+html[data-lab-zoom="0.75"] { zoom: 0.75; }
+html[data-lab-zoom="nested"] { zoom: 2; }
+html[data-lab-zoom="nested"] body { zoom: 0.75; }
 body[data-surface-narrow="true"] .cloudlet-host { max-width: 248px; }
 body[data-surface-font="large"] .cloudlet-host { --cloudlet-font-family: Georgia, serif; --cloudlet-font-size: 20px; }
 body[data-surface-hidden="true"] .cloudlet-host { display: none; }

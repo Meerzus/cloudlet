@@ -66,3 +66,54 @@ notifications.dispose();
 import { toasterAgent, type ToasterAgent } from '@cloudlet/toast/agent';
 const agentView: ToasterAgent = toasterAgent(createCloudlet(), { name: 'consumer' });
 void agentView.snapshot();
+
+// The notification center subpath resolves from the tarball too: it shows the app's own array.
+import {
+  NotificationCenter, useNotificationCenter,
+  type NotificationCenterComponent, type NotificationCenterLabels, type NotificationCenterPart,
+  type NotificationCenterMotionConstants, type NotificationCenterMotionOverrides, type NotificationCenterOpenOptions,
+  type NotificationCenterProps, type NotificationItem, type NotificationParts, type UseNotificationCenter, type UseNotificationCenterResult,
+} from '@cloudlet/toast/center';
+const items: readonly NotificationItem[] = [
+  { id: 'invoice', title: 'Invoice paid', time: Date.now(), group: 'billing', kind: 'success', read: false, data: { invoice: 'INV-1' } },
+  { id: 'deploy', title: createElement('strong', null, 'Deploy'), description: 'Ready', time: new Date(), actions: [{ id: 'open', label: 'Open' }] },
+];
+// @ts-expect-error An item needs its id and time.
+const missing: NotificationItem = { title: 'No id' };
+// @ts-expect-error An action has an id and a label.
+const wrongAction: NotificationItem = { id: 'x', title: 'X', time: 0, actions: [{ label: 'Open' }] };
+const renderCard = (item: NotificationItem, parts: NotificationParts): ReactNode => createElement('div', null, parts.icon, parts.title, parts.time, item.id);
+const drawer: NotificationCenterProps = {
+  notifications: items, side: 'left', theme: 'dark', dir: 'rtl',
+  onDismiss: (id: string) => void id, onClear: (ids: readonly string[]) => void ids, onAction: (id: string, actionId: string) => void [id, actionId],
+  onRead: (ids: readonly string[]) => void ids, renderNotification: renderCard,
+  labels: { title: 'Inbox', kind: (kind) => kind, unread: 'New', time: (time, now) => `${Math.round((now - time) / 1000)}s` },
+  classNames: { center: 'app-center', card: 'app-card', unread: 'app-dot' },
+  motion: { timeScale: 0.5, overrides: { open: { stiffness: 900 }, lag: 0.08, stack: { expand: { stiffness: 900 } } } }, reducedMotion: true, nonce: 'n0nce',
+  backdrop: 'tint', open: true, onOpenChange: (open: boolean) => void open,
+};
+const openOptions: NotificationCenterOpenOptions = { defaultOpen: true };
+const centerMotion: NotificationCenterMotionConstants['open'] = { stiffness: 320, damping: 36, mass: 1 };
+// @ts-expect-error An override takes the center's own constants only.
+const wrongMotion: NotificationCenterMotionOverrides = { shapeOpen: { stiffness: 900 } };
+const drawerComponent: NotificationCenterComponent = NotificationCenter;
+const drawerHook: UseNotificationCenter = useNotificationCenter;
+const part: NotificationCenterPart = 'stack-clear';
+// @ts-expect-error No such part.
+const wrongPart: NotificationCenterPart = 'field-error';
+const centerLabels: Partial<NotificationCenterLabels> = { clearAllConfirm: (count: number) => `Remove ${count}` };
+// @ts-expect-error The count of `clearGroupConfirm` is a number.
+const wrongConfirm: Partial<NotificationCenterLabels> = { clearGroupConfirm: (count: string) => count };
+function Bell(): ReactNode {
+  const state: UseNotificationCenterResult = useNotificationCenter(openOptions);
+  const unread: number = items.filter((item) => item.read === false).length;
+  return createElement('div', null,
+    createElement('button', { type: 'button', ...state.triggerProps }, `Bell ${unread}`),
+    createElement(NotificationCenter, { center: state, notifications: items, onDismiss: () => state.setOpen(false) }));
+}
+void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComponent, drawerHook, part, wrongPart, centerLabels, wrongConfirm,
+  centerMotion, wrongMotion, missing, wrongAction];
+// @ts-expect-error The drawer needs the app's notifications.
+void createElement(NotificationCenter, {});
+// @ts-expect-error The side is physical: left or right.
+void createElement(NotificationCenter, { notifications: items, side: 'start' });

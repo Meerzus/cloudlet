@@ -242,11 +242,21 @@ html[data-reduced-motion] .kh-kind:hover { translate: none; }
   position: relative;
   display: inline-flex;
   max-width: 100%;
+  /* Wider than its column (five components in the install section's column, on a phone), the row scrolls. */
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
   padding: 0.25rem;
   border-radius: 9999px;
-  background: color-mix(in oklab, var(--background) 70%, transparent);
+  /* Dense enough that the unpressed names keep 4.5:1 over the hero's paint (a light palette, dark theme). */
+  background: color-mix(in oklab, var(--background) 76%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent);
 }
+.kit-install-items::-webkit-scrollbar { display: none; }
+/* The edge that hides a segment fades (useSegmentScroll in install-command.tsx). */
+.kit-install-items[data-more-end] { mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent); }
+.kit-install-items[data-more-start] { mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent); }
+.kit-install-items[data-more-start][data-more-end] { mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent); }
 .kit-install-indicator { top: 0.25rem; bottom: 0.25rem; background: var(--foreground); }
 .kit-install-items button {
   position: relative;
@@ -283,7 +293,7 @@ html[data-reduced-motion] .kh-kind:hover { translate: none; }
 .kit-install-command:active { scale: 0.985; }
 .kit-install-command:focus-visible { box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--foreground) 10%, transparent), 0 0 0 3px color-mix(in oklab, var(--ring) 60%, transparent); }
 .kit-install-prompt { color: var(--muted-foreground); user-select: none; }
-.kit-install-text { min-width: 0; }
+.kit-install-text { min-width: 0; overflow-wrap: anywhere; }
 .kit-install-item { display: inline-block; font-weight: 600; }
 .kit-install-copy {
   display: grid;
@@ -305,6 +315,10 @@ html[data-reduced-motion] .kh-kind:hover { translate: none; }
 @media (max-width: 39.99rem) {
   .kit-install-items button { padding: 0 0.625rem; font-size: 0.75rem; }
   .kit-install-command { font-size: 0.75rem; }
+}
+/* The narrowest phones (320 px): smaller segments, so more of the row shows before it scrolls. */
+@media (max-width: 22.49rem) {
+  .kit-install-items button { padding: 0 0.3125rem; font-size: 0.6875rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .kit-install-icon, .kit-install-command, .kit-press { transition: opacity 150ms ease; }
@@ -723,8 +737,9 @@ html[data-reduced-motion] .kit-open-arrow { transition: none; }
 .ki-code-copy:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 60%, transparent); }
 .ki-code-copy-icon { width: 0.875rem; height: 0.875rem; }
 
-/* All three snippets share one cell: the sheet keeps the tallest one's height and a switch swaps them by blur. */
-.ki-snippets { display: grid; padding: 1rem 1.25rem 1.25rem; }
+/* All the snippets share one cell: the sheet keeps the tallest one's height and a switch swaps them by blur.
+   The column keeps to the sheet's width, so a long token (an import path without hyphens) wraps inside it. */
+.ki-snippets { display: grid; grid-template-columns: minmax(0, 1fr); padding: 1rem 1.25rem 1.25rem; }
 .ki-snippet {
   grid-area: 1 / 1;
   margin: 0;
@@ -799,6 +814,10 @@ input.ki-edit { field-sizing: content; min-width: 1ch; max-width: 100%; caret-co
 .ki-run:disabled { opacity: 0.5; }
 .ki-run:focus-visible { box-shadow: 0 0 0 2px var(--background), 0 0 0 5px color-mix(in oklab, var(--ring) 70%, transparent); }
 .ki-run-icon { width: 0.875rem; height: 0.875rem; }
+/* The bell after <NotificationCenterButton />: a pill like Run, with a rim so the ghost button reads on the sheet. */
+.ki-live .ki-bell { --notification-center-button-radius: 9999px; border: 1px solid var(--border); }
+/* What the center's Run says to a screen reader; the badge says it to the eye. */
+.ki-status { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 
 /* The pill that flies out to the page's Island, drawn like the package's own: light or dark with the page, its icon a tinted circle with the glyph in the kind's colour. */
 .ki-pill {

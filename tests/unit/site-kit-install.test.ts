@@ -25,7 +25,7 @@ function filesOf(name: string): string[] {
 
 /** Whether `source` exports `name` as a function, a const or in an `export { … }` list. */
 function exportsName(source: string, name: string): boolean {
-  return new RegExp(`export (?:async )?(?:function|const|class) ${name}\\b|export \\{[^}]*\\b${name}\\b[^}]*\\}`).test(source);
+  return new RegExp(`export (?:async )?(?:function|const|class) ${name}\\b|export (?:type )?\\{[^}]*\\b${name}\\b[^}]*\\}`).test(source);
 }
 
 describe('kit install section', () => {
@@ -49,6 +49,9 @@ describe('kit install section', () => {
     expect(INSTALL_SNIPPETS['color-picker'].adds).toMatch(/Nothing goes into package\.json/);
     expect(itemOf('color-palette').registryDependencies).toEqual(['@cloudlet/color-picker']);
     expect(INSTALL_SNIPPETS['color-palette'].adds).toMatch(/color picker/);
+    expect(itemOf('notification-center').dependencies).toEqual(itemOf('toaster').dependencies);
+    expect(itemOf('notification-center').registryDependencies).toBeUndefined();
+    expect(INSTALL_SNIPPETS['notification-center'].adds).toContain('@cloudlet/toast');
   });
 
   it('imports only what the item, or its npm dependency, exports', () => {
@@ -59,9 +62,10 @@ describe('kit install section', () => {
         if (from === 'react') {
           expect(names, item).toEqual(['useState']);
           continue;
-        } else if (from === '@cloudlet/toast') {
-          expect(itemOf(item).dependencies?.some((dependency) => dependency.startsWith(`${from}@`)), item).toBe(true);
-          source = read('packages/toast/src/index.ts');
+        } else if (from === '@cloudlet/toast' || from === '@cloudlet/toast/center') {
+          // The package's root entry or its center entry: the item asks for the package itself.
+          expect(itemOf(item).dependencies?.some((dependency) => dependency.startsWith('@cloudlet/toast@')), item).toBe(true);
+          source = read(from === '@cloudlet/toast' ? 'packages/toast/src/index.ts' : 'packages/toast/src/center.ts');
         } else {
           // The CLI puts a `registry:ui` file under components/ui, keeping its folder under ui/ (the docs' tables).
           const rest = from.replace('@/components/ui/', '');
@@ -69,7 +73,8 @@ describe('kit install section', () => {
           expect(file, `${item}: ${from}`).toBeDefined();
           source = read(file!);
         }
-        for (const name of names) expect(exportsName(source, name), `${item}: ${name} from ${from}`).toBe(true);
+        // `type Name` imports a type: the file exports it in an `export type { … }` list.
+        for (const name of names) expect(exportsName(source, name.replace(/^type /u, '')), `${item}: ${name} from ${from}`).toBe(true);
       }
     }
   });
@@ -79,7 +84,7 @@ describe('kit install section', () => {
     for (const kind of SNIPPET_KINDS) expect(kinds).toContain(`'${kind}'`);
     for (const item of REGISTRY_ITEMS) {
       const body = usageLines(item, SNIPPET_START).join('\n');
-      for (const { names } of INSTALL_SNIPPETS[item].imports) for (const name of names) expect(body, `${item}: ${name}`).toContain(name);
+      for (const { names } of INSTALL_SNIPPETS[item].imports) for (const name of names) expect(body, `${item}: ${name}`).toContain(name.replace(/^type /u, ''));
     }
   });
 
@@ -88,6 +93,7 @@ describe('kit install section', () => {
     expect(snippetCode('toaster', values)).toContain('controller.show({ title: "Say \\"hi\\"", kind: "error" });');
     expect(snippetCode('color-picker', values)).toContain('useState("oklch(70% 0.19 48)")');
     expect(snippetCode('color-palette', values)).toContain('useState(["#000000"])');
+    expect(snippetCode('notification-center', { ...values, note: 'Say "hi"' })).toContain('title: "Say \\"hi\\"", time: Date.now(), read: false }, ...list]);');
     for (const item of REGISTRY_ITEMS) {
       const code = snippetCode(item, SNIPPET_START);
       expect(highlight(code).map((token) => token.text).join('')).toBe(code);

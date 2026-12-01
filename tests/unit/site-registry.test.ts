@@ -11,25 +11,34 @@ const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta
  */
 describe('site registry (/r)', () => {
   it('serves the built catalog and item unchanged', () => {
-    for (const name of ['registry.json', 'toaster.json', 'color-picker.json', 'color-palette.json']) {
+    for (const name of ['registry.json', 'toaster.json', 'color-picker.json', 'color-palette.json', 'onboarding.json', 'notification-center.json']) {
       expect(JSON.parse(read(`apps/site/public/r/${name}`)), name).toEqual(JSON.parse(read(`registry/r/${name}`)));
     }
   });
 
   it('keeps the source out of the catalog, as the shadcn registry index requires', () => {
     const catalog = JSON.parse(read('registry/r/registry.json')) as { items: { name: string; files: object[] }[] };
-    expect(catalog.items.map((entry) => entry.name)).toEqual(['toaster', 'color-picker', 'color-palette']);
+    expect(catalog.items.map((entry) => entry.name)).toEqual(['toaster', 'color-picker', 'color-palette', 'onboarding', 'notification-center']);
     for (const entry of catalog.items) for (const file of entry.files) expect(file, entry.name).not.toHaveProperty('content');
-    for (const name of ['toaster', 'color-picker', 'color-palette']) {
+    for (const name of ['toaster', 'color-picker', 'color-palette', 'onboarding', 'notification-center']) {
       const item = JSON.parse(read(`registry/r/${name}.json`)) as { files: { content?: string }[] };
       expect(item.files.every((file) => typeof file.content === 'string' && file.content.length > 0), name).toBe(true);
     }
   });
 
-  it('serves the color picker and the palette exactly as the site runs them (rerun registry:build after editing them)', () => {
-    for (const name of ['color-picker', 'color-palette']) {
+  it("serves the color picker, the palette, the tour and the center's wrapper exactly as the site runs them (rerun registry:build after editing them)", () => {
+    for (const name of ['color-picker', 'color-palette', 'onboarding', 'notification-center']) {
       const item = JSON.parse(read(`registry/r/${name}.json`)) as { files: { path: string; content: string }[] };
       for (const file of item.files) expect(file.content, file.path).toBe(read(file.path));
+    }
+  });
+
+  it("asks for the Toaster's package at the same version for the center's wrapper", () => {
+    const toast = JSON.parse(read('packages/toast/package.json')) as { name: string; version: string };
+    for (const name of ['toaster', 'notification-center']) {
+      const item = JSON.parse(read(`registry/r/${name}.json`)) as { dependencies?: string[]; registryDependencies?: string[] };
+      expect(item.dependencies, name).toEqual([`${toast.name}@${toast.version}`]);
+      expect(item.registryDependencies, name).toBeUndefined();
     }
   });
 

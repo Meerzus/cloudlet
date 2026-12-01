@@ -125,3 +125,35 @@ describe('HSV', () => {
     expect(rgbToOklch(rgb(120, 120, 120)).c).toBe(0);
   });
 });
+
+describe('parseToHsva', () => {
+  const overflowing = [
+    'hsl(1e309 100% 50%)',
+    'hsl(1e309deg 100% 50%)',
+    'hsl(1e308turn 100% 50%)',
+    'hsl(1e308rad 100% 50% / 0.5)',
+    'hsla(-1e309, 100%, 50%, 1)',
+    'oklch(60% 0.1 1e309)',
+    'oklch(60% 0.1 1e308turn)',
+    'oklch(60% 1e309 30)',
+  ];
+
+  it('rejects a color whose hue or chroma does not reduce to a finite number, instead of NaN channels', () => {
+    for (const input of overflowing) {
+      expect(parseToHsva(input), input).toBeNull();
+      expect(parseColor(input), input).toBeNull();
+      expect(detectFormat(input), input).toBeNull();
+    }
+  });
+
+  it('reads ordinary colors as before', () => {
+    for (const input of ['#4d7399', '#f80c', 'rgb(255 128 0 / 50%)', 'rgb(1e309 0 0)', 'hsl(24 100% 50%)', 'hsl(1e20 100% 50%)', 'hsla(0.5turn 100% 50% / 0.25)', 'oklch(62.8% 0.258 29.2)', 'oklch(70% 0.1 -90)']) {
+      const hsva = parseToHsva(input);
+      expect(hsva, input).toEqual(rgbToHsv(parseColor(input)!));
+      expect([hsva!.h, hsva!.s, hsva!.v, hsva!.a].every(Number.isFinite), input).toBe(true);
+    }
+    expect(parseToHsva('hsl(24 100% 50%)')).toEqual({ h: 24, s: 1, v: 1, a: 1 });
+    expect(formatHsva(parseToHsva('rgb(1e309 0 0)')!, 'hex')).toBe('#ff0000');
+    expect(parseToHsva('var(--accent)')).toBeNull();
+  });
+});

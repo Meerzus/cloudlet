@@ -9,7 +9,7 @@
       "title": "Cloudlet Toaster",
       "description": "Client Provider/Toaster adapter with shadcn theme tokens. The application explicitly owns its @cloudlet/toast controller.",
       "dependencies": [
-        "@cloudlet/toast@1.4.0"
+        "@cloudlet/toast@1.5.0"
       ],
       "files": [
         {
@@ -81,6 +81,77 @@
         }
       ],
       "docs": "Import ColorPalette from components/ui/color-palette/color-palette; it imports its own color-palette.css and the color picker it is built on. colors/onChange take and return an array of hex, rgb(), hsl() or oklch() strings in `format`; `max` caps the count (4 by default), `name` adds one hidden input per color, `labels.picker` translates the pickers. Styles read the shadcn tokens --background, --foreground, --border and --ring. color-palette-agent.ts (useColorPaletteAgent) connects the palette to the Cloudlet agent bridge and costs nothing until you import it.",
+      "type": "registry:ui"
+    },
+    {
+      "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+      "name": "onboarding",
+      "title": "Cloudlet Onboarding",
+      "description": "A product tour: the page dims around a cutout that morphs from target to target on interruptible springs, with a dark pill beside it carrying the step's title, text, count and Back, Next, Done and Skip. Arrow keys, Esc, focus that returns where it was, and storageKey to show a tour once. OnboardingChecklist turns the same steps into a \"Get started\" pill that grows into a list of tasks: a task shows its element and acting on it marks it done, and progress stays under its own storageKey. No dependencies.",
+      "files": [
+        {
+          "path": "apps/site/src/components/ui/onboarding/onboarding.tsx",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/onboarding.css",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/geometry.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/spring-channel.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/storage.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/checklist.tsx",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/checklist.css",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/onboarding-agent.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding/checklist-agent.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/lib/spring.ts",
+          "type": "registry:lib"
+        }
+      ],
+      "docs": "Import Onboarding from components/ui/onboarding/onboarding; it imports its own onboarding.css. steps take an id, a target (a CSS selector, a ref or a function returning the element), a title and an optional body; open/onOpenChange and step/onStepChange control it, onFinish hears completed or skipped, storageKey remembers a finished defaultOpen tour in localStorage. The pill is dark in both themes and reads its colors from --onboarding-* variables; the shadcn token --ring colors the ring when overlay=\"none\". The tour renders in a portal in body (the top layer where popover is supported), so .dark and data-reduced-motion count on body or html. OnboardingChecklist from components/ui/onboarding/checklist imports its own checklist.css and takes the same steps (a step's task is its line in the list): pressing a task shows it with a ring on its target, and a press on the target (or the step's advanceOn) marks it done; done/onDoneChange let the app mark tasks, and storageKey keeps its own record, not the tour's. onboarding-agent.ts (useOnboardingAgent) and checklist-agent.ts (useOnboardingChecklistAgent) connect the tour and the checklist to the Cloudlet agent bridge and cost nothing until you import them.",
+      "type": "registry:ui"
+    },
+    {
+      "$schema": "https://ui.shadcn.com/schema/registry-item.json",
+      "name": "notification-center",
+      "title": "Cloudlet Notification Center",
+      "description": "A panel at the edge of the screen for your app's own notifications, from any source (a REST API, a WebSocket, local state), in groups that expand from stacks, and a bell button with a badge of the count you give it. The center never changes your list: dismiss, clear, actions and reading are callbacks.",
+      "dependencies": [
+        "@cloudlet/toast@1.5.0"
+      ],
+      "files": [
+        {
+          "path": "apps/site/src/components/ui/notification-center.tsx",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/notification-center.css",
+          "type": "registry:ui"
+        }
+      ],
+      "docs": "Import NotificationCenter, NotificationCenterButton and useNotificationCenter from components/ui/notification-center; it imports @cloudlet/toast/styles.css and its own notification-center.css. Keep your notifications in your own state (fetched, pushed over a socket or local) and pass them as notifications={items}; update the array in onDismiss, onClear, onAction and onRead, and the panel animates the change. Spread one useNotificationCenter() result on the bell (center={center}) and the panel; give the bell count={unread}. Styles read the shadcn tokens --popover, --border, --accent and --ring. The toaster item's files are left as they are. See https://cloudlet.dev/docs/components/notification-center.",
       "type": "registry:ui"
     }
   ]

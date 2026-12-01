@@ -28,7 +28,7 @@ Read on every render of the Toaster.
 | `close` | `string` | `'Close notification'` | Name of the close button. |
 | `retry` | `string` | `'Retry'` | Text of the retry button of a failed operation. |
 | `cancel` | `string` | `'Request cancellation'` | Text of the cancel button of a pending operation. |
-| `cancellationRequested` | `string` | `'Cancellation requested'` | Text of that button once cancellation was requested. |
+| `cancellationRequested` | `string` | `'Cancellation requested'` | Not shown: the cancel button leaves once cancellation is requested, and the title says so (`messages.cancellationRequested` of `createCloudlet`). Kept for compatibility. |
 | `acknowledgeOverflow` | `string` | `'Acknowledge missed notifications'` | Name of the button that resets the missed count. |
 | `clearAll` | `string` | `'Clear all'` | Text of the Island's clear button. |
 | `clearAllConfirm` | `(count: number) => string` | `'Clear 12'` | Text of the clear button after the first press, spoken once as a status; a second press closes `count` notifications. Keep it about as long as `clearAll`: the button is as wide as the longer of the two. |

@@ -48,6 +48,10 @@ export interface CloudletLabels {
   readonly close: string;
   readonly retry: string;
   readonly cancel: string;
+  /**
+   * Not shown: a pending operation's cancel button leaves once cancellation is requested, and the
+   * title says so (`messages.cancellationRequested` of `createCloudlet`). Kept for compatibility.
+   */
   readonly cancellationRequested: string;
   readonly acknowledgeOverflow: string;
   /** The Island's clear button. */

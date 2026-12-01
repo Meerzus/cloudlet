@@ -88,7 +88,7 @@ const registryServer = createServer(async (request, response) => {
     response.end(archive.bytes);
     return;
   }
-  if (['/r/toaster.json', '/r/color-picker.json', '/r/color-palette.json', '/r/registry.json'].includes(path)) {
+  if (['/r/toaster.json', '/r/color-picker.json', '/r/color-palette.json', '/r/onboarding.json', '/r/notification-center.json', '/r/registry.json'].includes(path)) {
     response.setHeader('Content-Type', 'application/json');
     response.end(await readFile(resolve(root, `registry${path}`)));
     return;
@@ -146,6 +146,25 @@ try {
   report.checks.runtimeInstalledFromExactTarballByShadcn = 'passed';
   report.checks.publicImportsAndClientDirective = 'passed';
   report.checks.aliasesAndCss = 'passed';
+  // The notification center beside the Toaster: two files under the ui alias, the Toaster's files
+  // as they were, and no change to package.json (the toaster item brought @cloudlet/toast at the
+  // version the center asks for).
+  const dependenciesBeforeCenter = (await readJSON(join(consumer, 'package.json'))).dependencies;
+  await assert.rejects(readFile(join(consumer, 'components/ui/notification-center.tsx'), 'utf8'));
+  await run(process.execPath, [resolve(root, 'registry/tooling/node_modules/shadcn/dist/index.js'), 'add', `${origin}/r/notification-center.json`, '--yes', '--overwrite', '--cwd', consumer], consumer, 'shadcn-add-notification-center');
+  assert.deepEqual((await readJSON(join(consumer, 'package.json'))).dependencies, dependenciesBeforeCenter);
+  assert.equal((await readJSON(join(consumer, 'package-lock.json'))).packages['node_modules/@cloudlet/toast'].integrity, integrity);
+  assert.equal(await readFile(join(consumer, 'components/ui/toaster.tsx'), 'utf8'), installedWrapper);
+  assert.equal(await readFile(join(consumer, 'components/ui/toaster.css'), 'utf8'), installedCss);
+  const installedCenter = await readFile(join(consumer, 'components/ui/notification-center.tsx'), 'utf8');
+  const installedCenterCss = await readFile(join(consumer, 'components/ui/notification-center.css'), 'utf8');
+  assert(installedCenter.startsWith("'use client'"));
+  assert(installedCenter.includes("} from '@cloudlet/toast/center';"));
+  assert(installedCenter.includes("import '@cloudlet/toast/styles.css';\nimport './notification-center.css';"));
+  assert(!installedCenter.includes('@cloudlet/agent'));
+  assert(!/from '@cloudlet\/toast'/.test(installedCenter));
+  assert(installedCenterCss.includes('var(--popover') && installedCenterCss.includes('var(--ring'));
+  report.checks.notificationCenterInstalledBesideToaster = 'passed';
   // The color palette, which brings the color picker as its registry dependency `@cloudlet/color-picker`:
   // the consumer points the @cloudlet namespace (in the shadcn directory: cloudlet.dev) at this server.
   const componentsJson = await readJSON(join(consumer, 'components.json'));
@@ -170,19 +189,49 @@ try {
   assert(installedPicker.includes("import './color-picker.css';"));
   assert(installedPicker.includes("from '@/lib/spring'"));
   report.checks.colorPickerInstalledWithoutDependencies = 'passed';
-  // Both items bring their agent bridge adapters. The adapters mirror the bridge's protocol instead of
+  // The tour: source files under the ui alias, lib/spring under the lib alias (already there, identical),
+  // no change to package.json.
+  const dependenciesBeforeOnboarding = (await readJSON(join(consumer, 'package.json'))).dependencies;
+  await assert.rejects(readFile(join(consumer, 'components/ui/onboarding/onboarding.tsx'), 'utf8'));
+  await run(process.execPath, [resolve(root, 'registry/tooling/node_modules/shadcn/dist/index.js'), 'add', `${origin}/r/onboarding.json`, '--yes', '--overwrite', '--cwd', consumer], consumer, 'shadcn-add-onboarding');
+  assert.deepEqual((await readJSON(join(consumer, 'package.json'))).dependencies, dependenciesBeforeOnboarding);
+  const installedTour = await readFile(join(consumer, 'components/ui/onboarding/onboarding.tsx'), 'utf8');
+  for (const file of ['onboarding.css', 'geometry.ts', 'spring-channel.ts', 'storage.ts']) await readFile(join(consumer, 'components/ui/onboarding', file), 'utf8');
+  assert(installedTour.startsWith("'use client'"));
+  assert(installedTour.includes("import './onboarding.css';"));
+  assert(installedTour.includes("from '@/lib/spring'"));
+  assert(!installedTour.includes('onboarding-agent'));
+  assert((await readFile(join(consumer, 'components/ui/onboarding/spring-channel.ts'), 'utf8')).includes("from '@/lib/spring'"));
+  assert((await readFile(join(consumer, 'lib/spring.ts'), 'utf8')).includes('export function springRetarget'));
+  report.checks.onboardingInstalledWithoutDependencies = 'passed';
+  // The checklist came with the same item: its component imports its own CSS, the tour and the
+  // consumer's lib alias, never an adapter; the tour does not import the checklist.
+  const installedChecklist = await readFile(join(consumer, 'components/ui/onboarding/checklist.tsx'), 'utf8');
+  await readFile(join(consumer, 'components/ui/onboarding/checklist.css'), 'utf8');
+  assert(installedChecklist.startsWith("'use client'"));
+  assert(installedChecklist.includes("import './checklist.css';"));
+  assert(installedChecklist.includes("from './onboarding'"));
+  assert(installedChecklist.includes("from '@/lib/spring'"));
+  assert(!/-agent['"]/.test(installedChecklist));
+  assert(!installedTour.includes('./checklist'));
+  report.checks.onboardingChecklistInstalled = 'passed';
+  // The picker, the palette, the tour and the checklist bring their agent bridge adapters. The adapters mirror the bridge's protocol instead of
   // importing @cloudlet/agent, so the consumer has no such package and still typechecks
   // (tsconfig includes every installed file, the adapters among them).
-  const installedAdapters = await Promise.all(['color-picker/color-picker-agent.ts', 'color-palette/color-palette-agent.ts'].map((file) => readFile(join(consumer, 'components/ui', file), 'utf8')));
+  const installedAdapters = await Promise.all(['color-picker/color-picker-agent.ts', 'color-palette/color-palette-agent.ts', 'onboarding/onboarding-agent.ts', 'onboarding/checklist-agent.ts'].map((file) => readFile(join(consumer, 'components/ui', file), 'utf8')));
   for (const adapter of installedAdapters) {
     assert(adapter.startsWith("'use client'"));
     assert(!/^(?:import|export) [^'"]*?from ['"]@cloudlet\/agent/m.test(adapter));
   }
   assert(installedAdapters[1].includes("from '@/components/ui/color-picker/color-picker-agent'"));
+  assert(installedAdapters[3].includes("from './onboarding-agent'"));
   assert(!(await readJSON(join(consumer, 'package.json'))).dependencies['@cloudlet/agent']);
   await assert.rejects(realpath(join(consumer, 'node_modules/@cloudlet/agent')));
   await run('npm', ['run', 'typecheck'], consumer, 'consumer-types-without-bridge');
   report.checks.agentAdaptersWithoutBridgePackage = 'passed';
+  // The notification center's page builds too before the bridge exists: nothing it imports needs it.
+  await run('npm', ['run', 'build'], consumer, 'consumer-build-without-bridge');
+  report.checks.notificationCenterBuildsWithoutBridge = 'passed';
   // Then the app installs the bridge from its archive and adds a route that connects the installed
   // picker and palette to it through their adapters (registry/consumer-bridge, copied over the consumer).
   const requestsBeforeBridge = requests.length;
@@ -220,6 +269,17 @@ try {
   assert(html.includes('Server rendered without a controller singleton.'));
   assert(!html.includes('class="cloudlet-host'));
   assert(html.includes('aria-label="Pick accent"'));
+  // On the server the bell is closed and without a count, and the panel renders nothing: the first
+  // client frame matches this HTML.
+  const centerHtml = await (await fetch(`${baseURL}/notification-center`)).text();
+  const serverBell = centerHtml.match(/<button[^>]*data-slot="notification-center-button"[^>]*>/)?.[0];
+  assert(serverBell, 'the server renders the bell');
+  for (const attribute of ['aria-label="Notifications"', 'aria-expanded="false"', 'aria-haspopup="dialog"']) assert(serverBell.includes(attribute), `${attribute} in ${serverBell}`);
+  assert(!serverBell.includes('disabled'));
+  assert(!serverBell.includes('aria-controls'));
+  assert(centerHtml.includes('class="notification-center-button-icon"'));
+  assert(!centerHtml.includes('notification-center-button-badge'));
+  assert(!centerHtml.includes('cloudlet-center'));
   report.checks.productionSSR = 'passed';
   for (const [name, engine] of Object.entries({ chromium, firefox, webkit })) {
     const browser = await engine.launch({ headless: true });
@@ -312,12 +372,92 @@ try {
       const paletteAfter = await page.locator('[data-registry-palette]').textContent();
       assert.equal(paletteAfter, '#ff6a3d #2f8f9d');
       assert.equal(await page.locator('form[aria-label="Palette form"] input[type="hidden"][name="palette"]').count(), 2);
+      // The installed tour: it opens from its button into the top layer with focus in the pill and "1/3",
+      // Next shows "2/3", a press on the dimmed page beside the target changes nothing, Esc skips and
+      // the focus returns to the button that opened it.
+      const tourButton = page.getByRole('button', { name: 'Start tour', exact: true });
+      await tourButton.scrollIntoViewIfNeeded();
+      // Opened by a mouse press: WebKit does not focus the pressed button, and the tour still gives the
+      // focus back to it.
+      await tourButton.click();
+      const tourPill = page.getByRole('dialog', { name: 'Start here', exact: true });
+      await tourPill.waitFor();
+      const tourCount = page.locator('.onboarding-sizer > .onboarding-text .onboarding-count');
+      await page.waitForFunction(() => document.querySelector('.onboarding-sizer > .onboarding-text .onboarding-count')?.textContent === '1/3');
+      assert(await page.locator('.onboarding').evaluate((element) => !('popover' in HTMLElement.prototype) || element.matches(':popover-open')));
+      await page.waitForFunction(() => document.querySelector('.onboarding-pill')?.contains(document.activeElement));
+      await tourPill.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Your notes', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-sizer > .onboarding-text .onboarding-count')?.textContent === '2/3');
+      // The evidence shows the settled cutout and pill: the ring stands around the step's target, the
+      // blur swap has left, nothing in the layer animates and the ring's path and the pill hold for a few
+      // frames (the cutout starts moving a moment after the text, so stillness alone is not enough).
+      // page.evaluate awaits the promise (waitForFunction with an interval would take the promise itself as truthy).
+      const settledTour = (target) => page.evaluate((selector) => new Promise((resolveSettled) => {
+        const layer = document.querySelector('.onboarding');
+        const ring = document.querySelector('.onboarding-ring');
+        const pill = document.querySelector('.onboarding-pill');
+        const goal = document.querySelector(selector)?.getBoundingClientRect();
+        if (!layer || !ring || !pill || !goal) { resolveSettled(false); return; }
+        const box = ring.getBoundingClientRect();
+        const around = box.left <= goal.left && box.top <= goal.top && box.right >= goal.right && box.bottom >= goal.bottom && box.width - goal.width < 24 && box.height - goal.height < 24;
+        const quiet = document.querySelector('.onboarding-leaving')?.childElementCount === 0 && layer.getAnimations({ subtree: true }).every((animation) => animation.playState !== 'running');
+        if (!around || !quiet) { resolveSettled(false); return; }
+        const read = () => `${ring.getAttribute('d')}|${pill.style.transform}|${pill.style.width}|${pill.style.height}`;
+        const first = read();
+        let frames = 0;
+        const tick = () => { if (read() !== first) { resolveSettled(false); return; } if (++frames >= 10) { resolveSettled(true); return; } requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      }), target);
+      const settleTour = async (target) => {
+        const deadline = Date.now() + 10000;
+        while (!(await settledTour(target))) {
+          assert(Date.now() < deadline, `the tour did not settle on ${target}`);
+          await page.waitForTimeout(100);
+        }
+      };
+      await settleTour('[data-tour="notes"]');
+      const viewport = page.viewportSize();
+      await page.mouse.click(8, viewport.height - 8);
+      await settleTour('[data-tour="notes"]');
+      assert.equal(await tourCount.textContent(), '2/3');
+      assert.equal(await page.locator('[data-registry-onboarding]').textContent(), 'not finished');
+      const tourColors = await page.locator('.onboarding-pill').evaluate((element) => ({ background: getComputedStyle(element).backgroundColor, color: getComputedStyle(element).color }));
+      await page.screenshot({ path: resolve(evidencePath, `${name}-onboarding.png`) });
+      await page.keyboard.press('Escape');
+      await page.locator('.onboarding').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('[data-registry-onboarding]').textContent(), 'skipped notes');
+      assert(await tourButton.evaluate((element) => element === document.activeElement));
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-dark.png`), fullPage: true });
+      // The tour across pages (registry/consumer/app/onboarding-pages.tsx): mounted in the root layout,
+      // its second step changes the page with router.push in before; Next takes the person to
+      // /onboarding-pages and the tour goes on there with "2/3" on the new page's target.
+      const pagesButton = page.getByRole('button', { name: 'Start pages tour', exact: true });
+      await pagesButton.scrollIntoViewIfNeeded();
+      await pagesButton.click();
+      const pagesPill = page.getByRole('dialog', { name: 'A tour across pages', exact: true });
+      await pagesPill.waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-sizer > .onboarding-text .onboarding-count')?.textContent === '1/3');
+      await settleTour('[data-tour="pages-start"]');
+      await pagesPill.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.waitForURL(`${baseURL}/onboarding-pages`);
+      await page.getByRole('dialog', { name: 'Your report', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-sizer > .onboarding-text .onboarding-count')?.textContent === '2/3');
+      await settleTour('[data-tour="pages-report"]');
+      assert(await page.locator('.onboarding').evaluate((element) => !element.hasAttribute('data-pending')));
+      assert.equal(await page.locator('[data-registry-onboarding-pages]').textContent(), 'not finished');
+      assert.deepEqual(errors, []);
+      await page.screenshot({ path: resolve(evidencePath, `${name}-onboarding-pages.png`) });
+      await page.keyboard.press('Escape');
+      await page.locator('.onboarding').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('[data-registry-onboarding-pages]').textContent(), 'skipped report');
+      assert.equal(new URL(page.url()).pathname, '/onboarding-pages');
+      assert.deepEqual(errors, []);
       // The bridge route: the installed adapters put the picker and the palette into the snapshot of
       // the bridge installed from its archive, and steps through the bridge change what they show.
       await page.goto(`${baseURL}/bridge`);
-      await page.waitForFunction(() => window.cloudletAgent?.snapshot().length === 2);
+      await page.waitForFunction(() => window.cloudletAgent?.snapshot().length === 4);
       const bridgeSnapshot = await page.evaluate(() => {
         const changes = [];
         window.cloudletAgent.subscribe((batch) => { changes.push(...batch); });
@@ -343,9 +483,147 @@ try {
       assert.equal(bridgeAfter.picker, '#ff0000');
       assert.deepEqual(bridgeAfter.palette, ['#ff6a3d', '#2f8f9d', '#00ff00']);
       assert.deepEqual(bridgeAfter.changes.map(({ ref, source }) => ({ ref, source })), [{ ref: 'accent', source: 'agent' }, { ref: 'palette', source: 'agent' }]);
+      // The tour through its adapter: its record in the snapshot, `start` through `act` opens it on the
+      // page, and the bridge hears the change with the source `agent`.
+      const tourEntry = bridgeSnapshot.find((entry) => entry.ref === 'onboarding');
+      assert.deepEqual({ ...tourEntry, actions: [...tourEntry.actions], steps: tourEntry.steps.map((entry) => ({ ...entry })) }, {
+        ref: 'onboarding', component: 'onboarding', actions: ['start'], label: 'Bridge tour', open: false, step: null,
+        steps: [{ id: 'colors', title: 'Your colors', body: 'The accent and the palette live here.', waitsForPerson: false }, { id: 'finish', title: 'That is all', body: null, waitsForPerson: false }],
+        remind: null,
+        waiting: null,
+      });
+      const changesBeforeTour = await page.evaluate(() => window.registryBridgeChanges.length);
+      const tourStep = await page.evaluate(() => window.cloudletAgent.act({ steps: [{ ref: 'onboarding', action: 'start' }] }));
+      assert.deepEqual(tourStep, { ok: true, steps: [{ step: 0, ref: 'onboarding', result: { open: true, step: 'colors' } }] });
+      await page.getByRole('dialog', { name: 'Your colors', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('[data-bridge-tour-open]')?.textContent === 'true');
+      const tourAfter = await page.evaluate((from) => {
+        const entry = window.cloudletAgent.snapshot().find((item) => item.ref === 'onboarding');
+        return { open: entry.open, step: entry.step, actions: [...entry.actions], changes: window.registryBridgeChanges.slice(from).map(({ ref, key, value, previous, source }) => ({ ref, key, value, previous, source })) };
+      }, changesBeforeTour);
+      assert.deepEqual({ open: tourAfter.open, step: tourAfter.step }, { open: true, step: 'colors' });
+      // An open tour on its first step offers what moves it: no back.
+      assert.deepEqual(tourAfter.actions, ['next', 'go', 'close']);
+      assert(tourAfter.changes.length > 0 && tourAfter.changes.every((change) => change.ref === 'onboarding' && change.source === 'agent'), JSON.stringify(tourAfter.changes));
+      assert(tourAfter.changes.some((change) => change.key === 'open' && change.value === true));
+      // The checklist through its adapter: its record in the snapshot (open on its own, folded, nothing
+      // done), `expand` through `act` opens the panel on the page, and the bridge hears it from `agent`.
+      const checklistEntry = await page.evaluate(() => {
+        const entry = window.cloudletAgent.snapshot().find((item) => item.ref === 'checklist');
+        return entry && { ...entry, actions: [...entry.actions], tasks: entry.tasks.map((task) => ({ ...task })) };
+      });
+      assert.deepEqual(checklistEntry, {
+        ref: 'checklist', component: 'onboarding-checklist', actions: ['expand', 'show'], label: 'Bridge checklist', open: true, expanded: false, active: null, done: 0, total: 2,
+        tasks: [{ id: 'colors', task: 'Pick your colors', title: 'Your colors', body: null, done: false }, { id: 'read', task: 'Read the basics', title: 'Read the basics', body: 'Done marks it.', done: false }],
+      });
+      const changesBeforeChecklist = await page.evaluate(() => window.registryBridgeChanges.length);
+      const checklistStep = await page.evaluate(() => window.cloudletAgent.act({ steps: [{ ref: 'checklist', action: 'expand' }] }));
+      assert.deepEqual(checklistStep, { ok: true, steps: [{ step: 0, ref: 'checklist', result: { expanded: true, active: null, done: 0 } }] });
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
+      const checklistChanges = await page.evaluate((from) => window.registryBridgeChanges.slice(from).filter((change) => change.ref === 'checklist').map(({ ref, key, value, previous, source }) => ({ ref, key, value, previous, source })), changesBeforeChecklist);
+      assert.deepEqual(checklistChanges, [{ ref: 'checklist', key: 'expanded', value: true, previous: false, source: 'agent' }]);
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-bridge.png`), fullPage: true });
-      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter } });
+      // The installed checklist (registry/consumer/app/onboarding-checklist-demo.tsx): the pill grows
+      // into the list, a press on a task folds it and rings the task's target with the page live, a
+      // press on the target marks it ("1/2") and the list comes back with focus on the next task, and
+      // after a reload the record keeps it done and the list open as the person left it.
+      await page.goto(baseURL);
+      const checklistPill = page.getByRole('button', { name: 'Get started, 0 of 2 done', exact: true });
+      await checklistPill.waitFor();
+      assert.equal(await page.locator('.onboarding-checklist-count').textContent(), '0/2');
+      await checklistPill.click();
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
+      const checklistPanel = page.getByRole('region', { name: 'Get started', exact: true });
+      await checklistPanel.getByRole('button', { name: 'Create a project', exact: true }).click();
+      await page.getByRole('dialog', { name: 'Create a project', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'false');
+      await settleTour('[data-checklist="create"]');
+      await page.screenshot({ path: resolve(evidencePath, `${name}-checklist-show.png`) });
+      await page.locator('[data-checklist="create"]').click();
+      await page.locator('.onboarding').waitFor({ state: 'detached' });
+      await page.getByRole('button', { name: 'Get started, 1 of 2 done', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-count')?.textContent === '1/2');
+      assert.equal(await page.locator('[data-registry-checklist-projects]').textContent(), '1');
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
+      await page.waitForFunction(() => document.activeElement?.matches('.onboarding-checklist-task[data-next]') && document.activeElement.textContent.includes('Read the basics'));
+      await page.reload();
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-count')?.textContent === '1/2');
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
+      const doneTask = checklistPanel.getByRole('button', { name: 'Create a project, done', exact: true });
+      assert.equal(await doneTask.getAttribute('aria-disabled'), 'true');
+      assert.equal(await checklistPanel.getByRole('button', { name: 'Read the basics', exact: true }).getAttribute('aria-disabled'), null);
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist').getAnimations({ subtree: true }).every((animation) => animation.playState !== 'running'));
+      assert.deepEqual(errors, []);
+      await page.screenshot({ path: resolve(evidencePath, `${name}-checklist.png`) });
+      // The installed notification center (registry/consumer/app/notification-center) over the page's
+      // own list: a notification the app receives counts 1 unread on the bell, the bell opens the
+      // panel with it and the app marks it read (the count goes), Escape closes it with the focus on
+      // the bell, and the Toaster never shows it.
+      await page.goto(`${baseURL}/notification-center`);
+      const bell = page.locator('[data-slot="notification-center-button"]');
+      const bellState = () => bell.evaluate((element) => ({ label: element.getAttribute('aria-label'), expanded: element.getAttribute('aria-expanded'), badge: element.querySelector('.notification-center-button-count')?.textContent ?? null }));
+      assert.deepEqual(await bellState(), { label: 'Notifications', expanded: 'false', badge: null });
+      // A click before hydration does nothing: press again until the app has the notification.
+      const receive = page.getByRole('button', { name: 'Receive a notification', exact: true });
+      const receiveDeadline = Date.now() + 10000;
+      while ((await bell.getAttribute('aria-label')) !== 'Notifications, 1 unread') {
+        assert(Date.now() < receiveDeadline, 'the notification never reached the bell');
+        await receive.click();
+        await page.waitForTimeout(100);
+      }
+      const centerAdded = await bellState();
+      assert.deepEqual(centerAdded, { label: 'Notifications, 1 unread', expanded: 'false', badge: '1' });
+      assert.equal(await page.locator('.cloudlet-pill').count(), 0);
+      // The panel slides in on a spring: at rest, its first card (or empty line) stands where the
+      // column puts it and holds there for a few frames.
+      // page.evaluate awaits the promise, as for the tour above.
+      const settledCenter = () => page.evaluate(() => new Promise((resolveSettled) => {
+        const shift = () => {
+          const root = document.querySelector('[data-cloudlet-center]');
+          const stack = root?.querySelector('.cloudlet-center-stack');
+          const first = root?.querySelector('.cloudlet-center-list > li, .cloudlet-center-empty');
+          if (!stack || !first) return null;
+          return Math.round(first.getBoundingClientRect().left - stack.getBoundingClientRect().left - parseFloat(getComputedStyle(stack).paddingLeft));
+        };
+        // Where the first card stands on the screen: it holds still once the whole panel is at rest.
+        const place = () => { const box = document.querySelector('[data-cloudlet-center] .cloudlet-center-list > li, [data-cloudlet-center] .cloudlet-center-empty')?.getBoundingClientRect(); return box ? `${box.left}|${box.top}|${box.width}` : null; };
+        const first = place();
+        let frames = 0;
+        const tick = () => { if (shift() !== 0 || place() !== first) { resolveSettled(false); return; } if (++frames >= 10) { resolveSettled(true); return; } requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      }));
+      const settleCenter = async () => {
+        const deadline = Date.now() + 10000;
+        while (!(await settledCenter())) {
+          assert(Date.now() < deadline, 'the notification center did not settle');
+          await page.waitForTimeout(100);
+        }
+      };
+      await bell.click();
+      const centerDialog = page.getByRole('dialog', { name: 'Notifications', exact: true });
+      await centerDialog.waitFor();
+      await page.waitForFunction(() => document.activeElement?.matches('[data-cloudlet-center] h2'));
+      assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Notifications');
+      await centerDialog.getByRole('heading', { name: 'Invoice paid', exact: true }).waitFor();
+      await page.waitForFunction(() => document.querySelector('[data-slot="notification-center-button"]')?.getAttribute('aria-label') === 'Notifications');
+      const centerOpened = await bellState();
+      assert.deepEqual(centerOpened, { label: 'Notifications', expanded: 'true', badge: null });
+      assert.equal(await bell.getAttribute('aria-controls'), await page.locator('[data-cloudlet-center]').getAttribute('id'));
+      await page.keyboard.press('Escape');
+      await centerDialog.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.activeElement?.matches('[data-slot="notification-center-button"]'));
+      assert.equal(await bell.getAttribute('aria-expanded'), 'false');
+      await bell.click();
+      await centerDialog.getByRole('heading', { name: 'Invoice paid', exact: true }).waitFor();
+      // The evidence shows the settled panel with the notification.
+      await settleCenter();
+      await page.screenshot({ path: resolve(evidencePath, `${name}-notification-center.png`) });
+      await page.keyboard.press('Escape');
+      await centerDialog.waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.activeElement?.matches('[data-slot="notification-center-button"]'));
+      assert.deepEqual(errors, []);
+      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter, checklistEntry, checklistStep, checklistChanges }, notificationCenter: { added: centerAdded, opened: centerOpened, readOnOpen: 'passed', focusBackOnEscape: 'passed' }, onboarding: { colors: tourColors, finish: 'skipped notes', acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' }, checklist: { marked: '1/2', afterReload: '1/2' } } });
       await page.close();
     } finally { await browser.close(); }
   }
@@ -353,6 +631,12 @@ try {
   report.checks.colorPickerInBrowsers = 'passed';
   report.checks.colorPaletteInBrowsers = 'passed';
   report.checks.colorAdaptersOnBridgeInBrowsers = 'passed';
+  report.checks.onboardingInBrowsers = 'passed';
+  report.checks.onboardingAcrossPages = 'passed';
+  report.checks.onboardingAdapterOnBridgeInBrowsers = 'passed';
+  report.checks.onboardingChecklistInBrowsers = 'passed';
+  report.checks.onboardingChecklistAdapterOnBridgeInBrowsers = 'passed';
+  report.checks.notificationCenterInBrowsers = 'passed';
   await cp(join(consumer, 'package-lock.json'), resolve(evidencePath, 'installed-package-lock.json'));
   await cp(join(consumer, 'package.json'), resolve(evidencePath, 'installed-package.json'));
   await cp(join(consumer, 'components'), resolve(evidencePath, 'installed-components'), { recursive: true });

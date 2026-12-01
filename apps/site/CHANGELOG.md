@@ -5,6 +5,289 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
+## 2026-12-01
+
+### Website
+
+- The docs have a Notification center page, `/docs/components/notification-center`, after Onboarding
+  in the sidebar. The center shows the app's own notifications from any source and never mixes them
+  with toasts. Its Preview keeps its own list: "Send a notification", "Send a group" and "Load from
+  the server" add to it, the bell counts what is unread, and Side and Backdrop change the panel and
+  the code under it. Installation covers npm and the registry item; Usage shows the array and its
+  callbacks; each feature has a sentence or two and its live example right under it: notifications
+  from a REST API, from a WebSocket, groups, read state and the badge, custom cards with
+  `renderNotification`, and controlled open; short sections cover your own button, swipes, the
+  backdrop, SSR and Next.js, CSP and styling; the API Reference covers `@cloudlet/toast/center` and
+  the registry item, with its tables as cards on phones. The page, its Preview and its examples are
+  in its Markdown copy and in `llms-full.txt`.
+- Notification center joins the kit's lists: the Components panel in the header, the footers, the
+  docs' Introduction and the kit's Installation (the table, "With npm" and Next steps).
+- On `/` the install switch has a Notification center segment: its command, a short snippet of an
+  app that keeps its notifications in state and, behind its `<NotificationCenterButton />`, a live
+  bell over the snippet's own list; Run adds the line's notification to that list, the badge counts
+  it unread and the bell opens the center, which marks it read, while the page's Toaster is left
+  alone. With five segments the switch scrolls sideways, its edge fading, when it is wider than its
+  column, and the chosen segment moves to the middle.
+- The docs search lists pages whose title holds every word of the query first, and keeps at most
+  five matching sections of a page, so a page that only mentions a word often no longer pushes the
+  page about it out of the results: "agent" finds Agents, `createAgent` and `toasterAgent` at the
+  top.
+- On the narrowest phones (320 px) the kit's page no longer scrolls sideways: the install switch
+  keeps its four components in one row, and the onboarding item's address and import path wrap
+  inside their cards instead of stretching them.
+- The unpressed names in the install switch keep 4.5:1 over the hero's paint in every palette: the
+  switch's backing is a little denser.
+
+### Toaster
+
+- The `toaster` item installs `@cloudlet/toast@1.5.0`, which adds the notification center, smoother
+  trackpad swipes and the Island's fix for CSS `zoom` (1.4.1, never published to npm); what changed
+  in the package is in [its changelog](../../packages/toast/CHANGELOG.md).
+
+### Color picker and Color palette
+
+- A color whose hue does not reduce to a finite number, such as `hsl(1e309 100% 50%)`, `hsl(1e308turn
+  100% 50%)` or an `oklch()` with an infinite hue or chroma, no longer parses: the picker's value field
+  treats it like any other text it cannot read, instead of sending `#NaNNaNNaN` to `onChange`, and the
+  palette keeps such a string as written. Ordinary colors parse as before.
+
+### Notification center
+
+- A new item, `notification-center` (`npx shadcn@latest add @cloudlet/notification-center`), adds two
+  files: `components/ui/notification-center.tsx` with `NotificationCenter`, the package's panel with
+  every prop as it is, `useNotificationCenter`, and `NotificationCenterButton`, a ghost icon button
+  with a bell and a badge of the `count` the app gives it (`99+` above 99; the accessible name keeps
+  the exact count, "Notifications, 3 unread"); and `components/ui/notification-center.css`, which
+  maps your shadcn tokens (`--popover`, `--border`, `--accent`, `--ring`) onto the center's and
+  styles the button. The item depends on `@cloudlet/toast` at the version the `toaster` item
+  installs and on no other registry item; it leaves the `toaster` item's files and your
+  `package.json` as they are when both are installed.
+
+### Onboarding
+
+- New registry item `onboarding` (`npx shadcn@latest add @cloudlet/onboarding`): a product tour that
+  dims the page around a cutout springing from target to target as one shape, with a dark pill
+  beside it that carries the step's title, text, count and Back, Next, Done and Skip. Steps are data
+  (a selector, a ref or a function for the target, or none for a step in the centre); `open`,
+  `step`, `onOpenChange` and `onFinish` with the reason; → ← and Esc, focus kept in the pill and
+  returned after, each step announced; `advanceOn: "click"` for a step that goes on when the target
+  is pressed; `overlay="none"` for a ring on a bright page; `storageKey` to show a tour once.
+  Reduced motion, forced colors and reduced transparency have calm equivalents. Nothing goes into
+  `package.json`.
+- `useOnboardingAgent` in the same item connects the tour to the experimental agent bridge: the
+  snapshot reads whether it is open, the step it shows and every step's title and text; the verbs
+  `start`, `next`, `back`, `go` and `close` never move past a step that waits for the person.
+- The docs have its page, `/docs/components/onboarding`, with a live Preview over a small app and
+  examples without dimming, with a controlled step, shown once and with steps in the centre.
+  Onboarding joins the header's Components panel, the footers, the docs' Introduction and
+  Installation, `llms.txt`, and the switch of the install section and the FAQ on the kit's page.
+- A target sitting right below a sticky header, its centre in view but the cutout's edge under the
+  header (or inside the page's `scroll-padding-top`), scrolls into the middle like one out of view;
+  a target inside the sticky header itself does not scroll.
+- `exit` says how the tour leaves when the app closes it through `open`: `collapse` (the default)
+  folds it back like Skip, `complete` opens the cutout past the screen like Done. The agent's `next`
+  on the last step now leaves that way too, instead of folding the tour back.
+- Focus goes back where it belongs in more cases: to the button pressed to open the tour where the
+  browser does not focus a pressed button (Safari), and to the opener when the app unmounts an open
+  tour. Tab inside a target follows the browser's order: positive `tabindex` first, one radio
+  button of a group.
+- The record under `storageKey` remembers more: `lastShownAt`, written every time the tour shows,
+  and `completedAt`, the first time it was completed, which a later Skip keeps. It stays
+  `version: 1`, and a record written before reads as it is. Showing a tour once works as before.
+- `remind` brings a tour back: `<Onboarding defaultOpen storageKey="tour" remind={{ every: '6h',
+  for: '7d' }} />` opens on its own again once `every` has passed since it last showed, until `for`
+  has passed since it first showed. It checks at mount and when the person comes back to the tab,
+  and waits while focus is in a field or a modal dialog is open; Skip and Esc put it off until next
+  time. Opening on its own after mount calls `onOpenChange(true)`. A controlled `open` is never
+  changed, and without `remind` the tour still shows once.
+- A `remind` tour that has been completed shows a "Don't show again" checkbox on every step of its
+  later shows, on its own line above the buttons. Checking it stops the reminders at once, however
+  that show ends; unchecking it brings them back. It comes first in the pill's Tab order, Space
+  toggles it, ← → still step and Esc still skips. Its text is `labels.dontShowAgain`.
+- `useOnboardingAgent` follows `remind`: an uncontrolled tour it holds opens on its own when a
+  reminder is due, as the tour does, and the agent hears that opening from `system`. The record in
+  the snapshot gains `remind` — `nextAt`, `endsAt` and `dismissed` (`null` without `remind` or
+  `storageKey`) — read again whenever the tour's record is written, also from another tab. The
+  agent's `close` puts the tour off until `nextAt`; only the person checks "Don't show again".
+- The Onboarding page describes reminders: `remind` with its durations and defaults, when the tour
+  checks and waits, Don't show again, the record's new fields and the version-in-the-key recipe,
+  `remind` in the agent's snapshot, and the Props, Labels and keyboard references. A new Remind
+  example has a +6 h button that moves the record's times back, so a reminder, the checkbox and the
+  end of the week can be tried without waiting.
+- A step whose target is not on the page yet waits for it instead of jumping to the centre: the pill
+  already shows the step with Next turned off (Back, Skip, Esc and ← still work), the cutout stays on
+  the previous target — or, when that has gone too, closes into a point where it was — and when the
+  target appears the cutout flies to it from there. The step's `timeout` (5000 ms by default, `0` to
+  not wait) bounds the wait; past it the step shows in the centre as before, with a development
+  warning and Next back on a step with `advanceOn`. While it waits the tour's layer carries
+  `data-pending`, and `onWaitChange` reports `{ step, for: 'target' }` when the wait starts and
+  `null` when it ends. A target that leaves the page while its step shows closes the cutout where it
+  was, not in the screen's corner, and under reduced motion the pill lands beside the new cutout
+  rather than the previous one.
+- A step can get the page ready itself: its `before({ signal })` is called each time the step becomes
+  current, however it got there, to open a menu or go to another page with the app's router. The
+  tour waits for the promise it returns — the pill shows the step with Next off, `onWaitChange`
+  reports `{ step, for: 'before' }` — and then for the target as usual, all within the step's
+  `timeout`, which counts from the start of the step. The signal aborts when the step stops being
+  current (Next, Back, Skip, Esc, the app closing the tour, unmounting) or the timeout runs out, and
+  a promise that settles after that changes nothing. A throw or a rejection is a development warning
+  and the step goes on to its target; a rejection caused by the aborted signal is not. A `before`
+  that returns nothing, with its target already there, shows the step at once. New type
+  `OnboardingBeforeContext`.
+- A waiting step looks and sounds like one: the count in the pill pulses softly (still and dimmed
+  under reduced motion, in the system's grey in forced colours) and eases back to full when the step
+  shows, the pill is `aria-busy`, and the live region says "Step 3 of 5. Title. Loading…" until the
+  step shows, then the whole step as before. A step that shows within the announcement's delay is
+  spoken whole, with no loading words first. New label `labels.waiting` (`"Loading…"`).
+- A step can go on by any event on its target, not only a press: `advanceOn: { event, when }` moves
+  the tour on when `event` happens on the target, or bubbles up to it from inside, and `when`, if
+  given, returns `true` for it — typing the right value in a field (`'input'`), picking an option
+  (`'change'`) or the app's own event dispatched on the target (`new CustomEvent('project-created')`).
+  Such a step waits for the person like one with `'click'`: no Next, → does nothing, and the agent
+  bridge does not step past it. A `when` that throws is a development warning and the step stays.
+  New type `OnboardingAdvance`.
+- The agent bridge sees a step that waits: the tour's record has `waiting` — the step, whether it
+  waits for its `before` or for its target, and the target as a selector — and `null` once the step
+  shows; `next` on a waiting step answers that it is waiting for its target, or getting ready, and
+  the snapshot lists no `next` meanwhile. `back`, `go` and `close` work as before, and `go` or `start`
+  to a step with `before` runs it, so an agent can take the person across pages. A step with
+  `advanceOn` now waits for the person even while its target is on another page, so an agent no
+  longer steps past it there; the current step shown without its target after its `timeout` gets
+  `next` back, as it gets Next. Waiting reaches subscribers as no change of its own; the app's own
+  `onWaitChange` is still called. New type `OnboardingEntryWaiting`.
+- The Onboarding page describes waiting steps and tours across pages: a step waiting for its target,
+  `timeout` and what happens when it runs out, `before({ signal })` with a menu that opens and a
+  request that stops, `advanceOn: { event, when }` with a field, a choice and an app's own event,
+  `onWaitChange` and `data-pending`; a recipe for a tour across pages in the Next.js App Router (the
+  tour in the root layout, `router.push` in `before`) and in a plain React app; the record's
+  `waiting` and the new `waitsForPerson` rule in the Agent section; `before`, `timeout`, the object
+  `advanceOn`, `onWaitChange` and `labels.waiting` in the references, and what a screen reader hears
+  while a step waits. Two new examples: Menu, where pressing File opens a menu and the next step
+  lands on its item, and Waiting, with a target that appears a moment later and one that never does.
+- A step with `advanceOn` moves on once the event has reached the page's own handlers, not in the
+  middle of them: with a real press the next step's `before` ran before the target's own `onClick`,
+  so a File button that toggles its menu closed the menu that `before` had just opened, and the next
+  step waited out its `timeout` in the centre. The registry item carries the change.
+- Groundwork for a "get started" checklist built from the same steps as the tour: a step takes
+  `task`, a short line for the checklist (the tour does not read it), and the item's `storage.ts`
+  keeps a checklist record of its own (the tasks done, and whether it was completed or dismissed)
+  that is read as strictly as the tour's, ignores ids the current list no longer has, and tells
+  watchers of its key about each write. The tour's record is unchanged. The registry item carries the
+  change.
+- A tour of one step shows no "1/1" count and no Back in its pill, and a screen reader hears its title
+  and text without "Step 1 of 1": there is nowhere for them to lead. Skip, Done (or the wait for a
+  press on the target), the "Don't show again" checkbox and the wait for a target are as before; →
+  and Done complete the tour, ← does nothing. Tours of two or more steps are unchanged. The registry
+  item carries the change.
+- The checklist itself, `OnboardingChecklist` in the item's new `checklist.tsx` and `checklist.css`:
+  a dark pill in a corner of the screen with a progress ring, "Get started" and "2/5" grows into a
+  panel with the list of tasks, Collapse and Dismiss, and folds back into the same shape on the
+  tour's springs, picking a quick second press up where it is; the rows appear one after another, a
+  done task's check draws as a line, the count and the caption change through a blur and the ring
+  fills. Progress comes from a controlled `done` or, with `storageKey`, from the checklist's own
+  record; when every task is done the caption turns to "All set", the panel opens with every check,
+  folds back and the checklist leaves, and Dismiss puts it away at once (`onFinish` says which); one
+  that finished does not come back with `defaultOpen`, while an explicit `open` shows it. `open`,
+  `expanded`, `active` and `done` are each controlled or not; `position` takes the four corners. The
+  pill is a button with `aria-expanded` and the progress in its name, Esc and Collapse fold the panel
+  and return focus to it, a done task stays in the list with `aria-disabled` and "done", and a live
+  region speaks each task getting done and "All set"; reduced motion swaps the pill and the panel with
+  a short fade. Pressing a task only reports it so far. The tour's file exports its motion numbers
+  and three helpers the checklist shares. The checklist is not in the registry item yet.
+- A checklist task now shows what it is about: pressing a task that is not done (or setting `active`)
+  folds the panel and shows the task with the tour's `Onboarding` of that one step, grown out of the
+  pill — a ring on its target with the page left live (`overlay="dim"` darkens the page around it)
+  and a pill with the step's title and text. Acting on the target marks the task done: a press on it,
+  or the step's own `advanceOn` event; the check, the count and the ring update, the live region says
+  "Create a project: done. 2 of 5.", and the last task goes on into "All set". A task without a target
+  stands in the centre and its Done marks it; a target that is not found leaves the pill in the centre
+  with Close alone, and nothing is marked. Close and Esc end the show without marking, and focus comes
+  back to the pill. The step's `before` and its wait for the target work as in the tour, so a task can
+  lead to another page. `onActiveChange` reports `null` when a show ends, and `onDoneChange` the list
+  with the task marked.
+- The checklist joins the experimental agent bridge through `useOnboardingChecklistAgent` in the
+  item's new `checklist-agent.ts` (the checklist does not import it): an agent reads whether the
+  checklist is open and expanded, the task shown, the progress and every task's line, title, text and
+  whether it is done; it expands and collapses the list, shows a task the way a press on it does and
+  ends the show. No step marks a task done or puts the checklist away — only the person acting on the
+  task, or the app, does. `agent.subscribe` hears `open`, `expanded`, `active` and `done` with who
+  changed them (the person, the agent, the app, or the checklist itself for the "All set" beat). The
+  tour's adapter exports the bridge plumbing both share; the registry item carries that change, the
+  checklist's adapter is not in it yet.
+- `npx shadcn add @cloudlet/onboarding` now installs the checklist too: `checklist.tsx`,
+  `checklist.css` and `checklist-agent.ts` join the item next to the tour, still with no dependencies.
+  The registry's build checks that the checklist imports only React, `lib/spring`, the tour and its
+  sibling files, and never an adapter; a clean Next.js app installs the item, marks a task by pressing
+  its target and finds it done after a reload in Chromium, Firefox and WebKit, and its bridge snapshot
+  carries the checklist's record.
+- The Onboarding page describes the checklist: a Checklist part of Usage (tasks from the same steps
+  and their `task` line, what a task's show looks like, what marks a task done and what does not, its
+  own `storageKey` record, All set, Dismiss and bringing it back through `open`, the four corners and
+  a recipe for a Toaster in the same corner or on a phone), a live Checklist example with four tasks
+  under its own key and a Reset, the checklist's agent adapter in the Agent section, and Checklist
+  props and labels, the step's `task`, the record and the outcome in the references, with the
+  checklist's keys and announcements. A tour of one step is described as having no count and no Back.
+- A done task in the checklist is named "Create a project, done" in every browser: its "done" was a
+  hidden element of its own, which browsers set apart with a space ("Create a project , done"); it is
+  now part of the task's name itself. The registry item carries the change.
+- A task undone during the checklist's "All set" beat (a controlled `done` loses an id, or the list
+  gains a task) stops the beat: the checklist no longer leaves as completed a moment later, and the
+  outcome the beat wrote to its record goes, so a `defaultOpen` checklist shows again on the next
+  visit. A step with `advanceOn` in a tour whose controlled `step` the app keeps where it is asks
+  again on the next event instead of never again. The registry item carries both changes.
+- A tour step with `advanceOn` but no target keeps Next: it had nothing to act on, so the tour could
+  not go on. A step whose target the app replaces along with its `placement` or the tour's `overlay`
+  goes on by the event on the new target, not the old one. A reminder put off by a library's
+  `aria-modal` dialog opens once that dialog leaves the page, even without a `close` event or a focus
+  change. The checklist's panel is capped at the viewport and scrolls a long list inside it, and a
+  checklist shown again during its leave starts over with `defaultExpanded` and no task, as every new
+  show does. Through the agent adapters, `expand` fails when the app opens the list but keeps its task
+  shown, a checklist's `defaultDone` is written to its record as the checklist alone writes it, the
+  tour's `remind` is read again when the person comes back to the tab, so `nextAt` turns `null` once
+  the reminders have ended, and reminders that end past the latest date a `Date` holds read as that
+  date instead of throwing. The registry item carries the changes.
+- A step with `advanceOn` keeps Next and →: pressing its target (or its `advanceOn` event there)
+  goes on, and so does Next, so a person who would rather read on is never stuck. The new step flag
+  `requireAction: true` brings back the strict step: no Next, → does nothing, and the agent's `next`
+  is refused; without `advanceOn` it goes on by a press on the target. Through the agent adapter,
+  `waitsForPerson` is true only for such steps. In the checklist a task with a target is still marked
+  only by acting on it — `requireAction` is `true` there unless the step says `requireAction: false`,
+  which gives its show a Done that marks the task too.
+- If you copied the component earlier: a step with only `advanceOn` now also has Next and →. To keep
+  such a step strict as before — no Next, → does nothing — add `requireAction: true` to it.
+- A step's `target` can also be `{ id }` (found by `getElementById`, no escaping), `{ testId }`
+  (found by `data-testid`, or the attribute the new `testIdAttribute` prop of `Onboarding` and
+  `OnboardingChecklist` names, such as `data-cy`; the value is escaped) or an element itself;
+  selectors, refs and functions work as before. In development the console warns about a target that
+  can never point at anything and about a `testIdAttribute` that is not an attribute name, and the
+  agent's `waiting.target` names the new forms (`id "billing"`, `test id "billing" ([data-testid])`,
+  `element <button#create>`). A target the page replaces with a new element is found again and
+  followed, and `advanceOn` listens on the new one.
+- Steps that ask the person to drag something: while a pointer is pressed and moved, an HTML drag
+  runs (or a library such as dnd-kit moves the target with a transform), and for a few calm frames
+  after it, a key or a transition, the tour measures its target every frame, so the cutout and the
+  ring stay on it. During the drag the pill holds its place and lets the pointer and drops through,
+  the page is not scrolled to the target, focus stays put, and Esc and the arrows belong to the drag
+  — also while focus is on something draggable — instead of skipping or paging the tour; once the
+  drag ends the pill springs beside the target. A step's new `areas` (drop zones, in the same forms as
+  `target`) are cut out of the dimming beside the target, outlined, kept live and in the Tab round,
+  followed as they move, and listened on by `advanceOn`, so `advanceOn: { event: "drop" }` goes on
+  when something lands there. New `--onboarding-area-edge` and `--onboarding-area-ring` variables
+  style their outline; the layer carries `data-dragging` during a drag.
+- The checklist flows from task to task: when a task's show ends — the task done, Close or Esc — the
+  list opens again with the new check drawing and the next task not done marked and focused, so
+  Enter goes on to it. The new `afterTask` prop picks this (`"list"`, the default) or staying folded
+  into the pill (`"pill"`, as before). The panel folds only for a show or by the person's hand, a
+  panel folded on purpose stays folded after a show the app or the agent starts, and with
+  `storageKey` the record keeps whether the person left it open or folded (an optional `expanded`
+  field; still version 1, older records read as they are), so it comes back that way after a reload.
+- The Onboarding page is shorter and every feature shows its live example right under its two or
+  three sentences: Usage, then Steps without a target, Targets, Without dimming, Controlled step,
+  Acting on the target, Menu, Waiting for a target, Drag and drop (a card dragged into a column with
+  plain pointer events), Tours across pages, Show once and Remind; then Checklist, Styling, Reduced
+  motion, Agent and the API Reference, which now holds the edge cases. The separate Examples list is
+  gone. The registry item carries the changes.
+
 ## 2026-11-29
 
 ### Website

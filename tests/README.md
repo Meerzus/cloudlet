@@ -32,9 +32,14 @@ attributes in the host, at most one inert snapshot per layer, focus never left i
 | `island.spec.ts` | `/` | The shell: open, slide, close, a still shell while sliding, slow motion, reduced motion |
 | `stack.spec.ts` | `?fixture=mobile` | Arrival, tails and badge, hover, swipe to dismiss, timers, overflow |
 | `slider.spec.ts` | `?fixture=slider`, `?fixture=attention` | Roles and names, keys, dots, swipes, trackpad, RTL, `attention` on `page.clock` |
+| `css-zoom.spec.ts` | `?fixture=slider&cssZoom=…` | Under a CSS `zoom` on the page (1, 1.5, 0.75, nested, and 1.5 without `currentCSSZoom`): the shell matches its content, the heading morph starts in place, swipes and the trackpad follow the finger |
 | `accessibility.spec.ts` | `?fixture=accessibility` | Focus order, live regions, 320 px with 200 % text, forced colours, reduced motion, axe |
 | `mobile.spec.ts` | `?fixture=mobile` | Positions, safe areas, VisualViewport, the bottom edge, touch, cancellations, portals, emulated devices |
 | `surface.spec.ts` | `?surface` | Width and font changes, loading → success/error in place, dark theme, resource release |
+| `center.spec.ts` | `?fixture=center` | The notification center over the page's own list: "REST fetch" lists older notifications newest first, a socket message arrives at the top of the open center and is announced, the unread badge and `onRead` marking what the open center shows, actions in the callback log (Undo removes its notification), dismiss and clear answered at once, after the "server" (a swiped card springs back, then leaves) or never (the cards stay), the empty line when the page empties its list, and toasts that never reach the center |
+| `center-drawer.spec.ts` | `?fixture=center` | The NotificationCenter drawer: the bell opens it at the right or left edge; Escape, a press outside and a trackpad stream or mouse drag towards the edge close it (short of the threshold it comes back); a stream away from the edge asks the page to dismiss a card and the cards below glide up (FLIP sampled per frame); the clear button on hover and keyboard focus; actions in the callback log; arrivals in the open center; reduced motion from the system and the prop; dialog role, name and the card's accessibility tree; a finger through CDP touch (Chromium) |
+| `center-groups.spec.ts` | `?fixture=center` | The drawer's groups: three notifications of one group stand as a stack (top card, two edges lower and narrower, "Deploys · 2 more"); a click expands it under its heading and "Show less" or the name collapses it; a second click mid-way turns the motion back without a jump (sampled per frame); cards without a group stand alone; an arrival in a collapsed stack becomes its top card; two-step Clear of a group, of the stack's cross and Clear all, disarmed by time and by focus leaving; keyboard expand, collapse and focus after a cleared group; the group's accessibility tree; reduced motion from the system and the prop |
+| `center-backdrop.spec.ts` | `?fixture=center` | The center's backdrop: `blur` draws five masked blur layers (one in WebKit) in boxes no wider than their bands, radii doubling towards the edge, under the tone; `tint` the tone alone, `none` nothing; the left side mirrored and the layer switch; over a striped page, from a video frame decoded in the browser, blurred most at the edge and sharp past the band without a line, and after the page scrolls the current page under the blur; the tone in a 375 px window, under `data-reduced-transparency` (before opening and live) and `backdrop="tint"`, and under an emulated `prefers-reduced-transparency` (Chromium); forced colours (Chromium); per frame, the layers standing still while the drawer opens, follows a swipe and the page scrolls, their opacity following the drawer and hidden at 0; reduced motion fading the column and the layers with one value, never the root; `scrollTint` fading the blur out while the page scrolls and back after, the list's own scroll not counting |
 | `lab.spec.ts` | `/`, fixtures | The laboratory: scenario, motion panel, generators, two controllers, stress and cleanup |
 
 ```sh
@@ -44,6 +49,16 @@ npm run test:e2e -- tests/e2e/slider.spec.ts --project=chromium
 Reports go to `playwright-report/`, failure traces to `test-results/`. Device presets, the mocked
 VisualViewport, CDP touch and `emulateMedia` are emulation: screen readers, physical phones, real
 high contrast and the minimum browser versions are checked by hand.
+
+## Frame bench (a measurement, not a test)
+
+`node scripts/center-bench.mjs [--profile intel-proxy|native|all] [--runs 3] [--out artifacts/center-bench]`,
+after `npm run build && npm run build:lab`: the notification center's opening, closing (Escape and a
+swipe), the page scrolled under it and its own list scrolled, for each backdrop look, in headless
+Chromium with and without an Intel-like handicap (no GPU, CPU ×4, 1440×900 at 2×). It counts frames
+with the laboratory's Frame meter, never fails and is not part of CI or `npm run check`; the budget's
+verdict is the laboratory's "Measure" on a real Intel laptop. `apps/site/scripts/scroll-bench.mjs` is
+the same kind of measurement for the website.
 
 ## Package, consumers, registry
 

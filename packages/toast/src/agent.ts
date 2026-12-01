@@ -439,7 +439,9 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
   let islandRef: string | null = null;
   // The revision `known` was read at; a commit up to it is already in there.
   let seeded = 0;
-  const listeners = new Set<(changes?: readonly AgentChangeShape[]) => void>();
+  // Each subscriber with the revision it read on subscribing: a commit up to it brings it nothing.
+  type Listener = { readonly call: (changes?: readonly AgentChangeShape[]) => void; readonly from: number };
+  const listeners = new Set<Listener>();
   let stop: (() => void) | undefined;
   let source: ToasterReading<Slot> | undefined;
   let entries: readonly ToasterAgentEntry[] = EMPTY;
@@ -751,7 +753,7 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
 
   const subscribe = (listener: (changes?: readonly AgentChangeShape[]) => void): (() => void) => {
     // The same function may subscribe twice; each subscription is removed on its own.
-    const own = (changes?: readonly AgentChangeShape[]): void => { listener(changes); };
+    let own: Listener;
     if (!listeners.size) {
       // Refs of what is already there are issued as a snapshot does, top first.
       snapshot();
@@ -768,16 +770,19 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
       }
       islandRef = state.island.current ? refOf(state.island.current) : null;
       seeded = state.revision;
+      own = { call: listener, from: seeded };
       stop = port.subscribe((commit) => {
         const changes = collect(commit);
-        // Every listener hears the change; the first error goes on to the controller's diagnostics.
-        let failure: { readonly error: unknown } | undefined;
+        const revision = commit.controller.revision;
+        // Every listener hears the change, and each error goes on to the controller's diagnostics.
         for (const each of [...listeners]) {
           if (!listeners.has(each)) continue;
-          try { each(changes); } catch (error) { failure ??= { error }; }
+          // One that subscribed while this commit was queued read what it did on subscribing.
+          try { each.call(revision <= each.from ? EMPTY : changes); } catch (error) { port.report(error); }
         }
-        if (failure) throw failure.error;
       });
+    } else {
+      own = { call: listener, from: port.read().controller.revision };
     }
     listeners.add(own);
     return () => {

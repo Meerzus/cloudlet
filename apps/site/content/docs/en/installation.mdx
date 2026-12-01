@@ -16,6 +16,8 @@ Add an item by its name under the `@cloudlet` namespace:
 | `toaster` | [Toaster](/docs/components/toaster) | A wrapper and a theme bridge for `@cloudlet/toast`, which it adds as a dependency |
 | `color-picker` | [Color picker](/docs/components/color-picker) | The picker's source, nothing in `package.json` |
 | `color-palette` | [Color palette](/docs/components/color-palette) | The palette's source, and the `color-picker` item it needs |
+| `onboarding` | [Onboarding](/docs/components/onboarding) | The tour's source and its agent adapter, nothing in `package.json` |
+| `notification-center` | [Notification center](/docs/components/notification-center) | A panel wrapper and a bell for `@cloudlet/toast/center`, and `@cloudlet/toast` as a dependency |
 
 If your CLI does not resolve the `@cloudlet` namespace, give it the item's address instead: `https://cloudlet.dev/r/<item>.json`.
 
@@ -23,7 +25,7 @@ If your CLI does not resolve the `@cloudlet` namespace, give it the item's addre
 
 ## With npm
 
-An engine installs as a package. The Toaster is `@cloudlet/toast`:
+An engine installs as a package. The Toaster is `@cloudlet/toast`, and the notification center comes with it at `@cloudlet/toast/center`:
 
 <InstallCommand command="npm install @cloudlet/toast" />
 
@@ -36,4 +38,6 @@ Simple components have no package: add them with the shadcn CLI.
 - [Toaster](/docs/components/toaster): the stack, the Island and the controller.
 - [Color picker](/docs/components/color-picker): the swatch and the panel.
 - [Color palette](/docs/components/color-palette): a row of up to four pickers.
+- [Onboarding](/docs/components/onboarding): a product tour over your app.
+- [Notification center](/docs/components/notification-center): a panel for your app's own notifications, and its bell.
 - [Agents](/docs/agents): connect the components to an AI agent in your app.

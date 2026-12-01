@@ -26,6 +26,10 @@ export const COLOR_PICKER_DOCS_PATH = `${DOCS_PATH}/components/color-picker`;
 export const COLOR_PALETTE_PATH = `${COLOR_PICKER_PATH}#palette`;
 /** The color palette's page in the docs. */
 export const COLOR_PALETTE_DOCS_PATH = `${DOCS_PATH}/components/color-palette`;
+/** The onboarding tour's page in the docs; until it has a landing, its page in the Components panel too. */
+export const ONBOARDING_DOCS_PATH = `${DOCS_PATH}/components/onboarding`;
+/** The notification center's page in the docs, where the docs' Toaster runs on a controller with a center. */
+export const NOTIFICATION_CENTER_DOCS_PATH = `${DOCS_PATH}/components/notification-center`;
 /** The kit's page about the agent bridge, with its live demo. */
 export const AGENTS_DOCS_PATH = `${DOCS_PATH}/agents`;
 /** A component of the kit, as the header's Components panel and the footers list it. */
@@ -61,6 +65,22 @@ export const COMPONENTS: readonly SiteComponent[] = [
     description: 'Up to four colors, built on the color picker.',
     path: COLOR_PALETTE_PATH,
     docs: COLOR_PALETTE_DOCS_PATH,
+  },
+  {
+    id: 'onboarding',
+    name: 'Onboarding',
+    description: 'A product tour whose cutout springs from target to target.',
+    // No landing yet: the Components panel and the footers lead to its docs.
+    path: ONBOARDING_DOCS_PATH,
+    docs: ONBOARDING_DOCS_PATH,
+  },
+  {
+    id: 'notification-center',
+    name: 'Notification center',
+    description: 'Your app’s own notifications in a panel behind a bell.',
+    // No landing: the Components panel and the footers lead to its docs.
+    path: NOTIFICATION_CENTER_DOCS_PATH,
+    docs: NOTIFICATION_CENTER_DOCS_PATH,
   },
 ];
 /** `pathname` is `path` or a page under it. */
@@ -103,7 +123,7 @@ export function isQuietPath(pathname: string): boolean {
 /** Stable versions are npm's `latest`; prereleases would go under `next`. */
 export const INSTALL_COMMAND = 'npm install @cloudlet/toast';
 /** The kit's registry items, in the order the docs list them; `registry/registry.json` names them the same. */
-export const REGISTRY_ITEMS = ['toaster', 'color-picker', 'color-palette'] as const;
+export const REGISTRY_ITEMS = ['toaster', 'color-picker', 'color-palette', 'onboarding', 'notification-center'] as const;
 export type RegistryItem = (typeof REGISTRY_ITEMS)[number];
 /** The namespace the shadcn CLI resolves through its registry directory. */
 export const REGISTRY_NAMESPACE = '@cloudlet';
@@ -126,3 +146,5 @@ export const SHADCN_COMMAND = registryUrlCommand('toaster');
 export const COLOR_PICKER_COMMAND = registryUrlCommand('color-picker');
 /** The color palette's registry item: it lists the color picker as a registry dependency (COLOR_PALETTE §1). */
 export const COLOR_PALETTE_COMMAND = registryUrlCommand('color-palette');
+/** The onboarding tour's registry item: source files only, with its agent adapter beside the component. */
+export const ONBOARDING_COMMAND = registryUrlCommand('onboarding');

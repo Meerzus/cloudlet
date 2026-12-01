@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { COMPONENTS, DOCS_URL, registryCommand, SITE_URL, TOASTER_DOCS_PATH } from '../../apps/site/src/lib/site';
+import { COMPONENTS, DOCS_URL, NOTIFICATION_CENTER_DOCS_PATH, registryCommand, SITE_URL, TOASTER_DOCS_PATH } from '../../apps/site/src/lib/site';
 
 const read = (path: string) => readFileSync(new URL(`../../${path}`, import.meta.url), 'utf8');
 
@@ -14,6 +14,7 @@ describe('READMEs and changelog', () => {
       expect(read(path), `${path} links ${url}`).toContain(url);
       expect(read(path), path).not.toContain('packages/toast#readme');
     }
+    expect(read('packages/toast/README.md'), 'the notification center').toContain(`${SITE_URL}${NOTIFICATION_CENTER_DOCS_PATH}`);
   });
 
   it('are written in English', () => {

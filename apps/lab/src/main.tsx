@@ -12,6 +12,9 @@ let active = true;
 async function mount() {
   const params = new URLSearchParams(location.search);
   const fixture = params.get('fixture');
+  // `&cssZoom=1.5|0.75|nested`: a CSS `zoom` on the page (rules in fixture-styles.css; the CSP forbids style attributes).
+  const zoom = params.get('cssZoom');
+  if (zoom === '1.5' || zoom === '0.75' || zoom === 'nested') document.documentElement.dataset.labZoom = zoom;
   if (['no-reset', 'hostile', 'long-text', 'zoom', 'portal', 'inset'].includes(fixture ?? '')) {
     const { EnvironmentFixture, isEnvironmentFixtureRoute } = await import('./environment-fixture.js');
     if (!active) return;
@@ -40,6 +43,15 @@ async function mount() {
     if (!active) return;
     const scenario = (fixture === 'attention' ? createAttentionFixture : createSliderFixture)(params);
     cleanup = () => scenario.controller.dispose();
+    root.render(<StrictMode>{scenario.element}</StrictMode>);
+  } else if (fixture === 'center') {
+    // The notification center over the page's own list; the main page has none.
+    await import('./fixture-styles.css');
+    await import('./center-fixture.css');
+    const { createCenterFixture } = await import('./center-fixture.js');
+    if (!active) return;
+    const scenario = createCenterFixture();
+    cleanup = scenario.dispose;
     root.render(<StrictMode>{scenario.element}</StrictMode>);
   } else if (fixture === 'mobile' || fixture === 'accessibility' || params.has('surface')) {
     await import('./fixture-styles.css');

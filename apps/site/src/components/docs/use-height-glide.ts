@@ -4,8 +4,6 @@ import { useEffect, useRef } from 'react';
 import { flushSync } from 'react-dom';
 import { springRetarget, springVelocityAt, type SpringConfig } from '@/lib/spring';
 
-/** Code longer than this many lines starts folded under Show code. */
-export const DEMO_FOLD_LINES = 8;
 /** Without a spring the height glides on this curve. */
 const GLIDE_MS = 280;
 const GLIDE_EASE = 'cubic-bezier(0.2, 0.7, 0.2, 1)';

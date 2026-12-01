@@ -28,6 +28,8 @@ export interface SnippetValues {
   readonly kind: SnippetKind;
   readonly accent: string;
   readonly colors: readonly string[];
+  /** The title of the notification the center's line adds. */
+  readonly note: string;
 }
 
 export const SNIPPET_START: SnippetValues = {
@@ -35,6 +37,7 @@ export const SNIPPET_START: SnippetValues = {
   kind: 'success',
   accent: '#4c94db',
   colors: ['#4c94db', '#f5b83d', '#e5484d'],
+  note: 'Synced to the cloud',
 };
 
 export const INSTALL_SNIPPETS: Readonly<Record<RegistryItem, InstallSnippet>> = {
@@ -59,7 +62,27 @@ export const INSTALL_SNIPPETS: Readonly<Record<RegistryItem, InstallSnippet>> = 
       { names: ['ColorPalette'], from: '@/components/ui/color-palette/color-palette' },
     ],
   },
+  onboarding: {
+    adds: 'The tour’s source, its styles and the spring it moves on. Nothing goes into package.json.',
+    imports: [
+      { names: ['useState'], from: 'react' },
+      { names: ['Onboarding'], from: '@/components/ui/onboarding/onboarding' },
+    ],
+  },
+  'notification-center': {
+    adds: 'A panel wrapper and a bell you own over your own list of notifications, and @cloudlet/toast from npm as their dependency.',
+    imports: [
+      { names: ['useState'], from: 'react' },
+      { names: ['NotificationCenter', 'NotificationCenterButton', 'useNotificationCenter', 'type NotificationItem'], from: '@/components/ui/notification-center' },
+    ],
+  },
 };
+
+/** The tour the install section's snippet describes: one step on the code itself, one in the centre. */
+export const SNIPPET_STEPS = [
+  { id: 'code', target: '#install-code', title: 'Your code', body: 'Each step points at an element by selector or ref.' },
+  { id: 'done', title: 'That is the tour', body: 'A step without a target stands in the centre.' },
+] as const;
 
 export function importLine({ names, from }: SnippetImport): string {
   return `import { ${names.join(', ')} } from "${from}";`;
@@ -85,6 +108,21 @@ export function usageLines(item: RegistryItem, values: SnippetValues): string[] 
       return [
         `const [colors, setColors] = useState([${values.colors.map(quoted).join(', ')}]);`,
         '<ColorPalette colors={colors} onChange={setColors} />',
+      ];
+    case 'onboarding':
+      return [
+        'const [open, setOpen] = useState(false);',
+        `const steps = [${SNIPPET_STEPS.map((step) => `{ id: ${quoted(step.id)}${'target' in step ? `, target: ${quoted(step.target)}` : ''}, title: ${quoted(step.title)} }`).join(', ')}];`,
+        '<Onboarding steps={steps} open={open} onOpenChange={setOpen} />',
+      ];
+    case 'notification-center':
+      return [
+        'const center = useNotificationCenter();',
+        'const [items, setItems] = useState<NotificationItem[]>([]);',
+        'const unread = items.filter((item) => item.read === false).length;',
+        '<NotificationCenterButton center={center} count={unread} />',
+        '<NotificationCenter center={center} notifications={items} onDismiss={(id) => setItems((list) => list.filter((item) => item.id !== id))} onRead={(ids) => setItems((list) => list.map((item) => (ids.includes(item.id) ? { ...item, read: true } : item)))} />',
+        `setItems((list) => [{ id: crypto.randomUUID(), title: ${quoted(values.note)}, time: Date.now(), read: false }, ...list]);`,
       ];
   }
 }

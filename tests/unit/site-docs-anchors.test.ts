@@ -12,7 +12,7 @@ const ROOT = new URL('../../', import.meta.url);
 const CONTENT = new URL('apps/site/content/docs/en/', ROOT);
 const SOURCES = ['apps/site/content/docs/en', 'apps/site/src', 'registry', 'packages/toast/README.md'];
 const TEXT = /\.(?:mdx?|tsx?|json)$/u;
-const LINK = /\/docs\/components\/(toaster|color-picker|color-palette)((?:\/[a-z0-9-]+)*)#([a-z0-9-]+)/gu;
+const LINK = /\/docs\/components\/(toaster|color-picker|color-palette|onboarding|notification-center)((?:\/[a-z0-9-]+)*)#([a-z0-9-]+)/gu;
 /** A component with pages under it keeps its own page in `index.mdx`; a simple one is a single file. */
 const pageOf = (component: string, rest: string) => (component === 'toaster' ? `components/toaster${rest || '/index'}` : `components/${component}${rest}`);
 
@@ -85,10 +85,10 @@ describe('site docs anchors', () => {
 
   it('keeps the Preview and Demo headings the Markdown for agents names on the component pages and the Agents page', () => {
     // docs-markdown.ts builds `<page>#preview` and `<agents>#demo` from the constants of site.ts, which the link search above cannot see.
-    for (const page of ['components/toaster/index', 'components/color-picker', 'components/color-palette']) expect(ids(page), page).toContain('preview');
+    for (const page of ['components/toaster/index', 'components/color-picker', 'components/color-palette', 'components/onboarding', 'components/notification-center']) expect(ids(page), page).toContain('preview');
     expect(ids('agents/index'), 'agents/index').toContain('demo');
     const markdown = readFileSync(new URL('apps/site/src/lib/docs-markdown.ts', ROOT), 'utf8');
-    expect(markdown.match(/_DOCS_PATH\}#([a-z-]+)/gu)?.map((match) => match.split('#')[1])).toEqual(['demo', 'preview', 'preview', 'preview']);
+    expect(markdown.match(/_DOCS_PATH\}#([a-z-]+)/gu)?.map((match) => match.split('#')[1])).toEqual(['demo', 'preview', 'preview', 'preview', 'preview', 'preview']);
   });
 
   it('sends every in-page link of a component page to one of its headings', () => {
@@ -96,7 +96,7 @@ describe('site docs anchors', () => {
     const pages = readdirSync(new URL('components/toaster/', CONTENT), { recursive: true, encoding: 'utf8' })
       .filter((entry) => entry.endsWith('.mdx'))
       .map((entry) => `components/toaster/${entry.replaceAll('\\', '/').replace(/\.mdx$/u, '')}`)
-      .concat(['components/color-picker', 'components/color-palette']);
+      .concat(['components/color-picker', 'components/color-palette', 'components/onboarding', 'components/notification-center']);
     for (const page of pages) {
       const own = ids(page);
       const text = readFileSync(new URL(`${page}.mdx`, CONTENT), 'utf8');

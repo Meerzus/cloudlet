@@ -6,6 +6,7 @@
       "@/*": ["./src/*"],
       "@cloudlet/toast": ["../../packages/toast/src/index.ts"],
       "@cloudlet/toast/agent": ["../../packages/toast/src/agent.ts"],
+      "@cloudlet/toast/center": ["../../packages/toast/src/center.ts"],
       "@cloudlet/agent": ["../../packages/agent/src/index.ts"]
     }
   },

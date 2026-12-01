@@ -10,6 +10,8 @@ import { CodeBlock, type CodeBlockProps } from './code-block';
 import { DemoBlock, type DemoItem } from './demo-block';
 import { Example } from './example';
 import { GetStartedCode, GetStartedTabs, InstallCommand } from './get-started-code';
+import { NotificationCenterPreview } from './notification-center-preview';
+import { OnboardingPreview } from './onboarding-preview';
 import { PalettePreview, PickerPreview } from './picker-preview';
 import { Table } from './table';
 import { StyleEditor } from './style-editor/style-editor';
@@ -91,6 +93,8 @@ export function getMDXComponents(): MDXComponents {
     GetStartedTabs,
     GetStartedCode,
     InstallCommand,
+    NotificationCenterPreview,
+    OnboardingPreview,
     PalettePreview,
     PickerPreview,
     StyleEditor,

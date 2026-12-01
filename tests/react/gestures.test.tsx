@@ -100,7 +100,7 @@ describe('stack: horizontal swipe dismiss of the top pill', () => {
     expect(pauses(instance, older)).not.toContain('gesture');
   });
 
-  it.each([[-24, 0.6], [-200, 0]])('dismisses leftwards by velocity or distance (%s px)', (distance, speed) => {
+  it.each([[-60, 0.7], [-200, 0]])('dismisses leftwards by velocity or distance (%s px)', (distance, speed) => {
     const instance = controller();
     admit(instance, 'Older');
     const top = admit(instance, 'Top');
@@ -111,6 +111,28 @@ describe('stack: horizontal swipe dismiss of the top pill', () => {
     pointer('pointerup', pill(), 300 + distance, 0, 1000 + (speed ? Math.abs(distance) / speed + 1 : 610));
     expect(instance.getSnapshot().stack).not.toContain(top);
     expect(motionControl.calls).toContain('exit:fling:-1');
+  });
+
+  it.each([[-20, 3], [-59, 2], [-90, 0.4]])('springs back from a short or slow swipe that is no flick (%s px at %s px/ms)', (distance, speed) => {
+    const instance = controller();
+    const top = admit(instance, 'Top');
+    render(tree(instance));
+    pointer('pointerdown', pill(), 300, 0, 1000);
+    pointer('pointermove', pill(), 300 + distance / 2, 0, 1000 + Math.abs(distance / 2) / speed);
+    pointer('pointermove', pill(), 300 + distance, 0, 1000 + Math.abs(distance) / speed);
+    pointer('pointerup', pill(), 300 + distance, 0, 1000 + Math.abs(distance) / speed + 1);
+    expect(instance.getSnapshot().stack).toEqual([top]);
+    expect(calls('release')).toHaveLength(1);
+  });
+
+  it('springs back from a flick released after a pause: the speed is the last 100 ms of travel', () => {
+    const instance = controller();
+    const top = admit(instance, 'Top');
+    render(tree(instance));
+    pointer('pointerdown', pill(), 300, 0, 1000);
+    pointer('pointermove', pill(), 220, 0, 1050);
+    pointer('pointerup', pill(), 220, 0, 1200);
+    expect(instance.getSnapshot().stack).toEqual([top]);
   });
 
   it('springs back below the threshold and suppresses the click that follows the drag', () => {
@@ -275,6 +297,45 @@ describe('Island: horizontal swipe navigation', () => {
     expect(motionControl.calls).toContain('slide:-1');
   });
 
+  it('navigates on a 220 px finger flick of 120 ms under a CSS zoom; short of 40 %, the same travel at a fifth of the speed springs back', () => {
+    // The lab's Island: 416 CSS px wide, drawn 416 × zoom viewport px wide.
+    const zoomed = (zoom: number) => {
+      Object.defineProperty(HTMLElement.prototype, 'currentCSSZoom', { configurable: true, get: () => zoom });
+      vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(() => ({
+        width: 416 * zoom, height: 56 * zoom, top: 0, left: 0, right: 416 * zoom, bottom: 56 * zoom, x: 0, y: 0, toJSON() {},
+      }));
+    };
+    /** 8 moves of `total` viewport px over `duration` ms, lifted one step after the last move. */
+    const travel = (total: number, duration: number) => {
+      const start = (time += 1000);
+      const step = duration / 8;
+      pointer('pointerdown', title(), 400, 20, start);
+      for (let index = 1; index <= 8; index += 1) pointer('pointermove', title(), 400 - total * index / 8, 20, start + step * index);
+      pointer('pointerup', title(), 400 - total, 20, start + duration + step);
+    };
+    try {
+      for (const zoom of [0.75, 1, 1.5, 2]) {
+        zoomed(zoom);
+        const { instance, b, c } = three();
+        const view = render(tree(instance));
+        open(instance);
+        motionControl.calls.length = 0;
+        // 220 viewport px is 70 % of the Island at 0.75, 53 % at 1, 35 % at 1.5 and 26 % at 2.
+        if (zoom > 1) {
+          travel(220, 600);
+          expect(instance.getSnapshot().island.current, `slow at zoom ${zoom}`).toBe(c);
+          // Viewport px are divided by the zoom: the content follows the finger on screen.
+          expect(calls('drag').at(-1), `zoom ${zoom}`).toBe(`drag:slide:${Math.round(-220 / zoom)}`);
+        }
+        travel(220, 120);
+        expect(instance.getSnapshot().island.current, `flick at zoom ${zoom}`).toBe(b);
+        view.unmount();
+      }
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'currentCSSZoom');
+    }
+  });
+
   it('resists at the edges with a rubber band and no neighbour', () => {
     const { instance, c } = three();
     render(tree(instance));
@@ -357,7 +418,8 @@ describe('Island: horizontal swipe navigation', () => {
     // A flick commits at once (task 17): the momentum tail of the same stream is swallowed, not dragged.
     const events = [40, 40, 40].map(delta => wheel(delta, 2));
     expect(events.every(event => event.defaultPrevented)).toBe(true);
-    expect(calls('drag:slide')).toEqual(['drag:slide:-10', 'drag:slide:-50']);
+    // 50 px is short of a flick (60 px); the next delta commits.
+    expect(calls('drag:slide')).toEqual(['drag:slide:-10', 'drag:slide:-50', 'drag:slide:-90']);
     expect(instance.getSnapshot().island.current).toBe(b);
     expect(peek()).toBeNull();
     expect(host()).not.toHaveAttribute('data-dragging');
@@ -365,12 +427,13 @@ describe('Island: horizontal swipe navigation', () => {
     expect(wheel(3, 40).defaultPrevented).toBe(false);
     // Within `wheelLock` the same stream cannot commit again, however it accelerates (one gesture keeps speeding up).
     expect(wheel(80, 0).defaultPrevented).toBe(true);
-    expect(calls('drag:slide')).toEqual(['drag:slide:-10', 'drag:slide:-50']);
+    expect(calls('drag:slide')).toEqual(['drag:slide:-10', 'drag:slide:-50', 'drag:slide:-90']);
     for (let i = 0; i < 26; i++) wheel(20, 0);
-    expect(calls('drag:slide')).toEqual(['drag:slide:-10', 'drag:slide:-50']);
+    expect(calls('drag:slide')).toEqual(['drag:slide:-10', 'drag:slide:-50', 'drag:slide:-90']);
     expect(wheel(-60, 0).defaultPrevented).toBe(true);
     expect(wheel(-60, 0).defaultPrevented).toBe(true);
-    expect(calls('drag:slide')).toEqual(['drag:slide:-10', 'drag:slide:-50', 'drag:slide:60', 'drag:slide:120']);
+    // The reversed stream's first delta is a 60 px flick: it commits at once, the second is its tail.
+    expect(calls('drag:slide')).toEqual(['drag:slide:-10', 'drag:slide:-50', 'drag:slide:-90', 'drag:slide:60']);
     expect(instance.getSnapshot().island.current).toBe(c);
     act(() => { vi.advanceTimersByTime(140); });
     expect(instance.getSnapshot().island.current).toBe(c);

@@ -1,0 +1,277 @@
+/* Onboarding checklist: the pill that grows into the list (checklist.tsx). Set --onboarding-* and --onboarding-checklist-* on .onboarding-checklist or its className. */
+.onboarding-checklist {
+  /* Dark in both themes of the app, like the tour's pill and the Island. */
+  --onboarding-background: rgb(14 14 16 / 0.94);
+  --onboarding-foreground: #f5f5f7;
+  --onboarding-muted: rgb(245 245 247 / 0.64);
+  --onboarding-outline: transparent;
+  --onboarding-button: rgb(255 255 255 / 0.13);
+  --onboarding-focus: #ffffff;
+  --onboarding-shadow: 0 12px 30px -12px rgb(0 0 0 / 0.5), 0 1px 2px rgb(0 0 0 / 0.12);
+  --onboarding-font-family: inherit;
+  --onboarding-mono: var(--font-geist-mono, ui-monospace), ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* The ring's and the checks' empty track, and what fills them. */
+  --onboarding-checklist-track: rgb(245 245 247 / 0.24);
+  --onboarding-checklist-accent: var(--onboarding-foreground);
+  /* The row of the task to go on with. */
+  --onboarding-checklist-next: rgb(255 255 255 / 0.07);
+  --onboarding-checklist-offset: 12px;
+  --onboarding-checklist-width: 15rem;
+  --onboarding-checklist-radius: 18px;
+  /* Below the tour's layer (2147483000), so a task's show stands over it. */
+  --onboarding-checklist-z-index: 2147482000;
+
+  position: fixed;
+  z-index: var(--onboarding-checklist-z-index);
+  /* Width and height come from the springs; the pill and the panel are laid out at their own size inside, in the corner. */
+  width: 0;
+  height: 0;
+  margin: 0;
+  overflow: hidden;
+  contain: layout style paint;
+  border-radius: var(--onboarding-checklist-radius);
+  background: var(--onboarding-background);
+  color: var(--onboarding-foreground);
+  box-shadow: 0 0 0 1px var(--onboarding-outline), var(--onboarding-shadow);
+  font-family: var(--onboarding-font-family);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  /* Arrives growing out of its corner and leaves shrinking back into it. */
+  opacity: 0;
+  transform: scale(0.3);
+  transition:
+    opacity var(--onboarding-checklist-fade) ease-in,
+    transform var(--onboarding-checklist-shrink-duration) var(--onboarding-checklist-shrink);
+}
+:where(.dark) .onboarding-checklist { --onboarding-outline: rgb(255 255 255 / 0.14); }
+.onboarding-checklist[data-state='open'] {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity var(--onboarding-checklist-fade) ease-out,
+    transform var(--onboarding-checklist-grow-duration) var(--onboarding-checklist-grow);
+}
+.onboarding-checklist[data-state='leaving'],
+.onboarding-checklist[data-state='leaving'] * { pointer-events: none !important; }
+
+.onboarding-checklist[data-position='bottom-right'] { right: calc(var(--onboarding-checklist-offset) + env(safe-area-inset-right, 0px)); bottom: calc(var(--onboarding-checklist-offset) + env(safe-area-inset-bottom, 0px)); transform-origin: 100% 100%; }
+.onboarding-checklist[data-position='bottom-left'] { left: calc(var(--onboarding-checklist-offset) + env(safe-area-inset-left, 0px)); bottom: calc(var(--onboarding-checklist-offset) + env(safe-area-inset-bottom, 0px)); transform-origin: 0 100%; }
+.onboarding-checklist[data-position='top-right'] { right: calc(var(--onboarding-checklist-offset) + env(safe-area-inset-right, 0px)); top: calc(var(--onboarding-checklist-offset) + env(safe-area-inset-top, 0px)); transform-origin: 100% 0; }
+.onboarding-checklist[data-position='top-left'] { left: calc(var(--onboarding-checklist-offset) + env(safe-area-inset-left, 0px)); top: calc(var(--onboarding-checklist-offset) + env(safe-area-inset-top, 0px)); transform-origin: 0 0; }
+
+/* The pill and the panel sit in the shape's corner, so the shape grows out of it. */
+.onboarding-checklist-pill,
+.onboarding-checklist-panel { position: absolute; }
+.onboarding-checklist[data-position$='right'] > :is(.onboarding-checklist-pill, .onboarding-checklist-panel) { right: 0; }
+.onboarding-checklist[data-position$='left'] > :is(.onboarding-checklist-pill, .onboarding-checklist-panel) { left: 0; }
+.onboarding-checklist[data-position^='bottom'] > :is(.onboarding-checklist-pill, .onboarding-checklist-panel) { bottom: 0; }
+.onboarding-checklist[data-position^='top'] > :is(.onboarding-checklist-pill, .onboarding-checklist-panel) { top: 0; }
+
+/* The pill and the panel swap inside the shape through a blur: the outgoing one at once, the incoming a moment later. */
+.onboarding-checklist-pill,
+.onboarding-checklist-panel {
+  transition: opacity 200ms ease-in, filter 200ms ease-in;
+}
+.onboarding-checklist[data-expanded] > .onboarding-checklist-pill,
+.onboarding-checklist:not([data-expanded]) > .onboarding-checklist-panel { opacity: 0; filter: blur(6px); }
+.onboarding-checklist:not([data-expanded]) > .onboarding-checklist-pill,
+.onboarding-checklist[data-expanded] > .onboarding-checklist-panel { transition: opacity 260ms ease-out 70ms, filter 260ms ease-out 70ms; }
+
+.onboarding-checklist-pill {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  /* A long caption is cut short rather than pushing the pill off a phone's screen. */
+  max-width: calc(100vw - 2 * var(--onboarding-checklist-offset) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  margin: 0;
+  padding: 0 14px 0 11px;
+  border: 0;
+  border-radius: var(--onboarding-checklist-radius);
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+}
+/* The ring sits inside the shape, which clips: an inset ring. */
+.onboarding-checklist-pill:focus-visible { box-shadow: inset 0 0 0 2px var(--onboarding-focus); }
+.onboarding-checklist-ring { flex: none; overflow: visible; }
+.onboarding-checklist-ring-track { fill: none; stroke: var(--onboarding-checklist-track); stroke-width: 1.5; }
+.onboarding-checklist-ring-fill {
+  fill: none;
+  stroke: var(--onboarding-checklist-accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 1;
+  transition: stroke-dashoffset var(--onboarding-checklist-fill-duration) var(--onboarding-checklist-fill);
+}
+/* An empty ring draws no dot for its round cap. */
+.onboarding-checklist-ring-fill[data-empty] { stroke-linecap: butt; }
+
+/* Text that swaps through a blur: the outgoing copy lies over the live text. */
+.onboarding-checklist-slot { position: relative; display: inline-flex; min-width: 0; }
+.onboarding-checklist-leaving { position: absolute; top: 0; left: 0; pointer-events: none; }
+.onboarding-checklist-label { display: inline-flex; align-items: baseline; gap: 8px; min-width: 0; }
+.onboarding-checklist-caption { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.onboarding-checklist-count,
+.onboarding-checklist-progress {
+  color: var(--onboarding-muted);
+  font: 400 0.6875rem/1 var(--onboarding-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.onboarding-checklist-panel {
+  box-sizing: border-box;
+  width: min(var(--onboarding-checklist-width), calc(100vw - 2 * var(--onboarding-checklist-offset) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px)));
+  /* A long list on a short screen scrolls inside the panel rather than running off the screen. */
+  max-height: calc(100vh - 2 * var(--onboarding-checklist-offset) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  max-height: calc(100dvh - 2 * var(--onboarding-checklist-offset) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 8px 8px;
+  outline: none;
+}
+.onboarding-checklist-head { display: flex; align-items: baseline; gap: 8px; padding: 0 8px 8px; }
+.onboarding-checklist-heading { flex: 1; min-width: 0; margin: 0; font: inherit; font-weight: 600; letter-spacing: -0.01em; }
+.onboarding-checklist-list { margin: 0; padding: 0; list-style: none; }
+.onboarding-checklist-task {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  -webkit-tap-highlight-color: transparent;
+  /* Rows appear one after another as the panel opens and go together as it folds. */
+  opacity: 0;
+  transform: translateY(5px);
+  transition: background-color 150ms, opacity 250ms, transform 320ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.onboarding-checklist[data-expanded] .onboarding-checklist-task {
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s, calc(var(--i, 0) * 50ms + 70ms), calc(var(--i, 0) * 50ms + 70ms);
+}
+.onboarding-checklist-task:focus-visible { box-shadow: inset 0 0 0 2px var(--onboarding-focus); }
+.onboarding-checklist-task[data-done] { cursor: default; }
+.onboarding-checklist-task[data-done] .onboarding-checklist-task-text { color: var(--onboarding-muted); }
+.onboarding-checklist-task-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.onboarding-checklist-go { flex: none; margin-inline-start: auto; color: var(--onboarding-muted); opacity: 0; transition: opacity 150ms; }
+.onboarding-checklist-task:focus-visible .onboarding-checklist-go { opacity: 1; }
+/* The next task not done: a quiet row with its arrow showing, where focus lands after a show. */
+.onboarding-checklist-task[data-next] { background: var(--onboarding-checklist-next); }
+.onboarding-checklist-task[data-next] .onboarding-checklist-go { opacity: 1; color: var(--onboarding-foreground); }
+.onboarding-checklist-go:dir(rtl) { transform: scaleX(-1); }
+@media (hover: hover) {
+  .onboarding-checklist-task:not([data-done]):hover { background: var(--onboarding-button); }
+  .onboarding-checklist-task:hover .onboarding-checklist-go { opacity: 1; }
+  .onboarding-checklist-button:hover { color: var(--onboarding-foreground); background: var(--onboarding-button); }
+}
+.onboarding-checklist-task:not([data-done]):active { background: var(--onboarding-button); }
+
+/* The check: a circle, and a tick that draws as a line once the task is done. */
+.onboarding-checklist-check { flex: none; overflow: visible; }
+.onboarding-checklist-check circle { fill: none; stroke: var(--onboarding-checklist-track); stroke-width: 1.2; transition: stroke 300ms; }
+.onboarding-checklist-check path {
+  fill: none;
+  stroke: var(--onboarding-checklist-accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  transition: stroke-dashoffset 360ms cubic-bezier(0.32, 0.72, 0, 1) 280ms;
+}
+.onboarding-checklist-task[data-done] .onboarding-checklist-check circle { stroke: var(--onboarding-checklist-accent); }
+.onboarding-checklist-task[data-done] .onboarding-checklist-check path { stroke-dashoffset: 0; }
+
+.onboarding-checklist-foot { display: flex; justify-content: flex-end; gap: 2px; padding: 6px 4px 0; }
+.onboarding-checklist-button {
+  position: relative;
+  height: 28px;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--onboarding-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  outline: none;
+  transition: transform 120ms ease-out, color 150ms, background-color 150ms;
+}
+.onboarding-checklist-button:active { transform: scale(0.97); }
+.onboarding-checklist-button:focus-visible { box-shadow: inset 0 0 0 2px var(--onboarding-focus); }
+
+/* The live region: read by a screen reader, out of sight. */
+.onboarding-checklist-announcer {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+/* Reduced motion: nothing grows (the springs jump), the pill and the panel swap with a short fade, checks and the ring fill at once. */
+.onboarding-checklist[data-motion='reduced'],
+.onboarding-checklist[data-motion='reduced'][data-state='open'] { transform: none; transition: opacity 80ms linear; }
+.onboarding-checklist[data-motion='reduced'] > :is(.onboarding-checklist-pill, .onboarding-checklist-panel) { filter: none !important; transition: opacity 80ms linear !important; }
+.onboarding-checklist[data-motion='reduced'] .onboarding-checklist-task { transform: none; transition: background-color 150ms, opacity 80ms linear; transition-delay: 0s !important; }
+.onboarding-checklist[data-motion='reduced'] :is(.onboarding-checklist-ring-fill, .onboarding-checklist-check path, .onboarding-checklist-check circle) { transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  .onboarding-checklist,
+  .onboarding-checklist[data-state='open'] { transform: none; transition: opacity 80ms linear; }
+  .onboarding-checklist > :is(.onboarding-checklist-pill, .onboarding-checklist-panel) { filter: none !important; transition: opacity 80ms linear !important; }
+  .onboarding-checklist-task { transform: none; transition-delay: 0s !important; }
+  .onboarding-checklist-ring-fill,
+  .onboarding-checklist-check path,
+  .onboarding-checklist-check circle,
+  .onboarding-checklist-button { transition: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .onboarding-checklist { --onboarding-background: rgb(14 14 16); }
+}
+@media (forced-colors: active) {
+  .onboarding-checklist { background: Canvas; color: CanvasText; box-shadow: none; outline: 1px solid CanvasText; outline-offset: -1px; }
+  .onboarding-checklist-count,
+  .onboarding-checklist-progress,
+  .onboarding-checklist-task[data-done] .onboarding-checklist-task-text { color: CanvasText; }
+  .onboarding-checklist-ring-track,
+  .onboarding-checklist-check circle { stroke: GrayText; }
+  .onboarding-checklist-ring-fill,
+  .onboarding-checklist-task[data-done] .onboarding-checklist-check circle,
+  .onboarding-checklist-check path { stroke: Highlight; }
+  .onboarding-checklist-task[data-next] { outline: 1px solid CanvasText; outline-offset: -1px; }
+  .onboarding-checklist-button { color: ButtonText; }
+  :is(.onboarding-checklist-pill, .onboarding-checklist-task, .onboarding-checklist-button):focus-visible { outline: 2px solid Highlight; outline-offset: -2px; box-shadow: none; }
+}
+
+/* A task's show is the tour's layer (checklist.tsx). A task whose target was not found is not marked, so its pill has no Done: Close alone. (A task with a target has no Done anyway unless its step says requireAction: false.) */
+.onboarding.onboarding-checklist-show-lost .onboarding-primary { display: none; }

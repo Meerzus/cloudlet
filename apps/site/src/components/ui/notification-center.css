@@ -1,0 +1,94 @@
+/* Load after @cloudlet/toast/styles.css (notification-center.tsx imports both, in that order). */
+/* The panel is portalled into the body: its root takes shadcn's tokens, which are full colors. */
+@media (forced-colors: none) {
+  .cloudlet-host.cloudlet-center[data-theme] {
+    --cloudlet-background: var(--popover, var(--background, #fff));
+    --cloudlet-foreground: var(--popover-foreground, var(--foreground, #171717));
+    --cloudlet-muted: var(--muted-foreground, #61616a);
+    --cloudlet-border: var(--border, #dedee3);
+    --cloudlet-focus: var(--ring, #245cdb);
+    --cloudlet-action-background: var(--accent, #ededf0);
+    --cloudlet-font-family: var(--font-sans, system-ui, sans-serif);
+  }
+}
+
+/* The bell: shadcn's ghost icon button. It draws itself; Tailwind's preflight is not assumed. */
+.notification-center-button {
+  --notification-center-badge: #d70015;
+  --notification-center-badge-foreground: #fff;
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--notification-center-button-radius, calc(var(--radius, 0.625rem) - 2px));
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color 150ms, color 150ms, box-shadow 150ms;
+}
+.notification-center-button:disabled { cursor: default; }
+@media (hover: hover) {
+  .notification-center-button:enabled:hover { background: var(--accent, #f4f4f5); color: var(--accent-foreground, currentColor); }
+}
+.notification-center-button[aria-expanded='true'] { background: var(--accent, #f4f4f5); color: var(--accent-foreground, currentColor); }
+.notification-center-button:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring, #245cdb) 60%, transparent); }
+/* A 44px target on touch around the 36px button. */
+@media (pointer: coarse) {
+  .notification-center-button::before { content: ''; position: absolute; inset: -4px; }
+}
+.notification-center-button-icon { display: block; flex: none; pointer-events: none; }
+
+/* The count: on the bell's shoulder, its start edge fixed, so a wider count grows away from the bell. */
+.notification-center-button-badge {
+  position: absolute;
+  top: 0.125rem;
+  inset-inline-start: calc(50% + 0.125rem);
+  display: grid;
+  min-width: 1rem;
+  height: 1rem;
+  padding-inline: 0.25rem;
+  border-radius: 9999px;
+  background: var(--notification-center-badge);
+  color: var(--notification-center-badge-foreground);
+  box-shadow: 0 0 0 2px var(--background, #fff);
+  font-size: 0.625rem;
+  font-weight: 600;
+  line-height: 1rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  pointer-events: none;
+}
+.notification-center-button-count { grid-area: 1 / 1; }
+
+/* The badge grows out of the bell with a hint of overshoot; a new count comes in through a blur. */
+@media (prefers-reduced-motion: no-preference) {
+  .notification-center-button-badge { animation: notification-center-badge-in 300ms cubic-bezier(0.34, 1.56, 0.64, 1); }
+  .notification-center-button-count { animation: notification-center-count-in 180ms ease-out; }
+}
+/* An app's own reduce-motion switch, by the attribute's presence on an ancestor. */
+[data-reduced-motion] .notification-center-button-badge,
+[data-reduced-motion] .notification-center-button-count { animation: none; }
+@keyframes notification-center-badge-in {
+  from { opacity: 0; transform: scale(0.5); }
+}
+@keyframes notification-center-count-in {
+  from { opacity: 0; filter: blur(4px); }
+}
+
+@media (forced-colors: active) {
+  .notification-center-button { border: 1px solid transparent; }
+  .notification-center-button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
+  .notification-center-button:disabled { color: GrayText; }
+  .notification-center-button-badge { forced-color-adjust: none; background: Highlight; color: HighlightText; box-shadow: 0 0 0 2px Canvas; }
+}
