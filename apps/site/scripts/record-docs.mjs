@@ -1542,6 +1542,11 @@ async function agentsPage(page, base, phone, still, failures) {
   await page.waitForFunction(() => document.querySelector('.agent-demo-status')?.textContent?.startsWith('Waiting for you'), null, { timeout: 15000 }).catch(() => {});
   result.waiting = await state();
   if (!result.waiting.status?.startsWith('Waiting for you') || result.waiting.lines.length < 4 || result.waiting.lines.at(-1) !== 'person') fail('waiting', result.waiting);
+  // axe measures text against what is painted: a label of the Island halfway through its opening
+  // (Clear all fades in with the header) or the log's newest line fading in reads as low contrast,
+  // so the Island and the card come to rest first.
+  result.islandOpen = await islandRest(page, '.agent-demo');
+  if (!result.islandOpen) fail('island at rest', await state());
   await still('agents-waiting');
   result.axeWaiting = await axe(page);
   // The person's press, in the Island the bridge opened.
@@ -1578,6 +1583,34 @@ async function agentsPage(page, base, phone, still, failures) {
   if (!result.search.includes('Agents')) fail('search', result.search);
   await page.keyboard.press('Escape');
   return result;
+}
+
+/**
+ * Waits for the page Toaster's Island to be open and at rest; true once it is. The shell moves on a
+ * spring that writes the host's own style rules every frame, and its labels fade by CSS
+ * transitions, so this waits for motion, not time: each poll, 100 ms apart, compares those rules,
+ * the shell's box and its labels' opacity with the previous poll's, and two equal in a row with no
+ * finite transition or animation running inside the host, or inside `also` (the demo around it), are rest.
+ */
+async function islandRest(page, also = null) {
+  await page.evaluate(() => {
+    window.__islandRest = { key: null, same: 0 };
+  });
+  return page.waitForFunction((also) => {
+    const host = [...document.querySelectorAll('.cloudlet-host:not([data-cloudlet-center])')].find((element) => !element.closest('article'));
+    const shell = host?.querySelector('.cloudlet-shell');
+    if (!shell || host.getAttribute('data-state') !== 'island') return false;
+    const running = [host, ...(also ? document.querySelectorAll(also) : [])].some((root) => root.getAnimations({ subtree: true })
+      .some((animation) => animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime)));
+    const rect = shell.getBoundingClientRect();
+    const rules = [...(host.querySelector('style[data-cloudlet-motion]')?.sheet?.cssRules ?? [])].map((rule) => rule.cssText);
+    const opacity = [...host.querySelectorAll('.cloudlet-header, .cloudlet-clear > *, .cloudlet-close, .cloudlet-action')].map((element) => getComputedStyle(element).opacity);
+    const key = [rect.left, rect.top, rect.width, rect.height].map(Math.round).join(',') + '|' + rules.join('|') + '|' + opacity.join(',');
+    const state = window.__islandRest;
+    state.same = !running && key === state.key ? state.same + 1 : 0;
+    state.key = key;
+    return state.same >= 2;
+  }, also, { timeout: 8000, polling: 100 }).then(() => true, () => false);
 }
 
 /** The output for agents is served next to the pages, as text and Markdown. */
