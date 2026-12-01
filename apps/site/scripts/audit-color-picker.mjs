@@ -32,7 +32,8 @@
  *    moving focus there; target sizes; reduced motion opens without animations; forced colors draw
  *    the thumb and the frames (Chromium only). A picker is checked in its own words: the example with
  *    translated labels in its translation (read from its file), one with a single format without the
- *    format switch.
+ *    format switch. WebKit on Linux opens them without WebGL 2 and without the top edge's blur, which it
+ *    draws in software at a frame in two seconds (software-webkit.mjs).
  *
  *   npm run build && npm run build:site
  *   node apps/site/scripts/audit-color-picker.mjs <out-dir> [--browser chromium|webkit] [--skip-contrast] [--skip-pickers]
@@ -48,6 +49,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium, webkit } from '@playwright/test';
 import { serve } from './serve-out.mjs';
+import { NO_EDGE_BLUR, NO_WEBGL, isSoftwareWebKit } from './software-webkit.mjs';
 
 /** The curated start colors, read from lib/picker-start.ts so the list cannot drift. */
 const START_COLORS = [.../START_COLORS = \[([^\]]+)\]/u.exec(readFileSync(new URL('../src/lib/picker-start.ts', import.meta.url), 'utf8'))[1].matchAll(/'(#[0-9a-f]{6})'/gu)].map((match) => match[1].slice(1));
@@ -207,13 +209,6 @@ const measure = (page, shot, targets) =>
     });
   }, { shot, targets });
 
-/** Takes WebGL 2 away before the page runs: the landing must keep its flat background. */
-const NO_WEBGL = () => {
-  const original = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
-    return type === 'webgl2' ? null : original.call(this, type, ...rest);
-  };
-};
 /** Hides the glyphs only: `color` stays, so borders and fills drawn in currentColor stay too. */
 /** Everything under the header but the paint: the page's content. */
 const BARE = 'main *, footer *, .cp-paint-footer *';
@@ -811,6 +806,13 @@ async function pickers(browser) {
       ...options,
       ...(engine === chromium ? { permissions: ['clipboard-read', 'clipboard-write'] } : {}),
     });
+    // WebKit on Linux draws in software: with the top edge's blur and the paint's shader it shows /color-picker at
+    // 0.5–3 fps, and a panel opened there sat clipped to a sliver with its animations still waiting for a frame.
+    // Neither is what this audit checks (software-webkit.mjs); the contrast jobs measure text over the paint.
+    if (isSoftwareWebKit(engine)) {
+      await context.addInitScript(NO_WEBGL);
+      await context.addInitScript(NO_EDGE_BLUR);
+    }
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
