@@ -23,6 +23,12 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   code no longer blurs in when the page loads, only after a switch.
 - A notification sent from the hero or the install section in a background tab is no longer lost
   when its flight ends before the hand-off.
+- After a hash typed into the address bar (or set by a script), going on through the docs and then
+  Back shows the page of the address again, instead of leaving the last page on screen under it.
+- Back and Forward between `/` and a component's landing keep their morph through framework updates:
+  the site now plays them itself on the Navigation API and holds the browser's scroll until the new
+  page is in. Browsers without the Navigation API move through history without the morph. Turning
+  on reduced motion after pressing an "Open …" link now also stops that transition.
 
 ## 2026-12-01
 
