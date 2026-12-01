@@ -25,6 +25,15 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   screen, moves along the edge until it is inside instead of hanging past it and scrolling the page
   sideways; its swatch moves back by as much, so the panel still grows out of the swatch pressed.
   The palette's fourth color opens fully on a phone.
+- The palette's `onChange` gets a second argument, a `ColorPaletteChange`: which color was set,
+  added or removed, by its index, or `format` when all of them were rewritten; the agent adapter
+  passes it on for steps too. The palette docs' Preview uses it, so after two colors that read the
+  same in the current format, removing the first and switching the format back no longer gives the
+  remaining one the removed color's digits.
+- Swatches keep their identity when the app shortens or reorders the list itself: an agent's
+  `remove` (or any removal from outside) takes the removed color's swatch with it, so a picker a
+  person has open stays on the color it was opened for, instead of the last swatch being dropped
+  and the open picker landing on the next color.
 
 ## 2026-12-01
 
