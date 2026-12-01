@@ -354,7 +354,11 @@ const settledSection = (page, id) =>
       const img = box?.querySelector('picture img');
       return box?.dataset.state === 'drawn' && img?.complete && img.naturalWidth > 0 ? box.dataset.paint : false;
     }, id, { timeout: 15_000 })
-    .then((handle) => handle.jsonValue())
+    .then(async (handle) => {
+      // `drawn` says the canvas has drawn (its flat color first); the frame is in only once it has decoded.
+      await page.evaluate((id) => document.querySelector(`#${id} .paint-section picture img`)?.decode().catch(() => {}), id);
+      return handle.jsonValue();
+    })
     .catch(() => null);
 
 /** On the kit's landing the audit's `flat` (no WebGL 2) is the section's still frame. */
