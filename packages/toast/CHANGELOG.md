@@ -9,6 +9,8 @@
 - The Toaster's motion no longer steps back by a few pixels in Firefox when an update lands just
   before a frame.
 
+## 1.5.0 — 2026-12-01
+
 The notification center. A new subpath, `@cloudlet/toast/center`, shows your app's own
 notifications in a panel at the edge of the page: newest first, gathered into groups that stack and
 expand, with an unread state, actions and swipes. It takes an array from your app, wherever the
