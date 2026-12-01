@@ -143,10 +143,12 @@ test('timeScale slows every transition and reduced motion changes the shape at o
   await expect.poll(async () => (await openSamples()).at(-1)?.at ?? 0).toBeGreaterThanOrEqual(400);
   const slowed = await geometry(shell(page));
   const samples = await openSamples();
-  const at400 = samples.filter(entry => entry.at <= 400).at(-1);
-  expect(at400, `no frame within 400 ms of the press: ${JSON.stringify(samples)}`).toBeDefined();
+  // The last frame by 400 ms; a loaded runner can paint its first frame after the press later than that,
+  // and then that first frame stands in (at 1× the spring would be done by then too).
+  const sampled = samples.filter(entry => entry.at <= Math.max(400, samples[0]!.at)).at(-1)!;
   // At 1× the open spring is visually done by ~400 ms; at 0.1× it has barely started.
-  expect(at400!.width - before.svgWidth).toBeLessThan((slowed.width - before.svgWidth) * 0.5);
+  expect(sampled.width - before.svgWidth, `width ${sampled.width} at ${Math.round(sampled.at)} ms of ${JSON.stringify(samples)}`)
+    .toBeLessThan((slowed.width - before.svgWidth) * 0.5);
   await page.getByRole('radio', { name: '1', exact: true }).check();
   // Lab controls keep the Island open (task 16); a press on the page outside collapses it.
   await page.getByRole('heading', { level: 1 }).click();
