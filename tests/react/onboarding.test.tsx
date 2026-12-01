@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Onboarding, type OnboardingDuration, type OnboardingFinish, type OnboardingProps, type OnboardingStep, type OnboardingWait } from '@/components/ui/onboarding/onboarding';
+import { Onboarding, type OnboardingDuration, type OnboardingFinish, type OnboardingProps, type OnboardingStep, type OnboardingTarget, type OnboardingWait } from '@/components/ui/onboarding/onboarding';
 
 const STEPS: readonly OnboardingStep[] = [
   { id: 'create', target: '#create', title: 'Create a project', body: 'Start here.' },
@@ -732,7 +732,7 @@ describe('Onboarding target forms', () => {
     await passed();
     expect(dialog()).toHaveAccessibleName('After');
   };
-  const one = (target: OnboardingStep['target']): OnboardingStep[] => [{ id: 'press', target, title: 'Press it', advanceOn: 'click', timeout: 0 }, { id: 'after', title: 'After' }];
+  const one = (target: OnboardingTarget): OnboardingStep[] => [{ id: 'press', target, title: 'Press it', advanceOn: 'click', timeout: 0 }, { id: 'after', title: 'After' }];
 
   it('finds { id }, even one a selector would need escaping for', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -1171,6 +1171,211 @@ describe('Onboarding steps that wait for their target to appear', () => {
     expect(layer()).not.toHaveAttribute('data-pending');
     expect(onWaitChange).toHaveBeenLastCalledWith(null);
     expect(onWaitChange).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('Onboarding steps the person drags in', () => {
+  /** Where each element stands; tests move them as a drag would (a transform included: the box is what counts). */
+  let boxes: Record<string, { x: number; y: number; width: number; height: number }>;
+  const FRAME = 'M0 0H1024V768H0Z';
+  const ringPath = () => document.querySelector('.onboarding-ring')?.getAttribute('d') ?? '';
+  const areaRingPath = () => document.querySelector('.onboarding-area-ring')?.getAttribute('d') ?? '';
+  const pillTransform = () => document.querySelector<HTMLElement>('.onboarding-pill')?.style.transform;
+  const clips = () => [...document.querySelectorAll<SVGClipPathElement>('.onboarding-area-clip')];
+  /** Runs a few frames of the tour's measuring loop. */
+  const frames = (count = 2) => act(() => vi.advanceTimersByTime(16 * count));
+
+  function Board({ column = true, cardKey = 'a', ...props }: { column?: boolean; cardKey?: string } & Partial<OnboardingProps>) {
+    return (
+      <>
+        <div id="card" key={cardKey} tabIndex={0} aria-roledescription="draggable" role="button">Card</div>
+        {column ? <div id="column" data-testid="done-column">Done</div> : null}
+        <Onboarding
+          steps={[{ id: 'drag', target: '#card', areas: [{ testId: 'done-column' }], title: 'Drag the card to Done', advanceOn: { event: 'card-dropped' } }, { id: 'after', title: 'After' }]}
+          defaultOpen
+          reducedMotion
+          {...props}
+        />
+      </>
+    );
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+    boxes = { card: { x: 100, y: 200, width: 120, height: 40 }, column: { x: 600, y: 100, width: 200, height: 400 } };
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const box = boxes[this.id] ?? { x: 0, y: 0, width: 352, height: 56 };
+      return { ...box, top: box.y, left: box.x, right: box.x + box.width, bottom: box.y + box.height, toJSON() {} } as DOMRect;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('cuts its areas out of the dimming, each clip chained to the next, and outlines them', () => {
+    render(<Board />);
+    expect(clips()).toHaveLength(1);
+    expect(document.querySelector('.onboarding-dim')).toHaveAttribute('clip-path', `url(#${clips()[0]!.id})`);
+    // The viewport less the column's cutout (6 px around it, its corners rounded by 6 px).
+    expect(clips()[0]!.querySelector('path')?.getAttribute('d')).toBe(`${FRAME}M600 94H800A6 6 0 0 1 806 100V500A6 6 0 0 1 800 506H600A6 6 0 0 1 594 500V100A6 6 0 0 1 600 94Z`);
+    expect(clips()[0]!.querySelector('path')).toHaveAttribute('clip-rule', 'evenodd');
+    expect(areaRingPath()).toBe('M600 94H800A6 6 0 0 1 806 100V500A6 6 0 0 1 800 506H600A6 6 0 0 1 594 500V100A6 6 0 0 1 600 94Z');
+    // The next step has no areas: no clips, nothing outlined.
+    fireEvent.click(button('Next'));
+    expect(clips()).toHaveLength(0);
+    expect(document.querySelector('.onboarding-dim')).not.toHaveAttribute('clip-path');
+    expect(areaRingPath()).toBe('');
+  });
+
+  it('chains the clips of several areas, and an area not on the page clips nothing until it shows', () => {
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', areas: ['#column', '#later'], title: 'Drag it' }];
+    const { rerender } = render(<><div id="card">Card</div><div id="column">Done</div><Onboarding steps={steps} defaultOpen reducedMotion /></>);
+    expect(clips()).toHaveLength(2);
+    expect(clips()[0]).toHaveAttribute('clip-path', `url(#${clips()[1]!.id})`);
+    expect(clips()[1]).not.toHaveAttribute('clip-path');
+    expect(clips()[1]!.querySelector('path')?.getAttribute('d')).toBe(FRAME);
+    boxes.later = { x: 300, y: 600, width: 100, height: 50 };
+    rerender(<><div id="card">Card</div><div id="column">Done</div><div id="later">Later</div><Onboarding steps={steps} defaultOpen reducedMotion /></>);
+    // A drop zone that appears as a drag starts is picked up by the measuring the drag starts.
+    fireEvent.pointerDown(document.querySelector('#card')!, { clientX: 160, clientY: 220 });
+    frames();
+    expect(clips()[1]!.querySelector('path')?.getAttribute('d')).toMatch(/^M0 0H1024V768H0ZM300 594H400/);
+    fireEvent.pointerUp(document);
+  });
+
+  it('follows a target dragged by a transform each frame, holds the pill, and keeps the tour, its focus and its step through Esc', () => {
+    const onFinish = vi.fn();
+    const onOpenChange = vi.fn();
+    render(<Board onFinish={onFinish} onOpenChange={onOpenChange} />);
+    const card = document.querySelector<HTMLElement>('#card')!;
+    expect(ringPath()).toMatch(/^M100 194H220/);
+    const beside = pillTransform();
+    expect(beside).toBe('translate3d(160px, 258px, 0)');
+    card.focus();
+    fireEvent.pointerDown(card, { clientX: 160, clientY: 220 });
+    // A press alone is no drag yet.
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    fireEvent.pointerMove(document, { clientX: 200, clientY: 240 });
+    expect(layer()).toHaveAttribute('data-dragging');
+    for (const [x, y] of [[180, 230], [320, 300], [480, 260]] as const) {
+      boxes.card = { x, y, width: 132, height: 44 };
+      frames(1);
+      expect(ringPath()).toMatch(new RegExp(`^M${x} ${y - 6}H${x + 132}`));
+      expect(pillTransform()).toBe(beside);
+    }
+    // Esc and the arrows belong to the drag; focus stays on the card.
+    key('Escape');
+    key('ArrowRight');
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(dialog()).toHaveAccessibleName('Drag the card to Done');
+    expect(card).toHaveFocus();
+    // The drop: the pill springs (here, under reduced motion, jumps) to its place beside where the card landed.
+    fireEvent.pointerUp(document);
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    expect(pillTransform()).toBe('translate3d(546px, 322px, 0)');
+    // The calm frames after it still follow a card that settles into place.
+    boxes.card = { x: 610, y: 120, width: 120, height: 40 };
+    frames(3);
+    expect(ringPath()).toMatch(/^M610 114H730/);
+    expect(pillTransform()).toBe('translate3d(670px, 178px, 0)');
+  });
+
+  it('goes on by the app\'s event on the target or a drop on an area, and Next still works', async () => {
+    const { unmount } = render(<Board />);
+    document.querySelector('#card')!.dispatchEvent(new CustomEvent('card-dropped', { bubbles: true }));
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+    unmount();
+
+    render(<Board />);
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('After');
+    cleanup();
+
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', areas: ['#column'], title: 'Drop it on Done', advanceOn: { event: 'drop' } }, { id: 'after', title: 'After' }];
+    render(<><div id="card" draggable>Card</div><div id="column">Done</div><Onboarding steps={steps} defaultOpen reducedMotion /></>);
+    fireEvent.dragStart(document.querySelector('#card')!);
+    expect(layer()).toHaveAttribute('data-dragging');
+    fireEvent.drop(document.querySelector('#column')!);
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('does not scroll the page to a target while the person drags', () => {
+    const scrollIntoView = vi.fn();
+    const saved = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    boxes.far = { x: 100, y: 2000, width: 120, height: 40 };
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', title: 'Drag it' }, { id: 'far', target: '#far', title: 'Far away' }];
+    const page = (step: string) => <><div id="card">Card</div><div id="far">Far</div><Onboarding steps={steps} open step={step} reducedMotion /></>;
+    try {
+      const { rerender } = render(page('drag'));
+      fireEvent.pointerDown(document.querySelector('#card')!, { clientX: 160, clientY: 220 });
+      fireEvent.pointerMove(document, { clientX: 220, clientY: 260 });
+      rerender(page('far'));
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      fireEvent.pointerUp(document);
+      rerender(page('drag'));
+      rerender(page('far'));
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+    } finally {
+      Element.prototype.scrollIntoView = saved;
+    }
+  });
+
+  it('follows a target the page replaced (a card re-rendered into its column) and listens on the new one', async () => {
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', title: 'Press the card', advanceOn: 'click' }, { id: 'after', title: 'After' }];
+    const page = (key: string) => <><div id="card" key={key}>Card</div><Onboarding steps={steps} defaultOpen reducedMotion /></>;
+    const { rerender } = render(page('a'));
+    boxes.card = { x: 500, y: 300, width: 120, height: 40 };
+    rerender(page('b'));
+    // A key (or a drag, or a transition) starts the measuring that finds it again.
+    fireEvent.keyDown(document.body, { key: 'Shift' });
+    frames();
+    expect(ringPath()).toMatch(/^M500 294H620/);
+    fireEvent.click(document.querySelector('#card')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('leaves the arrows and Esc to a focused draggable even outside a drag', () => {
+    const onFinish = vi.fn();
+    render(<Board onFinish={onFinish} />);
+    document.querySelector<HTMLElement>('#card')!.focus();
+    key('ArrowRight');
+    key('Escape');
+    expect(dialog()).toHaveAccessibleName('Drag the card to Done');
+    expect(onFinish).not.toHaveBeenCalled();
+    dialog().focus();
+    key('Escape');
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'drag' });
+  });
+
+  it('goes round the pill, the target and the areas with Tab', () => {
+    render(
+      <>
+        <div id="card"><button type="button">Grab</button></div>
+        <div id="column"><button type="button">Drop here</button></div>
+        <Onboarding steps={[{ id: 'drag', target: '#card', areas: ['#column'], title: 'Drag it' }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion />
+      </>,
+    );
+    const order: string[] = [];
+    for (let at = 0; at < 5; at += 1) {
+      key('Tab');
+      order.push(document.activeElement?.textContent ?? '');
+    }
+    expect(order).toEqual(['Skip', 'Next', 'Grab', 'Drop here', 'Skip']);
+  });
+
+  it('warns in development about an area that can never point at anything', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<Onboarding steps={[{ id: 'drag', target: '#card', areas: ['', { testId: '' }], title: 'Drag it' }]} />);
+    expect(warn.mock.calls.map(([message]) => message)).toEqual([
+      'Onboarding: area 1 of step "drag" is an empty selector; it is left out.',
+      'Onboarding: area 2 of step "drag" is a { testId } without a value; it is left out.',
+    ]);
   });
 });
 
