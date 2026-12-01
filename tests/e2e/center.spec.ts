@@ -1,195 +1,187 @@
 import { expect, test } from '@playwright/test';
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import { finishAudit, openRoute } from './shell-audit.js';
 
-// `?fixture=center`: the notification center's memory through the laboratory's "Center" panel —
-// which notifications reach it, how they leave the Toaster for it and how they leave it for good.
+// `?fixture=center`: the notification center over the page's own list, through the laboratory's
+// "Center" panel — notifications that arrive from a simulated REST endpoint and WebSocket, the
+// unread count the page keeps and the center's `onRead`, actions, and how the page answers a
+// dismiss or a clear: at once, after its "server", or never. The center never changes the list
+// itself, and the Toaster stays apart from it.
 
 const main = (page: Page) => page.getByRole('main');
 const button = (page: Page, name: string) => main(page).getByRole('button', { name, exact: true });
-const host = (page: Page) => page.locator('.cloudlet-host');
+const bell = (page: Page) => page.locator('.center-bell');
+const dialog = (page: Page) => page.getByRole('dialog', { name: 'Notifications', exact: true });
+const panel = (page: Page) => page.locator('[data-cloudlet-center]');
+const cards = (page: Page) => dialog(page).getByRole('listitem');
+const card = (page: Page, title: string) => cards(page).filter({ has: page.getByRole('heading', { level: 3, name: title, exact: true }) });
+const titles = (page: Page) => panel(page).locator('.cloudlet-center-list > li h3').allTextContents();
 const entries = (page: Page) => page.getByTestId('center-entry');
-const entry = (page: Page, id: string) => page.locator(`[data-testid="center-entry"][data-id="${id}"]`);
-const ids = (page: Page) => entries(page).evaluateAll(rows => rows.map(row => `${row.getAttribute('data-id')}:${row.getAttribute('data-place')}`));
-const toaster = (page: Page) => page.getByTestId('center-toaster');
+const state = (page: Page) => page.getByTestId('center-state');
+const unread = (page: Page) => page.getByTestId('center-unread');
 const log = (page: Page) => page.getByTestId('center-log');
-const result = (page: Page) => page.getByTestId('center-result');
-const unseen = (page: Page) => page.getByTestId('center-unseen');
-const centerOpen = (page: Page) => main(page).getByRole('checkbox', { name: 'Center open', exact: true });
+const pills = (page: Page) => page.locator('.cloudlet-host:not([data-cloudlet-center]) .cloudlet-pill');
 
-async function open(page: Page, { clock = false } = {}) {
-  // The fake clock goes in before the page loads, so the controller's timers run on it.
-  if (clock) await page.clock.install();
+async function open(page: Page) {
   await openRoute(page, '/?fixture=center');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center memory');
-  if (clock) await page.clock.pauseAt(new Date(Date.now() + 1000));
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center on the app\'s list');
 }
-/** Moves the pointer off the Toaster (hover would hold the time) and lets the toast be presented. */
-async function settle(page: Page) {
-  await page.mouse.move(0, 0);
-  await page.clock.runFor(1000);
+async function openCenter(page: Page) {
+  await bell(page).click();
+  await expect(dialog(page)).toBeVisible();
+  await expect(dialog(page).getByRole('heading', { level: 2, name: 'Notifications' })).toBeFocused();
 }
+/** How the page answers the center's dismiss and clear. */
+async function confirm(page: Page, name: 'At once' | 'After the server · 800 ms' | 'Never') {
+  await main(page).getByRole('radio', { name, exact: true }).check();
+}
+/** A trackpad stream away from the right edge over `target`, dispatched in one go: a 160 px flick. */
+const flick = (target: Locator) => target.evaluate(async element => {
+  for (let step = 0; step < 8; step += 1) element.dispatchEvent(new WheelEvent('wheel', { deltaX: 20, deltaY: 0, bubbles: true, cancelable: true, composed: true }));
+  await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+});
 
 test.afterEach(async ({ page }, info) => finishAudit(page, info, 'center-audit'));
 
-test('a toast with a description leaves the Toaster after 8 s and stays in the list as the same record', async ({ page }) => {
-  await open(page, { clock: true });
-  await page.getByRole('radio', { name: 'mail', exact: true }).check();
-  await button(page, 'With description').click();
-  await expect(entry(page, 'comment-1')).toHaveAttribute('data-place', 'toast');
-  await expect(entry(page, 'comment-1')).toContainText('New comment 1 · mail');
-  await expect(toaster(page)).toHaveText('Toaster: comment-1');
-  await settle(page);
-  await page.clock.runFor(6000);
-  await expect(entry(page, 'comment-1')).toHaveAttribute('data-place', 'toast');
-  await page.clock.runFor(2000);
-  await expect(entry(page, 'comment-1')).toHaveAttribute('data-place', 'center');
-  await expect(toaster(page)).toHaveText('Toaster: empty');
-  await expect(host(page).locator('.cloudlet-pill')).toHaveCount(0);
-  // Leaving for the center is not a close.
-  await expect(log(page)).toContainText('admitted comment-1 · app');
-  await expect(log(page)).not.toContainText('closed comment-1');
-});
-
-test('Saved without a description stays out, with center: true goes in; a description with center: false stays out', async ({ page }) => {
-  await open(page, { clock: true });
-  await button(page, 'Saved').click();
-  await button(page, 'Saved · center: true').click();
-  await button(page, 'Description · center: false').click();
-  await expect(toaster(page)).toContainText('saved-1');
-  await expect(toaster(page)).toContainText('local-3');
-  expect(await ids(page)).toEqual(['saved-2:toast']);
-  // The stack leaves one at a time, newest first: only the presented toast spends its time.
-  await settle(page);
-  await page.clock.runFor(6000);
-  await expect(log(page)).toContainText('closed local-3 · timeout · system');
-  await page.clock.runFor(8500);
-  expect(await ids(page)).toEqual(['saved-2:center']);
-  await page.clock.runFor(6500);
-  await expect(log(page)).toContainText('closed saved-1 · timeout · system');
-  await expect(toaster(page)).toHaveText('Toaster: empty');
-  expect(await ids(page)).toEqual(['saved-2:center']);
-  await expect(log(page)).not.toContainText('closed saved-2');
-});
-
-test('a toast closed with the Island close button leaves the list', async ({ page }) => {
+test('REST fetch loads a page of older notifications; the panel lists the page\'s array newest first', async ({ page }) => {
   await open(page);
-  await button(page, 'With description').click();
-  await expect(entry(page, 'comment-1')).toBeVisible();
-  // The description opens the Island by itself.
-  await expect(host(page)).toHaveAttribute('data-state', 'island');
-  await host(page).getByRole('button', { name: 'Close notification', exact: true }).click();
-  await expect(entries(page)).toHaveCount(0);
   await expect(page.getByTestId('center-empty')).toBeVisible();
-  await expect(log(page)).toContainText('closed comment-1 · close-button · user');
+  await button(page, 'Socket message').click();
+  await button(page, 'REST fetch').click();
+  await expect(button(page, 'Fetching…')).toBeDisabled();
+  await expect(log(page)).toContainText('GET /notifications');
+  await expect(log(page)).toContainText('200 · 3 notifications');
+  await expect(state(page)).toContainText('4 notifications');
+  await openCenter(page);
+  // By time, whatever order the page keeps them in: the socket's message is now, the page is older.
+  expect(await titles(page)).toEqual(['New comment', 'Invoice ready', 'Password changed', 'Welcome back']);
+  await expect(card(page, 'Invoice ready').locator('time')).toHaveText('2h');
+  await expect(card(page, 'Password changed').locator('time')).toHaveText('1d');
+  // Fetched again, the same page's new ids arrive at their own times, under what is already listed.
+  await button(page, 'REST fetch').click();
+  await expect(cards(page)).toHaveCount(7);
+  expect((await titles(page))[0]).toBe('New comment');
 });
 
-test('a pressed action removes the record from the list', async ({ page }) => {
+test('a socket message arrives at the top of the open center and is spoken, politely', async ({ page }) => {
   await open(page);
-  await button(page, 'Command').click();
-  await expect(entry(page, 'command-1')).toHaveAttribute('data-place', 'toast');
-  await expect(host(page)).toHaveAttribute('data-state', 'island');
-  await host(page).getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(entries(page)).toHaveCount(0);
-  await expect(log(page)).toContainText('closed command-1 · action-success · user');
+  await button(page, 'REST fetch').click();
+  await expect(state(page)).toContainText('3 notifications');
+  await openCenter(page);
+  const region = page.locator('[data-cloudlet-center-announcer]');
+  await expect(region).toHaveAttribute('aria-live', 'polite');
+  await expect(region).toHaveText('');
+  await button(page, 'Socket message').click();
+  await expect(cards(page)).toHaveCount(4);
+  await expect(cards(page).first().getByRole('heading', { level: 3 })).toHaveText('New comment');
+  await expect(region).toHaveText('New comment. Anna replied to your post.');
+  // The WebSocket switch sends one every 2.5 s.
+  await main(page).getByRole('checkbox', { name: 'WebSocket', exact: true }).check();
+  await expect(cards(page)).toHaveCount(5, { timeout: 5000 });
+  await expect(cards(page).first().getByRole('heading', { level: 3 })).toHaveText('Build 483 passed');
+  await main(page).getByRole('checkbox', { name: 'WebSocket', exact: true }).uncheck();
+  await expect(pills(page)).toHaveCount(0);
 });
 
-test('From backend adds a record without a toast at its own time; loading it again is an id conflict', async ({ page }) => {
+test('the bell counts the page\'s unread notifications; opening the center reads them and the page marks them read', async ({ page }) => {
   await open(page);
-  await page.getByRole('radio', { name: 'mail', exact: true }).check();
-  await button(page, 'With description').click();
-  await button(page, 'From backend').click();
-  await expect(result(page)).toHaveText('Last result: created backend-2');
-  // An hour old: below the live toast, never in the Toaster.
-  expect(await ids(page)).toEqual(['comment-1:toast', 'backend-2:center']);
-  await expect(entry(page, 'backend-2')).toContainText('From backend 2 · mail');
-  await expect(entry(page, 'backend-2')).toContainText('(1h)');
-  await expect(toaster(page)).toHaveText('Toaster: comment-1');
-  await button(page, 'Load again').click();
-  await expect(result(page)).toHaveText('Last result: rejected · id-conflict');
-  await expect(entries(page)).toHaveCount(2);
+  await button(page, 'Socket message').click();
+  await button(page, 'Socket message').click();
+  await expect(unread(page)).toHaveText('Unread: 2');
+  await expect(page.getByTestId('center-bell-count')).toContainText('2');
+  await expect(bell(page)).toHaveAccessibleName(/2 unread/);
+  await openCenter(page);
+  await expect(log(page)).toContainText(/read ws-\d+, ws-\d+/);
+  await expect(unread(page)).toHaveText('Unread: 0');
+  await expect(page.getByTestId('center-bell-count')).toHaveCount(0);
+  await expect(entries(page).first()).toHaveAttribute('data-read', 'true');
+  await expect(panel(page).locator('.cloudlet-center-unread')).toHaveCount(0);
+  // One that arrives while it is open is read too.
+  await button(page, 'Socket message').click();
+  await expect(state(page)).toContainText('3 notifications');
+  await expect(log(page)).toContainText(/read ws-\d+\n?.*read ws-\d+, ws-\d+/s);
+  await expect(unread(page)).toHaveText('Unread: 0');
+  // Closed, a new one stays unread until the center opens or the page marks it.
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toBeHidden();
+  await button(page, 'Socket message').click();
+  await expect(unread(page)).toHaveText('Unread: 1');
+  await button(page, 'Mark all read').click();
+  await expect(unread(page)).toHaveText('Unread: 0');
 });
 
-test('with the center open a new toast is not shown and is listed at once; closing it brings nothing back', async ({ page }) => {
+test('dismissed at once, a card leaves with the page\'s next array', async ({ page }) => {
   await open(page);
-  await button(page, 'With description').click();
-  await expect(toaster(page)).toHaveText('Toaster: comment-1');
-  await centerOpen(page).check();
-  await expect(result(page)).toHaveText('Last result: applied');
-  await expect(entry(page, 'comment-1')).toHaveAttribute('data-place', 'center');
-  await expect(toaster(page)).toHaveText('Toaster: empty');
-  await button(page, 'With description').click();
-  await expect(entry(page, 'comment-2')).toHaveAttribute('data-place', 'center');
-  await expect(toaster(page)).toHaveText('Toaster: empty');
-  await expect(host(page).locator('.cloudlet-pill')).toHaveCount(0);
-  // A short reply that does not go to the center still shows.
-  await button(page, 'Saved').click();
-  await expect(toaster(page)).toHaveText('Toaster: saved-3');
-  await centerOpen(page).uncheck();
-  await expect(page.getByTestId('center-state')).toContainText('closed');
-  await expect(toaster(page)).toHaveText('Toaster: saved-3');
-  expect(await ids(page)).toEqual(['comment-2:center', 'comment-1:center']);
-  await expect(log(page)).not.toContainText('closed comment');
+  await button(page, 'Socket message').click();
+  await button(page, 'Socket message').click();
+  await openCenter(page);
+  const first = card(page, 'Build 483 passed');
+  await first.getByRole('heading', { level: 3 }).hover();
+  await first.getByRole('button', { name: 'Clear notification' }).click();
+  await expect(log(page)).toContainText(/dismiss ws-\d+/);
+  await expect(first).toHaveCount(0);
+  await expect(state(page)).toContainText('1 notifications');
 });
 
-test('the unseen count grows while the center is closed and drops to zero when it opens', async ({ page }) => {
+test('after the server: a cleared card stays until the page removes it, a swiped one springs back and then leaves', async ({ page }) => {
   await open(page);
-  await expect(unseen(page)).toHaveText('Unseen: 0');
-  await button(page, 'With description').click();
-  await button(page, 'Saved · center: true').click();
-  await expect(unseen(page)).toHaveText('Unseen: 2');
-  await button(page, 'From backend').click();
-  await expect(unseen(page)).toHaveText('Unseen: 3');
-  // Saved without a description does not reach the center, so it does not count.
-  await button(page, 'Saved').click();
-  await expect(unseen(page)).toHaveText('Unseen: 3');
-  await centerOpen(page).check();
-  await expect(unseen(page)).toHaveText('Unseen: 0');
-  await button(page, 'With description').click();
-  await expect(entries(page)).toHaveCount(4);
-  await expect(unseen(page)).toHaveText('Unseen: 0');
-  await centerOpen(page).uncheck();
-  await button(page, 'With description').click();
-  await expect(unseen(page)).toHaveText('Unseen: 1');
+  await confirm(page, 'After the server · 800 ms');
+  await button(page, 'Socket message').click();
+  await button(page, 'Socket message').click();
+  await openCenter(page);
+  const first = card(page, 'Build 483 passed');
+  await first.getByRole('heading', { level: 3 }).hover();
+  await first.getByRole('button', { name: 'Clear notification' }).click();
+  await expect(log(page)).toContainText(/dismiss ws-\d+/);
+  // The center asked; the list is the page's, so the card is still there.
+  await expect(first).toBeVisible();
+  await expect(log(page)).toContainText(/removed ws-\d+/, { timeout: 3000 });
+  await expect(first).toHaveCount(0);
+
+  // A swipe past the threshold asks too: the card springs back to its place while the page waits.
+  const second = card(page, 'New comment');
+  await flick(second.getByRole('heading', { level: 3 }));
+  await expect(log(page)).toContainText(/dismiss ws-\d+.*dismiss ws-\d+/s);
+  await expect.poll(() => second.evaluate(item => Math.round(item.getBoundingClientRect().left - item.parentElement!.getBoundingClientRect().left)), { timeout: 3000 }).toBe(0);
+  await expect(second).toHaveCount(0, { timeout: 3000 });
+  await expect(page.getByText('No notifications')).toBeVisible();
 });
 
-test('Clear on an entry closes its live toast; Clear all empties the list and leaves other toasts', async ({ page }) => {
+test('never: the page keeps what the center asks it to dismiss or clear', async ({ page }) => {
   await open(page);
-  await button(page, 'With description').click();
-  await expect(toaster(page)).toHaveText('Toaster: comment-1');
-  await button(page, 'Clear New comment 1').click();
-  await expect(entries(page)).toHaveCount(0);
-  await expect(toaster(page)).toHaveText('Toaster: empty');
-  await expect(log(page)).toContainText('closed comment-1 · programmatic · app');
-
-  await button(page, 'With description').click();
-  await button(page, 'Saved · center: true').click();
-  await button(page, 'From backend').click();
-  await button(page, 'Saved').click();
-  await expect(entries(page)).toHaveCount(3);
-  await button(page, 'Clear all').click();
-  await expect(result(page)).toHaveText('Last result: cleared 3');
-  await expect(entries(page)).toHaveCount(0);
-  await expect(toaster(page)).toHaveText('Toaster: saved-5');
-  await expect(log(page)).toContainText('closed backend-4 · clear · app');
+  await confirm(page, 'Never');
+  await button(page, 'Socket message').click();
+  await button(page, 'Socket message').click();
+  await openCenter(page);
+  const first = card(page, 'Build 483 passed');
+  await first.getByRole('heading', { level: 3 }).hover();
+  await first.getByRole('button', { name: 'Clear notification' }).click();
+  await expect(log(page)).toContainText(/dismiss ws-\d+/);
+  const clearAll = dialog(page).getByRole('button', { name: 'Clear all', exact: true });
+  await clearAll.click();
+  await dialog(page).getByRole('button', { name: 'Clear 2', exact: true }).click();
+  await expect(log(page)).toContainText(/clear ws-\d+, ws-\d+/);
+  await page.waitForTimeout(1000);
+  await expect(cards(page)).toHaveCount(2);
+  await expect(state(page)).toContainText('2 notifications');
 });
 
-test('an operation keeps its toast until it settles, then leaves for the center with its outcome', async ({ page }) => {
-  await open(page, { clock: true });
-  await page.getByRole('radio', { name: 'builds', exact: true }).check();
-  await button(page, 'Operation · error').click();
-  await expect(entry(page, 'upload-1')).toContainText('Uploading 1 · builds');
-  await expect(entry(page, 'upload-1')).toContainText('operation pending');
-  await settle(page);
-  await page.clock.runFor(2000);
-  await expect(entry(page, 'upload-1')).toContainText('Upload 1 failed');
-  await expect(entry(page, 'upload-1')).toHaveAttribute('data-place', 'toast');
-  // The outcome's toast has its own 8 s.
-  await page.clock.runFor(9000);
-  await expect(entry(page, 'upload-1')).toContainText('Upload 1 failed');
-  await expect(entry(page, 'upload-1')).toHaveAttribute('data-place', 'center');
-  await button(page, 'Retry Upload 1 failed').click();
-  await expect(entry(page, 'upload-1')).toContainText('operation pending');
-  await expect(entry(page, 'upload-1')).toHaveAttribute('data-place', 'center');
-  await expect(toaster(page)).toHaveText('Toaster: empty');
+test('the page can empty its list while the center is open: every card leaves and the empty line shows', async ({ page }) => {
+  await open(page);
+  await button(page, 'REST fetch').click();
+  await expect(state(page)).toContainText('3 notifications');
+  await openCenter(page);
+  await button(page, 'Empty the list').click();
+  await expect(cards(page)).toHaveCount(0);
+  await expect(dialog(page).getByText('No notifications')).toBeVisible();
+  await expect(page.getByTestId('center-empty')).toBeVisible();
+});
+
+test('a toast stays in the Toaster and never reaches the center', async ({ page }) => {
+  await open(page);
+  await button(page, 'Toast').click();
+  await expect(pills(page)).toHaveCount(1);
+  await expect(state(page)).toContainText('0 notifications');
+  await openCenter(page);
+  await expect(dialog(page).getByText('No notifications')).toBeVisible();
 });

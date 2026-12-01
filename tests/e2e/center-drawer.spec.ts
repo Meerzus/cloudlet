@@ -2,15 +2,15 @@ import { devices, expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { finishAudit, nativeTab, openRoute } from './shell-audit.js';
 
-// `?fixture=center`: the NotificationCenter drawer itself — opened by the bell on its hook (and by
-// a second button of the same center), closed by Escape, a press on the page and a swipe towards
-// its edge; its cards act, send forms, run
-// operations and are cleared by their clear button or a swipe away from the edge.
+// `?fixture=center`: the NotificationCenter drawer itself over the page's own list — opened by the
+// bell on its hook (and by a second button with the same props), closed by Escape, a press on the
+// page and a swipe towards its edge; its cards run their actions and ask the page to dismiss them
+// with their clear button or a swipe away from the edge.
 //
 // Trackpad streams are dispatched in the page in one go, as in `slider.spec.ts`: `page.mouse.wheel`
 // sends sideways deltas in Chromium only, and a runner's delay between its events can split one
-// stream into several. Events dispatched together arrive faster than any flick, so a stream stays
-// below `MOTION.swipe.minDistance` (24 px) to come back and goes past it to commit.
+// stream into several. Events dispatched together arrive as a burst released at the capped speed,
+// so a stream stays below `MOTION.swipe.flick` (60 px) to come back and goes past it to commit.
 
 const main = (page: Page) => page.getByRole('main');
 const labButton = (page: Page, name: string) => main(page).getByRole('button', { name, exact: true });
@@ -25,16 +25,17 @@ const cards = (page: Page) => dialog(page).getByRole('listitem');
 const card = (page: Page, title: string) => cards(page).filter({ has: page.getByRole('heading', { level: 3, name: title, exact: true }) });
 const titles = (page: Page) => panel(page).locator('.cloudlet-center-list > li h3').allTextContents();
 const log = (page: Page) => page.getByTestId('center-log');
-const toaster = (page: Page) => page.getByTestId('center-toaster');
+/** The Toaster's pill: a toast never goes to the center, nor a notification of the center to the Toaster. */
+const pills = (page: Page) => page.locator('.cloudlet-host:not([data-cloudlet-center]) .cloudlet-pill');
 const state = (page: Page) => page.getByTestId('center-state');
 
 async function open(page: Page, query = '') {
   await openRoute(page, `/?fixture=center${query}`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center memory');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center on the app\'s list');
 }
 async function fill(page: Page) {
   await labButton(page, 'Fill 20').click();
-  await expect(page.getByTestId('center-bell-count')).toContainText('20');
+  await expect(state(page)).toContainText('20 notifications');
 }
 /** Opens the drawer with the bell and waits until the spring has settled. */
 async function openCenter(page: Page) {
@@ -116,15 +117,13 @@ test('Escape closes the drawer and gives focus back to the bell', async ({ page 
   await page.keyboard.press('Escape');
   await closed(page);
   await expect(bell(page)).toBeFocused();
-  // Escape inside a card's field closes too; the draft stays with the record.
+  // Escape from a card's action closes too, and runs nothing.
   await openCenter(page);
-  const reply = card(page, 'Anna replied').getByRole('textbox', { name: 'Reply' });
-  await reply.fill('On my way');
+  await card(page, 'Anna replied').getByRole('button', { name: 'Reply', exact: true }).focus();
   await page.keyboard.press('Escape');
   await closed(page);
   await expect(bell(page)).toBeFocused();
-  await openCenter(page);
-  await expect(card(page, 'Anna replied').getByRole('textbox', { name: 'Reply' })).toHaveValue('On my way');
+  await expect(log(page)).not.toContainText('action');
 });
 
 test('a second button of the center opens and closes the drawer too, and focus goes back to the one that opened it', async ({ page }) => {
@@ -175,7 +174,7 @@ test('a press on the page outside the panel closes the drawer', async ({ page })
   await expect(dialog(page)).toBeVisible();
   await page.getByRole('heading', { level: 1 }).click();
   await closed(page);
-  await expect(log(page)).not.toContainText('closed');
+  await expect(log(page)).not.toContainText('dismiss');
 });
 
 test('a trackpad stream towards the edge moves the drawer: short of the threshold it comes back, past it the drawer closes', async ({ page }) => {
@@ -195,7 +194,8 @@ test('a trackpad stream towards the edge moves the drawer: short of the threshol
   expect(far.held).toBe(true);
   await closed(page);
   await expect(bell(page)).toBeFocused();
-  await expect(log(page)).not.toContainText('closed');
+  await expect(log(page)).not.toContainText('dismiss');
+  await expect(state(page)).toContainText('20 notifications');
 });
 
 test('the drawer follows a mouse drag towards the edge and springs back when let go short of the threshold', async ({ page }) => {
@@ -208,7 +208,8 @@ test('the drawer follows a mouse drag towards the edge and springs back when let
   await page.mouse.down();
   for (let step = 1; step <= 10; step += 1) await page.mouse.move(x + step * 6, y);
   await expect.poll(() => shift(page)).toBeGreaterThan(30);
-  // A pause before letting go is not a flick: 60 px is short of 30 % of the column.
+  // A pause before letting go is not a flick: the release speed is the last 100 ms of travel, and
+  // 60 px is short of 40 % of the column.
   await page.waitForTimeout(150);
   await page.mouse.up();
   await settled(page);
@@ -248,7 +249,7 @@ test('a trackpad stream away from the edge on a card clears it; the cards below 
   }, [20, 20, 20, 20, 20, 20, 20, 20]);
   expect(result.held).toBe(true);
   await expect(card(page, 'Build 482 passed')).toHaveCount(0);
-  await expect(log(page)).toContainText(/closed fill-\d+ · swipe · user/);
+  await expect(log(page)).toContainText(/dismiss fill-\d+/);
   expect(await titles(page)).toEqual(before.filter(title => title !== 'Build 482 passed'));
   // FLIP: the third card starts where it was and glides up to the second card's place — every
   // frame closer, no frame taking most of the way, at rest exactly there.
@@ -294,7 +295,7 @@ test('the clear button takes the time\'s place on hover and on keyboard focus, a
   await expect(clear).toHaveCSS('opacity', '1');
   await page.keyboard.press('Enter');
   await expect(first).toHaveCount(0);
-  await expect(log(page)).toContainText(/closed fill-\d+ · close-button · user/);
+  await expect(log(page)).toContainText(/dismiss fill-\d+/);
   // Focus goes to the card that followed.
   await expect(card(page, 'Build 482 passed').getByRole('button', { name: 'Clear notification' })).toBeFocused();
   // A mouse press on a hovered card's clear button clears it too.
@@ -305,85 +306,33 @@ test('the clear button takes the time\'s place on hover and on keyboard focus, a
   await expect(cards(page)).toHaveCount(18);
 });
 
-test('an action runs and removes its record on success; a failed action shows its error in the card', async ({ page }) => {
+test('an action goes to the page with its notification and action id; the page decides what stays', async ({ page }) => {
   await open(page);
+  await fill(page);
   await openCenter(page);
-  await expect(dialog(page).getByText('No notifications')).toBeVisible();
-  await labButton(page, 'Command').click();
-  const done = card(page, 'Message archived 1');
-  await expect(done).toBeVisible();
-  await done.getByRole('button', { name: 'Undo', exact: true }).click();
-  await expect(done).toHaveCount(0);
-  await expect(log(page)).toContainText('closed command-1 · action-success · user');
-
-  await labButton(page, 'Command · error').click();
-  const failing = card(page, 'Message archived 2');
-  const undo = failing.getByRole('button', { name: 'Undo', exact: true });
-  await undo.click();
-  await expect(failing.getByText('Could not undo. You are offline.')).toBeVisible();
-  await expect(undo).toHaveAccessibleDescription('Could not undo. You are offline.');
-  await expect(log(page)).toContainText('action-failed command-2 · Could not undo. You are offline.');
-  await expect(failing).toBeVisible();
-  await expect(toaster(page)).toHaveText('Toaster: empty');
-});
-
-test('a form in a card sends; an empty required field shows its error under the field', async ({ page }) => {
-  await open(page);
-  await openCenter(page);
-  await labButton(page, 'Form').click();
-  const form = card(page, 'Anna asks 1');
-  const reply = form.getByRole('textbox', { name: 'Reply' });
-  await form.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(form.getByText('This field is required')).toBeVisible();
-  await expect(reply).toHaveAttribute('aria-invalid', 'true');
-  await expect(reply).toHaveAccessibleDescription('This field is required');
+  // Mute: the page logs it and keeps the notification.
+  const reply = card(page, 'Anna replied');
+  await reply.getByRole('button', { name: 'Mute', exact: true }).click();
+  await expect(log(page)).toContainText(/action fill-\d+ · mute/);
+  await expect(reply).toBeVisible();
+  // Undo: the page takes the notification out, and its card leaves.
+  const archived = card(page, 'Message archived');
+  await archived.getByRole('button', { name: 'Undo', exact: true }).click();
+  await expect(log(page)).toContainText(/action fill-\d+ · undo/);
+  await expect(archived).toHaveCount(0);
+  await expect(state(page)).toContainText('19 notifications');
   await expect(dialog(page)).toBeVisible();
-  await reply.fill('Yes, at 7');
-  await form.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(form).toHaveCount(0);
-  await expect(log(page)).toContainText('closed form-1 · action-success · user');
-});
-
-test('an operation shows its progress in the card; Retry and cancellation work', async ({ page }) => {
-  await open(page);
-  await openCenter(page);
-  await labButton(page, 'Operation · error').click();
-  // Without a progress value the card shows its course as the loading kind with a spinner.
-  const pending = card(page, 'Uploading 1');
-  await expect(pending).toHaveAttribute('data-kind', 'loading');
-  await expect(pending.locator('.cloudlet-spinner')).toBeVisible();
-  await expect(pending).toMatchAriaSnapshot(`
-    - listitem:
-      - text: In progress
-      - heading "Uploading 1" [level=3]
-      - paragraph: report.pdf
-      - button "Request cancellation"
-  `);
-  // The lab's operation fails after 2 s.
-  const failed = card(page, 'Upload 1 failed');
-  await expect(failed).toBeVisible({ timeout: 5000 });
-  await failed.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(card(page, 'Uploading 1').locator('.cloudlet-spinner')).toBeVisible();
-  await card(page, 'Uploading 1').getByRole('button', { name: 'Request cancellation', exact: true }).click();
-  // The request is taken: the title says so and the button is gone. The lab's work ignores the
-  // signal, so the attempt still ends in its error.
-  const cancelling = card(page, 'Cancellation requested');
-  await expect(cancelling).toBeVisible();
-  await expect(cancelling.getByRole('button', { name: 'Request cancellation' })).toHaveCount(0);
-  await expect(card(page, 'Upload 1 failed')).toBeVisible({ timeout: 5000 });
-  await expect(state(page)).toContainText('open');
-  await expect(toaster(page)).toHaveText('Toaster: empty');
+  await expect(pills(page)).toHaveCount(0);
 });
 
 test('a notification that arrives in the open center is listed at the top, and the Toaster does not show it', async ({ page }) => {
   await open(page);
   await fill(page);
   await openCenter(page);
-  await labButton(page, 'With description').click();
+  await labButton(page, 'Socket message').click();
   await expect(cards(page)).toHaveCount(21);
-  await expect(cards(page).first().getByRole('heading', { level: 3 })).toHaveText('New comment 21');
-  await expect(toaster(page)).toHaveText('Toaster: empty');
-  await expect(page.locator('.cloudlet-host .cloudlet-pill')).toHaveCount(0);
+  await expect(cards(page).first().getByRole('heading', { level: 3 })).toHaveText('New comment');
+  await expect(pills(page)).toHaveCount(0);
 });
 
 for (const [name, setup] of [
@@ -475,7 +424,7 @@ test('touch (Chromium): a finger away from the edge on a card clears it, towards
     await expect(cards(page)).toHaveCount(20);
     await swipe(card(page, 'Build 482 passed').getByRole('heading', { level: 3 }), -200);
     await expect(card(page, 'Build 482 passed')).toHaveCount(0);
-    await expect(log(page)).toContainText(/closed fill-\d+ · swipe · user/);
+    await expect(log(page)).toContainText(/dismiss fill-\d+/);
     await expect(cards(page)).toHaveCount(19);
     await swipe(dialog(page).getByRole('heading', { level: 2 }), 200);
     await closed(page);

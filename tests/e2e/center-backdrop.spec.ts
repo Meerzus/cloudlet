@@ -37,7 +37,7 @@ const TINT = 0.7;
 
 async function open(page: Page, query = '') {
   await openRoute(page, `/?fixture=center${query}`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center memory');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center on the app\'s list');
 }
 /** Opens the drawer with the bell and waits until the spring has settled and the layers are whole. */
 async function openCenter(page: Page) {
@@ -145,7 +145,7 @@ async function sample(page: Page, act: () => Promise<unknown>, duration: number)
 }
 /**
  * A trackpad stream over `target`, one event per animation frame: slow fingers. (Events dispatched
- * in one go hand the spring an unbounded release speed, which carries the drawer out and back.)
+ * in one go arrive as a burst, released at the capped speed.)
  */
 const trackpad = (target: Locator, deltas: readonly number[]) => target.evaluate(async (element, list) => {
   for (const deltaX of list) {
@@ -682,7 +682,7 @@ for (const [name, setup] of [
 test('scrollTint: the blur layers fade out while the page scrolls under the open center and come back after; the center\'s own list does not count', async ({ page }, info) => {
   await open(page, '&page=busy&scrollTint=1');
   await labButton(page, 'Fill 20').click();
-  await expect(page.getByTestId('center-bell-count')).toContainText('20');
+  await expect(page.getByTestId('center-state')).toContainText('20 notifications');
   await openCenter(page);
   expect((await read(page)).layers).toHaveLength(layerCount(info));
 

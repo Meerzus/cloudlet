@@ -32,7 +32,7 @@ const DEPLOYS = ['Deploy finished', 'Health checks passed', 'Deploy started'];
 
 async function open(page: Page, query = '') {
   await openRoute(page, `/?fixture=center${query}`);
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center memory');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center on the app\'s list');
 }
 /** Opens the drawer with the bell and waits until it stands. */
 async function openCenter(page: Page) {
@@ -51,7 +51,7 @@ async function deploys(page: Page) {
 /** "Fill 20 · groups": stacks "Deploys" (3) and "mail" (2), 15 cards of their own. */
 async function fillGroups(page: Page) {
   await labButton(page, 'Fill 20 · groups').click();
-  await expect(page.getByTestId('center-state')).toContainText('20 entries');
+  await expect(page.getByTestId('center-state')).toContainText('20 notifications');
 }
 /**
  * Nothing in the panel moves: every card's box is the same over three frames, no inert copy is
@@ -244,9 +244,9 @@ test('a notification without a group stands as a card of its own beside the stac
   await expect(alone.getByRole('button', { name: 'Clear notification' })).toHaveCount(1);
 
   // A new notification without a group goes on top as a card of its own; the stacks stay as they were.
-  await labButton(page, 'With description').click();
+  await labButton(page, 'Socket message').click();
   await expect(topLevel(page)).toHaveCount(18);
-  await expect(topLevel(page).first().getByRole('heading', { level: 3 })).toHaveText(/^New comment \d+$/);
+  await expect(topLevel(page).first().getByRole('heading', { level: 3 })).toHaveText('New comment');
   await expect(topLevel(page).first()).not.toHaveClass(/cloudlet-center-group/);
   await expect(dialog(page).getByRole('group')).toHaveCount(2);
 });
@@ -258,9 +258,9 @@ test('a notification arriving in a collapsed stack becomes its top card and the 
   const item = groupItem(page, 'Deploys');
   await expect(top(item).getByRole('heading', { level: 3 })).toHaveText('Build 482 passed');
   await main(page).getByRole('radio', { name: 'Deploys', exact: true }).check();
-  await labButton(page, 'With description').click();
+  await labButton(page, 'Socket message').click();
   await expect(group(page, 'Deploys, 4 notifications')).toBeVisible();
-  await expect(top(item).getByRole('heading', { level: 3 })).toHaveText(/^New comment \d+$/);
+  await expect(top(item).getByRole('heading', { level: 3 })).toHaveText('New comment');
   await expect(dialog(page).getByRole('button', { name: 'Deploys · 3 more', exact: true })).toBeVisible();
   await expect(item).toHaveAttribute('data-expanded', 'false');
   await still(page);
@@ -301,8 +301,8 @@ test('Clear in the group\'s heading arms with "Clear 3" and clears the group wit
   await expect(dialog(page).getByRole('group', { name: /^Deploys/ })).toHaveCount(0);
   await expect(groupItem(page, 'Deploys')).toHaveCount(0);
   await expect(topLevel(page)).toHaveCount(16);
-  await expect(page.getByTestId('center-state')).toContainText('17 entries');
-  await expect(log(page)).toContainText(/closed fill-\d+ · clear-button · user/);
+  await expect(page.getByTestId('center-state')).toContainText('17 notifications');
+  await expect(log(page)).toContainText(/clear fill-\d+, fill-\d+/);
   await expect(group(page, 'mail, 2 notifications')).toBeVisible();
   await still(page);
 });
@@ -325,7 +325,7 @@ test('the collapsed stack\'s cross arms into "Clear 3" and clears the group with
   await armed.click();
   await expect(groupItem(page, 'Deploys')).toHaveCount(0);
   await expect(topLevel(page)).toHaveCount(16);
-  await expect(log(page)).toContainText(/closed fill-\d+ · clear-button · user/);
+  await expect(log(page)).toContainText(/clear fill-\d+, fill-\d+/);
   await still(page);
 });
 
@@ -342,7 +342,7 @@ test('Clear all in the panel\'s header clears the whole center with the second p
   await armed.click();
   await expect(dialog(page).getByText('No notifications')).toBeVisible();
   await expect(topLevel(page)).toHaveCount(0);
-  await expect(page.getByTestId('center-state')).toContainText('0 entries');
+  await expect(page.getByTestId('center-state')).toContainText('0 notifications');
   await expect(heading(page)).toBeFocused();
   await expect(dialog(page).getByRole('button', { name: /^Clear/ })).toHaveCount(0);
   await still(page);
@@ -413,7 +413,7 @@ test('the last group cleared, focus goes to the center\'s heading over "No notif
   await expect(groupItem(page, 'Deploys')).toHaveCount(0);
   await expect(dialog(page).getByText('No notifications')).toBeVisible();
   await expect(heading(page)).toBeFocused();
-  await expect(log(page)).toContainText(/closed deploy-\d+ · clear-button · user/);
+  await expect(log(page)).toContainText(/clear deploy-\d+, deploy-\d+, deploy-\d+/);
   await still(page);
 });
 

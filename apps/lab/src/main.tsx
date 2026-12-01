@@ -45,7 +45,7 @@ async function mount() {
     cleanup = () => scenario.controller.dispose();
     root.render(<StrictMode>{scenario.element}</StrictMode>);
   } else if (fixture === 'center') {
-    // The center is connected right after its own controller; the main page never connects one.
+    // The notification center over the page's own list; the main page has none.
     await import('./fixture-styles.css');
     await import('./center-fixture.css');
     const { createCenterFixture } = await import('./center-fixture.js');

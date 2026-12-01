@@ -13,7 +13,7 @@ export function useFrameMeter() {
 
 /**
  * With "Frame meter" on, a scroll, a wheel or trackpad stream, a press, a drag, a key or the center
- * opening or closing wakes the meter; off, nothing listens.
+ * opening or closing (or its list changing: `subscribe`) wakes the meter; off, nothing listens.
  */
 export function useFrameMeterWake(meter: FrameMeter, on: boolean, subscribe: (listener: () => void) => () => void) {
   useEffect(() => {

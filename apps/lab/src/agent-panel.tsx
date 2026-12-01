@@ -118,22 +118,11 @@ function colorPreset(kind: ColorPreset, entries: readonly AgentEntry[]): string 
 
 type LogEntry = { id: number; call: unknown; result: ActResult | null };
 
-/** A row of preset buttons: each puts one step, built from the current snapshot, into the call. */
-export interface PresetRow {
-  readonly label: string;
-  readonly items: readonly { readonly key: string; readonly label: string; readonly make: (entries: readonly AgentEntry[]) => string }[];
-}
-const MAIN_PRESETS: readonly PresetRow[] = [
-  { label: 'Step presets', items: [...TOASTER_VERBS, ...NOTIFICATION_VERBS].map(verb => ({ key: verb, label: verb, make: entries => preset(verb, entries) })) },
-  { label: 'Color step presets', items: COLOR_PRESETS.map(([kind, component, verb]) => ({ key: kind, label: `${component} · ${verb}`, make: entries => colorPreset(kind, entries) })) },
-];
-const mainInitial = (entries: readonly AgentEntry[]) => preset('open', entries);
-
-export const CHANGE_LIMIT = 80;
+const CHANGE_LIMIT = 80;
 type ChangeEntry = { id: number; change: AgentChange };
 
 /** The change records the bridge hands to `agent.subscribe`, as they came, newest first. */
-export function useAgentChanges(agent: Agent) {
+function useAgentChanges(agent: Agent) {
   const [changes, setChanges] = useState<readonly ChangeEntry[]>([]);
   const serial = useRef(0);
   useEffect(() => agent.subscribe(records => {
@@ -147,16 +136,10 @@ export function useAgentChanges(agent: Agent) {
 
 const ALLOW_OPTIONS: readonly (readonly [AllowMode, string])[] = [['none', 'No callback'], ['true', 'Always true'], ['false', 'Always false'], ['ask', 'Ask']];
 
-/**
- * The steps half of the panel: compose an `act` call, answer `allow`, read the results. The main
- * page's presets unless `presets` (and the first call, `initial`) are given.
- */
-export function AgentSteps({ agent, gate, entries, presets = MAIN_PRESETS, initial = mainInitial, testId }: {
-  agent: Agent; gate: AllowGate; entries: readonly AgentEntry[];
-  presets?: readonly PresetRow[]; initial?: (entries: readonly AgentEntry[]) => string; testId?: string;
-}) {
+/** The steps half of the panel: compose an `act` call, answer `allow`, read the results. */
+function AgentSteps({ agent, gate, entries }: { agent: Agent; gate: AllowGate; entries: readonly AgentEntry[] }) {
   const { mode } = useSyncExternalStore(gate.subscribe, gate.getState, gate.getState);
-  const [text, setText] = useState(() => initial(entries));
+  const [text, setText] = useState(() => preset('open', entries));
   const [invalid, setInvalid] = useState<string | null>(null);
   const [log, setLog] = useState<readonly LogEntry[]>([]);
   const [announcement, setAnnouncement] = useState('');
@@ -189,12 +172,15 @@ export function AgentSteps({ agent, gate, entries, presets = MAIN_PRESETS, initi
   };
   const cancel = () => { for (const controller of controllers.current) controller.abort(); };
 
-  return <div className="lab-agent-steps" data-testid={testId}>
+  return <div className="lab-agent-steps">
     <div className="lab-agent-compose">
       <div className="lab-fields lab-fields-inline"><Choice label="allow" value={mode} onChange={gate.setMode} options={ALLOW_OPTIONS} /></div>
-      {presets.map(row => <div key={row.label} className="lab-agent-presets" role="group" aria-label={row.label}>
-        {row.items.map(item => <button key={item.key} type="button" data-preset={item.key} onClick={() => { setText(item.make(entries)); setInvalid(null); }}>{item.label}</button>)}
-      </div>)}
+      <div className="lab-agent-presets" role="group" aria-label="Step presets">
+        {[...TOASTER_VERBS, ...NOTIFICATION_VERBS].map(verb => <button key={verb} type="button" onClick={() => { setText(preset(verb, entries)); setInvalid(null); }}>{verb}</button>)}
+      </div>
+      <div className="lab-agent-presets" role="group" aria-label="Color step presets">
+        {COLOR_PRESETS.map(([kind, component, verb]) => <button key={kind} type="button" onClick={() => { setText(colorPreset(kind, entries)); setInvalid(null); }}>{component} · {verb}</button>)}
+      </div>
       <label htmlFor={callId} className="lab-agent-label">act call, JSON</label>
       <textarea id={callId} className="lab-agent-call" data-testid="agent-call" value={text} spellCheck={false} rows={9}
         aria-invalid={invalid !== null} aria-describedby={invalid ? errorId : undefined} onChange={event => setText(event.target.value)} />
