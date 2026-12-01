@@ -253,8 +253,9 @@ export function isRemindDue(record: OnboardingRecord | null, schedule: RemindSch
  *
  * `done` lists the ids of the tasks done, in the order they were done; an id the current list
  * does not have is kept but not counted, and a task added later is not done. `outcome` and
- * `finishedAt` are written when every task is done or the person dismisses the checklist. A tour
- * record under the same key, or anything else this version does not know, reads as no record.
+ * `finishedAt` are written when every task is done or the person dismisses the checklist;
+ * `expanded`, when the person opens or folds the panel. A tour record under the same key, or
+ * anything else this version does not know, reads as no record.
  */
 
 export type OnboardingChecklistOutcome = 'completed' | 'dismissed';
@@ -267,6 +268,8 @@ export interface OnboardingChecklistRecord {
   readonly outcome?: OnboardingChecklistOutcome;
   /** When it finished, in ms since the epoch; present with `outcome`. */
   readonly finishedAt?: number;
+  /** Whether the person left the panel open (`true`) or folded into the pill (`false`); absent until they opened or folded it. */
+  readonly expanded?: boolean;
 }
 
 /** The checklist record in `raw`, or `null` for nothing, broken JSON, a tour record or a shape this version does not know. */
@@ -279,9 +282,10 @@ export function parseChecklistRecord(raw: string | null): OnboardingChecklistRec
     return null;
   }
   if (typeof value !== 'object' || value === null) return null;
-  const { version, done, outcome, finishedAt } = value as Record<string, unknown>;
+  const { version, done, outcome, finishedAt, expanded } = value as Record<string, unknown>;
   if (version !== 1 || !Array.isArray(done) || !done.every((id) => typeof id === 'string')) return null;
-  const record: OnboardingChecklistRecord = { version: 1, done: [...new Set(done as string[])] };
+  // `expanded` of another type is left out rather than spoiling what was done.
+  const record: OnboardingChecklistRecord = typeof expanded === 'boolean' ? { version: 1, done: [...new Set(done as string[])], expanded } : { version: 1, done: [...new Set(done as string[])] };
   if (outcome === undefined && finishedAt === undefined) return record;
   if ((outcome !== 'completed' && outcome !== 'dismissed') || !isTime(finishedAt)) return null;
   return { ...record, outcome, finishedAt };
@@ -324,9 +328,15 @@ export function markChecklistFinished(
   return { ...(record ?? EMPTY_CHECKLIST), outcome, finishedAt: at };
 }
 
-/** The record without its outcome: a finish that did not happen after all (the "All set" beat stopped); what was done stays. */
+/** The record without its outcome: a finish that did not happen after all (the "All set" beat stopped); what was done and the panel stay. */
 export function withoutChecklistOutcome(record: OnboardingChecklistRecord | null): OnboardingChecklistRecord {
-  return { version: 1, done: [...(record ?? EMPTY_CHECKLIST).done] };
+  const { outcome: _outcome, finishedAt: _finishedAt, ...rest } = record ?? EMPTY_CHECKLIST;
+  return { ...rest, done: [...rest.done] };
+}
+
+/** The record with the panel as the person left it: open (`true`) or folded into the pill (`false`). */
+export function withExpanded(record: OnboardingChecklistRecord | null, expanded: boolean): OnboardingChecklistRecord {
+  return { ...(record ?? EMPTY_CHECKLIST), expanded };
 }
 
 /** Whether a checklist that opens on its own (`defaultOpen`) should stay closed: every task was done or it was dismissed. */

@@ -75,7 +75,7 @@ export const ONBOARDING_CHECKLIST_VERBS: AgentVerbsShape = freeze({
   'onboarding-checklist': freeze({
     expand: `args []: opens the panel with the list, while the checklist is open and folded into its pill; a task shown at the time stops showing, as when the person presses the pill. ${RESULT}`,
     collapse: `args []: folds the open panel back into the pill. ${RESULT}`,
-    show: `args [id]: the id of one of tasks that is not done. Shows that task the way the person's press on it does: the panel folds and the page points at what the task is about. ${PERSON} ${RESULT}`,
+    show: `args [id]: the id of one of tasks that is not done. Shows that task the way the person's press on it does: the panel folds and the page points at what the task is about; when the show ends, the panel opens again if it was open (unless the app keeps it folded). ${PERSON} ${RESULT}`,
     hide: `args []: ends the shown task's show without marking it, as the person's Close does. ${RESULT}`,
   }),
 });
@@ -132,8 +132,8 @@ interface Committed {
  * is open and expanded, the task shown, the progress, and every task's id, line, title, text and
  * whether it is done. It takes the steps `expand`, `collapse`, `show [id]` and `hide`, all allowed by
  * default; each answers with `{ expanded, active, done }` after it. `show` shows a task the way the
- * person's press on it does — the panel folds and the task's show opens — and `hide` ends the show
- * without marking it. No step marks a task done or puts the checklist away: a task gets done only
+ * person's press on it does — the panel folds and the task's show opens, and the panel opens again
+ * when the show ends if it was open (`afterTask`) — and `hide` ends the show without marking it. No step marks a task done or puts the checklist away: a task gets done only
  * when the person acts on its target in its show (or presses Done on a task without one, or on one whose step says `requireAction: false`), or when
  * the app marks it; only the person (Dismiss) or the app closes the checklist, and only the app opens
  * it.
@@ -142,11 +142,12 @@ interface Committed {
  * many tasks are done) with who started it: `user` through the checklist, `agent` through a step,
  * `app` when the app changed the props itself (or another tab wrote the record), `system` for the
  * "All set" beat and the leave after it. A fold that a task's show starts carries the author of the
- * show. Closing carries the reason (`completed` or `dismissed`). A checklist without `open`,
+ * show, and the list opened again as a show ends carries the author of the end. Closing carries the reason (`completed` or `dismissed`). A checklist without `open`,
  * `expanded`, `active` or `done` is uncontrolled in it: the hook holds it, keeps the `storageKey`
  * rules (a finished `defaultOpen` checklist stays closed; done tasks are read from the record, written
  * to it, and read again whenever the record is written, in this tab or another), starts every show
- * with `defaultExpanded` and no task, and hands the checklist controlled props. With `agent` null or
+ * with the panel as the person last left it (else `defaultExpanded`) and no task, and hands the
+ * checklist controlled props. With `agent` null or
  * undefined the props come back as they are and nothing connects; keep the same agent for the
  * component's life.
  *
@@ -167,7 +168,9 @@ export function useOnboardingChecklistAgent<Props extends OnboardingChecklistPro
   // The checklist's own rules for what it holds itself. It renders nothing before it mounts, so a
   // server that saw no storage cannot disagree with what is read here.
   const [ownOpen, setOwnOpen] = useState(() => defaultOpen && !(storageKey !== undefined && isChecklistFinished(readChecklistRecord(localStore(), storageKey))));
-  const [ownExpanded, setOwnExpanded] = useState(defaultExpanded);
+  // The panel as the person last left it, else `defaultExpanded`.
+  const keptExpanded = () => (storageKey === undefined ? undefined : readChecklistRecord(localStore(), storageKey)?.expanded) ?? defaultExpanded;
+  const [ownExpanded, setOwnExpanded] = useState(keptExpanded);
   const [ownActive, setOwnActive] = useState<string | null>(null);
   const [ownDone, setOwnDone] = useState<readonly string[]>(() => {
     const record = storageKey === undefined ? null : readChecklistRecord(localStore(), storageKey);
@@ -178,7 +181,7 @@ export function useOnboardingChecklistAgent<Props extends OnboardingChecklistPro
   const [seenOpen, setSeenOpen] = useState(givenOpen);
   if (seenOpen !== givenOpen) {
     setSeenOpen(givenOpen);
-    if (givenOpen && expanded === undefined) setOwnExpanded(defaultExpanded);
+    if (givenOpen && expanded === undefined) setOwnExpanded(keptExpanded());
     if (!givenOpen && active === undefined) setOwnActive(null);
   }
   const givenExpanded = expanded ?? ownExpanded;
@@ -198,9 +201,9 @@ export function useOnboardingChecklistAgent<Props extends OnboardingChecklistPro
   /** How the checklist is finishing, from its `onFinish`; read by the commit that closes it. */
   const reason = useRef<OnboardingChecklistFinish['reason'] | null>(null);
   /**
-   * The checklist folded its panel for a task's show it opened in the same commit: the fold belongs
-   * to whoever started the show. `asked` until that commit names the author, then the author until
-   * the commit that carries the fold.
+   * The checklist folded its panel for a task's show it opened in the same commit, or opened it again
+   * for a show that ended in it: the change belongs to whoever started or ended the show. `asked`
+   * until that commit names the author, then the author until the commit that carries the change.
    */
   const fold = useRef<'asked' | ChangeSourceShape | null>(null);
   /** The "All set" beat runs: its expand and fold come from the checklist itself. */
@@ -357,7 +360,7 @@ export function useOnboardingChecklistAgent<Props extends OnboardingChecklistPro
       changes.push(freeze(!entry.open && why !== null ? { ...record('open', entry.open, old.open, by), reason: why } : record('open', entry.open, old.open, by)));
     }
     if (entry.expanded !== old.expanded) {
-      const by = folding !== null && folding !== 'asked' && !entry.expanded ? folding : source;
+      const by = folding !== null && folding !== 'asked' ? folding : source;
       changes.push(freeze(record('expanded', entry.expanded, old.expanded, by)));
     }
     if (entry.active !== old.active) changes.push(freeze(record('active', entry.active, old.active, source)));
@@ -398,9 +401,10 @@ export function useOnboardingChecklistAgent<Props extends OnboardingChecklistPro
     writeOpen(next);
   };
   const handleExpandedChange = (next: boolean): void => {
-    // A fold for a show the checklist opened in this commit (the hook has not read it yet) belongs to
-    // whoever started the show; the commit names them.
-    if (!next && rendered.current !== null && rendered.current !== (committed.current?.entry.active ?? null)) fold.current = 'asked';
+    // A fold for a show the checklist opened in this commit, or the list opened again for a show that
+    // ended in it (the hook has not read the commit yet), belongs to whoever started or ended the
+    // show; the commit names them.
+    if (rendered.current !== (committed.current?.entry.active ?? null)) fold.current = 'asked';
     else author.mark(beat.current ? 'system' : 'user');
     writeExpanded(next);
   };

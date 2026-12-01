@@ -61,6 +61,8 @@ export function Checklist() {
         steps={steps}
         open={open}
         onOpenChange={setOpen}
+        // Opened by a press on Get started: the list shows at once.
+        defaultExpanded
         onDoneChange={refresh}
         onFinish={refresh}
         storageKey={KEY}

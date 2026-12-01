@@ -412,14 +412,70 @@ describe('OnboardingChecklist task shows', () => {
     expect(tourLayer()).toHaveClass('onboarding-checklist-show', 'onboarding-checklist-show-aimed');
     expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Close']);
     expect(dialog()).toHaveFocus();
-    // It opened from the pill: Close folds it back there and focus returns to the pill, the task not done.
+    // It opened from the list: Close folds it back and the list opens again on the next task, the task not done.
     fireEvent.click(showButton('Close'));
     expect(onActiveChange).toHaveBeenLastCalledWith(null);
-    expect(pill()).toHaveFocus();
+    expect(onExpandedChange).toHaveBeenLastCalledWith(true);
+    expect(layer()).toHaveAttribute('data-expanded');
+    expect(task('Search for a file')).toHaveFocus();
+    expect(task('Search for a file')).toHaveAttribute('data-next');
+    expect(task('Create a project')).not.toHaveAttribute('data-next');
     expect(pill()).toHaveAccessibleName('Get started, 0 of 3 done');
     await settle(500);
     expect(tourLayer()).toBeNull();
     expect(task('Create a project')).not.toHaveAttribute('data-active');
+  });
+
+  it('stays folded after a show with afterTask="pill", focus on the pill', async () => {
+    const onExpandedChange = vi.fn<(expanded: boolean) => void>();
+    render(<Page open defaultExpanded afterTask="pill" onExpandedChange={onExpandedChange} />);
+    pick('Create a project');
+    await settle();
+    fireEvent.click(document.querySelector('#create')!);
+    act(() => vi.advanceTimersByTime(0));
+    expect(onExpandedChange.mock.calls).toEqual([[false]]);
+    expect(layer()).not.toHaveAttribute('data-expanded');
+    expect(pill()).toHaveFocus();
+    // The list marks the task to go on with when the person opens it.
+    fireEvent.click(pill());
+    expect(task('Search for a file')).toHaveAttribute('data-next');
+  });
+
+  it('keeps a panel folded on purpose folded after a show the app or the agent starts', async () => {
+    const onExpandedChange = vi.fn<(expanded: boolean) => void>();
+    const { rerender } = render(<Page open active={null} onExpandedChange={onExpandedChange} />);
+    rerender(<Page open active="search" onExpandedChange={onExpandedChange} />);
+    await settle();
+    expect(dialog()).toHaveAccessibleName('Find anything');
+    rerender(<Page open active={null} onExpandedChange={onExpandedChange} />);
+    await settle(500);
+    expect(onExpandedChange).not.toHaveBeenCalled();
+    expect(layer()).not.toHaveAttribute('data-expanded');
+  });
+
+  it('remembers under storageKey whether the person left the panel open or folded', async () => {
+    const { unmount } = render(<Page open storageKey={KEY} />);
+    await settle();
+    expect(layer()).not.toHaveAttribute('data-expanded');
+    fireEvent.click(pill());
+    expect(stored()).toEqual({ version: 1, done: [], expanded: true });
+    unmount();
+    const again = render(<Page open storageKey={KEY} />);
+    await settle();
+    expect(layer()).toHaveAttribute('data-expanded');
+    // A task's show folds it for a moment without changing what is kept.
+    pick('Create a project');
+    await settle();
+    expect(stored()).toMatchObject({ expanded: true });
+    fireEvent.keyDown(dialog(), { key: 'Escape' });
+    await settle(500);
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse' }));
+    expect(stored()).toMatchObject({ expanded: false });
+    again.unmount();
+    // The person's choice wins over defaultExpanded.
+    render(<Page open defaultExpanded storageKey={KEY} />);
+    await settle();
+    expect(layer()).not.toHaveAttribute('data-expanded');
   });
 
   it('marks the task done when its target is pressed: the show leaves, focus goes to the pill and the mark is spoken', async () => {
@@ -434,7 +490,10 @@ describe('OnboardingChecklist task shows', () => {
     expect(onDoneChange.mock.calls).toEqual([[['create']]]);
     expect(onActiveChange.mock.calls).toEqual([['create'], [null]]);
     expect(tourLayer()).toHaveAttribute('data-state', 'closing');
-    expect(pill()).toHaveFocus();
+    // The list is back with the new check and focus on the next task.
+    expect(layer()).toHaveAttribute('data-expanded');
+    expect(task('Create a project, done')).toHaveAttribute('data-done');
+    expect(task('Search for a file')).toHaveFocus();
     expect(pill()).toHaveAccessibleName('Get started, 1 of 3 done');
     expect(pill()).toHaveTextContent('1/3');
     expect(document.querySelector('.onboarding-checklist-ring-fill')).toHaveStyle({ strokeDashoffset: String(1 - 1 / 3) });
@@ -507,7 +566,8 @@ describe('OnboardingChecklist task shows', () => {
     expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Close', 'Done']);
     fireEvent.click(showButton('Done'));
     expect(onDoneChange).toHaveBeenCalledWith(['invite']);
-    expect(pill()).toHaveFocus();
+    // The next task not done after the last one goes round to the first.
+    expect(task('Create a project')).toHaveFocus();
   });
 
   it('does not mark a task whose target was not found: Close alone, and → only closes it', async () => {
@@ -556,9 +616,10 @@ describe('OnboardingChecklist task shows', () => {
     fireEvent.keyDown(dialog(), { key: 'Escape' });
     expect(onActiveChange.mock.calls).toEqual([['search'], [null]]);
     expect(onDoneChange).not.toHaveBeenCalled();
-    expect(pill()).toHaveFocus();
-    // The panel stays folded: Esc ended the show, not the checklist.
-    expect(layer()).not.toHaveAttribute('data-expanded');
+    // Esc ended the show, not the checklist: the list is back, on the task after the one closed.
+    expect(layer()).toHaveAttribute('data-expanded');
+    expect(task('Invite a teammate')).toHaveFocus();
+    expect(task('Invite a teammate')).toHaveAttribute('data-next');
   });
 
   it('shows the task a controlled active names, as a press would, and closes the show when it goes', async () => {
@@ -700,6 +761,6 @@ describe('OnboardingChecklist task shows', () => {
     act(() => vi.advanceTimersByTime(0));
     expect(pill()).toHaveAccessibleName('Get started, 1 of 2 done');
     expect(stored()).toMatchObject({ done: ['export'] });
-    expect(pill()).toHaveFocus();
+    expect(task('Create a project')).toHaveFocus();
   });
 });
