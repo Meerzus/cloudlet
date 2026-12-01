@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 — 2026-12-01
 
 The notification center. A new subpath, `@cloudlet/toast/center`, shows your app's own
 notifications in a panel at the edge of the page: newest first, gathered into groups that stack and
@@ -14,7 +14,9 @@ Toaster: toasts never go into it, and the root entry does not load it. Documenta
 https://cloudlet.dev/docs/components/notification-center. In a shadcn/ui project the registry item
 `notification-center` (`npx shadcn@latest add @cloudlet/notification-center`) adds the panel and a
 bell button with a badge of the count you give it, on your theme's tokens. Swipes of the Toaster,
-the Island and the center no longer fly away after a few pixels on a trackpad.
+the Island and the center no longer fly away after a few pixels on a trackpad. This release also
+carries the Island's fix for CSS `zoom` from 1.4.1, which was never published to npm: upgrading
+from 1.4.0 needs nothing else.
 
 ### The center
 
@@ -137,6 +139,12 @@ the Island and the center no longer fly away after a few pixels on a trackpad.
 
 ### Fixes
 
+- The Island fits its content under a CSS `zoom` on an ancestor, such as `html { zoom: 1.5 }`, a
+  `zoom` below 1 or two nested ones. The shell used to be measured in viewport pixels and drawn in
+  CSS pixels inside the same zoom, so it grew by the zoom (at 2.4 an open Island covered the page);
+  the room the host takes in the viewport had the same mistake. The heading's morph between the
+  pill and the Island now starts where the title was, and a swipe of the pill or the slides follows
+  the finger, with its thresholds scaled with the interface. Without a `zoom` nothing changes.
 - Swipes no longer fly away after a few pixels on a trackpad. The release speed was the last step
   of the event stream, so wheel events delivered in a burst gave huge speeds and a flick of 24 px
   committed. Now the speed is measured over the last 100 ms of the swipe and capped at 3 px a
@@ -151,20 +159,6 @@ the Island and the center no longer fly away after a few pixels on a trackpad.
   its own `listener-error`, not only the first, and a second subscriber that subscribes while a
   change is still being delivered no longer hears that change again (it gets an empty array, as
   the first subscriber always did).
-
-## 1.4.1 — 2026-11-29
-
-A fix for apps that scale their interface with CSS `zoom`: the Island now fits its content under any
-zoom on an ancestor. No API changes; upgrading from 1.4.0 needs nothing else.
-
-### Fixes
-
-- The Island fits its content under a CSS `zoom` on an ancestor, such as `html { zoom: 1.5 }`, a
-  `zoom` below 1 or two nested ones. The shell used to be measured in viewport pixels and drawn in
-  CSS pixels inside the same zoom, so it grew by the zoom (at 2.4 an open Island covered the page);
-  the room the host takes in the viewport had the same mistake. The heading's morph between the
-  pill and the Island now starts where the title was, and a swipe of the pill or the slides follows
-  the finger, with its thresholds scaled with the interface. Without a `zoom` nothing changes.
 
 ## 1.4.0 — 2026-11-29
 

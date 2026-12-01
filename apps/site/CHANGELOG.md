@@ -5,7 +5,7 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
-## Unreleased
+## 2026-12-01
 
 ### Website
 
@@ -28,86 +28,6 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   it unread and the bell opens the center, which marks it read, while the page's Toaster is left
   alone. With five segments the switch scrolls sideways, its edge fading, when it is wider than its
   column, and the chosen segment moves to the middle.
-
-### Registry
-
-- A new item, `notification-center` (`npx shadcn@latest add @cloudlet/notification-center`), adds two
-  files: `components/ui/notification-center.tsx` with `NotificationCenter`, the package's panel with
-  every prop as it is, `useNotificationCenter`, and `NotificationCenterButton`, a ghost icon button
-  with a bell and a badge of the `count` the app gives it (`99+` above 99; the accessible name keeps
-  the exact count, "Notifications, 3 unread"); and `components/ui/notification-center.css`, which
-  maps your shadcn tokens (`--popover`, `--border`, `--accent`, `--ring`) onto the center's and
-  styles the button. The item depends on `@cloudlet/toast` at the version the `toaster` item
-  installs and on no other registry item; it leaves the `toaster` item's files and your
-  `package.json` as they are when both are installed.
-
-### Onboarding
-
-- A step with `advanceOn` keeps Next and →: pressing its target (or its `advanceOn` event there)
-  goes on, and so does Next, so a person who would rather read on is never stuck. The new step flag
-  `requireAction: true` brings back the strict step: no Next, → does nothing, and the agent's `next`
-  is refused; without `advanceOn` it goes on by a press on the target. Through the agent adapter,
-  `waitsForPerson` is true only for such steps. In the checklist a task with a target is still marked
-  only by acting on it — `requireAction` is `true` there unless the step says `requireAction: false`,
-  which gives its show a Done that marks the task too.
-- A step's `target` can also be `{ id }` (found by `getElementById`, no escaping), `{ testId }`
-  (found by `data-testid`, or the attribute the new `testIdAttribute` prop of `Onboarding` and
-  `OnboardingChecklist` names, such as `data-cy`; the value is escaped) or an element itself;
-  selectors, refs and functions work as before. In development the console warns about a target that
-  can never point at anything and about a `testIdAttribute` that is not an attribute name, and the
-  agent's `waiting.target` names the new forms (`id "billing"`, `test id "billing" ([data-testid])`,
-  `element <button#create>`). A target the page replaces with a new element is found again and
-  followed, and `advanceOn` listens on the new one.
-- Steps that ask the person to drag something: while a pointer is pressed and moved, an HTML drag
-  runs (or a library such as dnd-kit moves the target with a transform), and for a few calm frames
-  after it, a key or a transition, the tour measures its target every frame, so the cutout and the
-  ring stay on it. During the drag the pill holds its place and lets the pointer and drops through,
-  the page is not scrolled to the target, focus stays put, and Esc and the arrows belong to the drag
-  — also while focus is on something draggable — instead of skipping or paging the tour; once the
-  drag ends the pill springs beside the target. A step's new `areas` (drop zones, in the same forms as
-  `target`) are cut out of the dimming beside the target, outlined, kept live and in the Tab round,
-  followed as they move, and listened on by `advanceOn`, so `advanceOn: { event: "drop" }` goes on
-  when something lands there. New `--onboarding-area-edge` and `--onboarding-area-ring` variables
-  style their outline; the layer carries `data-dragging` during a drag.
-- The checklist flows from task to task: when a task's show ends — the task done, Close or Esc — the
-  list opens again with the new check drawing and the next task not done marked and focused, so
-  Enter goes on to it. The new `afterTask` prop picks this (`"list"`, the default) or staying folded
-  into the pill (`"pill"`, as before). The panel folds only for a show or by the person's hand, a
-  panel folded on purpose stays folded after a show the app or the agent starts, and with
-  `storageKey` the record keeps whether the person left it open or folded (an optional `expanded`
-  field; still version 1, older records read as they are), so it comes back that way after a reload.
-- The Onboarding page is shorter and every feature shows its live example right under its two or
-  three sentences: Usage, then Steps without a target, Targets, Without dimming, Controlled step,
-  Acting on the target, Menu, Waiting for a target, Drag and drop (a card dragged into a column with
-  plain pointer events), Tours across pages, Show once and Remind; then Checklist, Styling, Reduced
-  motion, Agent and the API Reference, which now holds the edge cases. The separate Examples list is
-  gone. The registry item carries the changes.
-
-## 2026-11-29
-
-### Website
-
-- The "Reduce motion on this page" switch in the kit's Accessibility principle now calms the Toaster
-  too: the Island of the page and the Toaster on the scene's phones change state without motion while
-  the switch is on, and move again when it is off. The note under the switch no longer says the
-  Toaster only follows the system setting.
-- The docs have an Agents page, `/docs/agents`, next to Installation: what the experimental agent
-  bridge `@cloudlet/agent` is for, how each component connects, permissions and the person's part,
-  who changed what, tools for a model and WebMCP. A new Agents group in the sidebar holds Connect a
-  model (recipes for the Vercel AI SDK and the Anthropic SDK, OpenAI's JSON Schema, changes between
-  turns, a notification tool of your own) and the references of `createAgent` and `toasterAgent`.
-  The Toaster, Color picker and Color palette pages gain an Agent section, the Toaster's Types list
-  the `agent` marker of commands and forms, and `llms.txt` mentions the bridge.
-- The Agents page has a live demo: Run starts a scripted agent, with no model behind it, that works
-  through the bridge's two tools on the page's own Toaster and on a color picker and palette, with a
-  log of every tool call and its JSON. Its press of an unmarked action needs a person: the Island
-  opens on that notification and the run waits until you press it there (or Skip). The demo's code
-  loads as the card nears the screen; before that, and without JavaScript, the card shows the log
-  of a sample run. Its colors are soft pastels of one harmony: the palette holds the Analogous
-  colors of a sky blue, and the agent turns the accent to its peach complement.
-- The site no longer shows the package size: the Toaster's FAQ drops "How big is it?" (and its
-  subtitle no longer promises answers about size), and the "Fits your stack" benefit says there are
-  no runtime dependencies instead of a first-load figure.
 - The docs search lists pages whose title holds every word of the query first, and keeps at most
   five matching sections of a page, so a page that only mentions a word often no longer pushes the
   page about it out of the results: "agent" finds Agents, `createAgent` and `toasterAgent` at the
@@ -120,24 +40,28 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 
 ### Toaster
 
-- The `toaster` item installs `@cloudlet/toast@1.4.1` (1.4.0 earlier the same day); what changed in
-  the package is in [its changelog](../../packages/toast/CHANGELOG.md).
+- The `toaster` item installs `@cloudlet/toast@1.5.0`, which adds the notification center, smoother
+  trackpad swipes and the Island's fix for CSS `zoom` (1.4.1, never published to npm); what changed
+  in the package is in [its changelog](../../packages/toast/CHANGELOG.md).
 
 ### Color picker and Color palette
 
-- The `color-picker` item adds a sixth file, `components/ui/color-picker/color-picker-agent.ts`, and the
-  `color-palette` item a third, `components/ui/color-palette/color-palette-agent.ts`. Their hooks
-  `useColorPickerAgent` and `useColorPaletteAgent` connect the component to the Cloudlet agent bridge
-  from the outside; the components never import them, nothing runs until you do, and neither item adds
-  a dependency.
-- `useColorPickerAgent` and `useColorPaletteAgent` tell the agent bridge what their steps take:
-  `set [color]` on the picker; `set [index, color]`, `add [color]` and `remove [index]` on the palette,
-  numbers counted from 0, colors in hex, `rgb()`, `hsl()` or `oklch()`. The bridge hands these lines
-  to a model next to the snapshot.
 - A color whose hue does not reduce to a finite number, such as `hsl(1e309 100% 50%)`, `hsl(1e308turn
   100% 50%)` or an `oklch()` with an infinite hue or chroma, no longer parses: the picker's value field
   treats it like any other text it cannot read, instead of sending `#NaNNaNNaN` to `onChange`, and the
   palette keeps such a string as written. Ordinary colors parse as before.
+
+### Notification center
+
+- A new item, `notification-center` (`npx shadcn@latest add @cloudlet/notification-center`), adds two
+  files: `components/ui/notification-center.tsx` with `NotificationCenter`, the package's panel with
+  every prop as it is, `useNotificationCenter`, and `NotificationCenterButton`, a ghost icon button
+  with a bell and a badge of the `count` the app gives it (`99+` above 99; the accessible name keeps
+  the exact count, "Notifications, 3 unread"); and `components/ui/notification-center.css`, which
+  maps your shadcn tokens (`--popover`, `--border`, `--accent`, `--ring`) onto the center's and
+  styles the button. The item depends on `@cloudlet/toast` at the version the `toaster` item
+  installs and on no other registry item; it leaves the `toaster` item's files and your
+  `package.json` as they are when both are installed.
 
 ### Onboarding
 
@@ -322,6 +246,88 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   tour's `remind` is read again when the person comes back to the tab, so `nextAt` turns `null` once
   the reminders have ended, and reminders that end past the latest date a `Date` holds read as that
   date instead of throwing. The registry item carries the changes.
+- A step with `advanceOn` keeps Next and →: pressing its target (or its `advanceOn` event there)
+  goes on, and so does Next, so a person who would rather read on is never stuck. The new step flag
+  `requireAction: true` brings back the strict step: no Next, → does nothing, and the agent's `next`
+  is refused; without `advanceOn` it goes on by a press on the target. Through the agent adapter,
+  `waitsForPerson` is true only for such steps. In the checklist a task with a target is still marked
+  only by acting on it — `requireAction` is `true` there unless the step says `requireAction: false`,
+  which gives its show a Done that marks the task too.
+- A step's `target` can also be `{ id }` (found by `getElementById`, no escaping), `{ testId }`
+  (found by `data-testid`, or the attribute the new `testIdAttribute` prop of `Onboarding` and
+  `OnboardingChecklist` names, such as `data-cy`; the value is escaped) or an element itself;
+  selectors, refs and functions work as before. In development the console warns about a target that
+  can never point at anything and about a `testIdAttribute` that is not an attribute name, and the
+  agent's `waiting.target` names the new forms (`id "billing"`, `test id "billing" ([data-testid])`,
+  `element <button#create>`). A target the page replaces with a new element is found again and
+  followed, and `advanceOn` listens on the new one.
+- Steps that ask the person to drag something: while a pointer is pressed and moved, an HTML drag
+  runs (or a library such as dnd-kit moves the target with a transform), and for a few calm frames
+  after it, a key or a transition, the tour measures its target every frame, so the cutout and the
+  ring stay on it. During the drag the pill holds its place and lets the pointer and drops through,
+  the page is not scrolled to the target, focus stays put, and Esc and the arrows belong to the drag
+  — also while focus is on something draggable — instead of skipping or paging the tour; once the
+  drag ends the pill springs beside the target. A step's new `areas` (drop zones, in the same forms as
+  `target`) are cut out of the dimming beside the target, outlined, kept live and in the Tab round,
+  followed as they move, and listened on by `advanceOn`, so `advanceOn: { event: "drop" }` goes on
+  when something lands there. New `--onboarding-area-edge` and `--onboarding-area-ring` variables
+  style their outline; the layer carries `data-dragging` during a drag.
+- The checklist flows from task to task: when a task's show ends — the task done, Close or Esc — the
+  list opens again with the new check drawing and the next task not done marked and focused, so
+  Enter goes on to it. The new `afterTask` prop picks this (`"list"`, the default) or staying folded
+  into the pill (`"pill"`, as before). The panel folds only for a show or by the person's hand, a
+  panel folded on purpose stays folded after a show the app or the agent starts, and with
+  `storageKey` the record keeps whether the person left it open or folded (an optional `expanded`
+  field; still version 1, older records read as they are), so it comes back that way after a reload.
+- The Onboarding page is shorter and every feature shows its live example right under its two or
+  three sentences: Usage, then Steps without a target, Targets, Without dimming, Controlled step,
+  Acting on the target, Menu, Waiting for a target, Drag and drop (a card dragged into a column with
+  plain pointer events), Tours across pages, Show once and Remind; then Checklist, Styling, Reduced
+  motion, Agent and the API Reference, which now holds the edge cases. The separate Examples list is
+  gone. The registry item carries the changes.
+
+## 2026-11-29
+
+### Website
+
+- The "Reduce motion on this page" switch in the kit's Accessibility principle now calms the Toaster
+  too: the Island of the page and the Toaster on the scene's phones change state without motion while
+  the switch is on, and move again when it is off. The note under the switch no longer says the
+  Toaster only follows the system setting.
+- The docs have an Agents page, `/docs/agents`, next to Installation: what the experimental agent
+  bridge `@cloudlet/agent` is for, how each component connects, permissions and the person's part,
+  who changed what, tools for a model and WebMCP. A new Agents group in the sidebar holds Connect a
+  model (recipes for the Vercel AI SDK and the Anthropic SDK, OpenAI's JSON Schema, changes between
+  turns, a notification tool of your own) and the references of `createAgent` and `toasterAgent`.
+  The Toaster, Color picker and Color palette pages gain an Agent section, the Toaster's Types list
+  the `agent` marker of commands and forms, and `llms.txt` mentions the bridge.
+- The Agents page has a live demo: Run starts a scripted agent, with no model behind it, that works
+  through the bridge's two tools on the page's own Toaster and on a color picker and palette, with a
+  log of every tool call and its JSON. Its press of an unmarked action needs a person: the Island
+  opens on that notification and the run waits until you press it there (or Skip). The demo's code
+  loads as the card nears the screen; before that, and without JavaScript, the card shows the log
+  of a sample run. Its colors are soft pastels of one harmony: the palette holds the Analogous
+  colors of a sky blue, and the agent turns the accent to its peach complement.
+- The site no longer shows the package size: the Toaster's FAQ drops "How big is it?" (and its
+  subtitle no longer promises answers about size), and the "Fits your stack" benefit says there are
+  no runtime dependencies instead of a first-load figure.
+
+### Toaster
+
+- The `toaster` item installs `@cloudlet/toast@1.4.0`; what changed in the package is in
+  [its changelog](../../packages/toast/CHANGELOG.md).
+
+### Color picker and Color palette
+
+- The `color-picker` item adds a sixth file, `components/ui/color-picker/color-picker-agent.ts`, and the
+  `color-palette` item a third, `components/ui/color-palette/color-palette-agent.ts`. Their hooks
+  `useColorPickerAgent` and `useColorPaletteAgent` connect the component to the Cloudlet agent bridge
+  from the outside; the components never import them, nothing runs until you do, and neither item adds
+  a dependency.
+- `useColorPickerAgent` and `useColorPaletteAgent` tell the agent bridge what their steps take:
+  `set [color]` on the picker; `set [index, color]`, `add [color]` and `remove [index]` on the palette,
+  numbers counted from 0, colors in hex, `rgb()`, `hsl()` or `oklch()`. The bridge hands these lines
+  to a model next to the snapshot.
 
 ## 2026-11-25
 
