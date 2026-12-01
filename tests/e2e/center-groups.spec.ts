@@ -72,12 +72,14 @@ const titles = (item: Locator) => shown(item).evaluateAll(cards => cards.map(car
 
 /**
  * Clicks `target` from inside the page and reads the top of the card `title` in the group every
- * frame for `duration` ms, with each frame's time; with `turnPast`, clicks `target` again in the
- * first frame the card's top is past that line (by the way it went, not by a count of frames: a
- * loaded machine draws fewer of them, and the motion may be over before the sixth).
+ * frame for `duration` ms, with each frame's time; with `turnAfter`, clicks `target` again that
+ * many ms after the first click, on a timer. The motion runs on the clock, so the second click finds
+ * the card as far along as the time says, however few frames the renderer drew by then: a loaded
+ * machine draws fewer of them, and WebKit on Linux, painting the blur under the column in software,
+ * may draw none for half a second — a click on the first frame past a line would come late there.
  */
-function sampleClick(target: Locator, title: string, { turnPast, duration = 1000 }: { turnPast?: number; duration?: number } = {}) {
-  return target.evaluate(async (element, { title, turnPast, duration }) => {
+function sampleClick(target: Locator, title: string, { turnAfter, duration = 1000 }: { turnAfter?: number; duration?: number } = {}) {
+  return target.evaluate(async (element, { title, turnAfter, duration }) => {
     const root = element.closest('[data-cloudlet-center]')!;
     const card = [...root.querySelectorAll('.cloudlet-center-group-list > li')].find(item => item.querySelector('h3, h4')!.textContent === title)!;
     const from = card.getBoundingClientRect().top;
@@ -85,14 +87,13 @@ function sampleClick(target: Locator, title: string, { turnPast, duration = 1000
     const samples: number[] = [];
     const times: number[] = [];
     const start = performance.now();
-    let turned = turnPast === undefined;
+    if (turnAfter !== undefined) setTimeout(() => (element as HTMLElement).click(), turnAfter);
     while (performance.now() - start < duration) {
       times.push(await new Promise<number>(resolve => requestAnimationFrame(resolve)));
       samples.push(card.getBoundingClientRect().top);
-      if (!turned && samples.at(-1)! >= turnPast!) { turned = true; (element as HTMLElement).click(); }
     }
     return { from, samples, times };
-  }, { title, turnPast, duration });
+  }, { title, turnAfter, duration });
 }
 
 test.afterEach(async ({ page }, info) => finishAudit(page, info, 'center-groups-audit'));
@@ -181,13 +182,12 @@ test('a click on the cards while they spread out turns them back to the stack wi
   const distance = expanded - collapsed;
   expect(distance).toBeGreaterThan(80);
 
-  // A click on the stack's top card, and a second one on the same card once the deepest card has gone
-  // a fifth of the way. The motion runs at a quarter of its speed: at full speed the expand spring
-  // carries the card most of the way within two or three frames, and on a loaded machine the first
-  // frame past the line may come when the card is already at the far end.
-  await page.getByTestId('center-motion').getByRole('button', { name: '×0.25', exact: true }).click();
+  // A click on the stack's top card, and a second one on the same card 400 ms later, when the deepest
+  // card has gone about a quarter of the way. The motion runs at a tenth of its speed: at full speed
+  // the expand spring carries the card most of the way within two or three frames.
+  await page.getByTestId('center-motion').getByRole('button', { name: '×0.1', exact: true }).click();
   const target = top(item).locator('.cloudlet-card-head');
-  const { from, samples, times } = await sampleClick(target, 'Deploy started', { turnPast: collapsed + distance * 0.2, duration: 4800 });
+  const { from, samples, times } = await sampleClick(target, 'Deploy started', { turnAfter: 400, duration: 6000 });
   expect(from).toBeCloseTo(collapsed, 0);
   await expect(item).toHaveAttribute('data-expanded', 'false');
   // It moved down part of the way, then turned and came back up: one turn, every frame a small step,

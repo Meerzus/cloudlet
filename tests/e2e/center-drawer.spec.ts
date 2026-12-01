@@ -240,26 +240,32 @@ test('a trackpad stream away from the edge on a card clears it; the cards below 
       if (element.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY: 0, bubbles: true, cancelable: true, composed: true }))) held = false;
     }
     const samples: number[] = [];
+    // Each sample's frame time, from the stream's end.
+    const times: number[] = [];
     const start = performance.now();
     while (performance.now() - start < 1200) {
-      await new Promise(resolve => requestAnimationFrame(resolve));
+      times.push(await new Promise<number>(resolve => requestAnimationFrame(resolve)) - start);
       samples.push(third.getBoundingClientRect().top);
     }
-    return { from, to, samples, held };
+    return { from, to, samples, times, held };
   }, [20, 20, 20, 20, 20, 20, 20, 20]);
   expect(result.held).toBe(true);
   await expect(card(page, 'Build 482 passed')).toHaveCount(0);
   await expect(log(page)).toContainText(/dismiss fill-\d+/);
   expect(await titles(page)).toEqual(before.filter(title => title !== 'Build 482 passed'));
   // FLIP: the third card starts where it was and glides up to the second card's place — every
-  // frame closer, no frame taking most of the way, at rest exactly there.
+  // frame closer, no frame taking most of the way, at rest exactly there. A long frame (a loaded
+  // machine, or WebKit on Linux painting the blur under the column in software, where a frame takes
+  // up to ~400 ms) carries the glide further between two samples: as in the groups' turn, the bound
+  // grows with the longer of the two frames around the step, never below one frame at 60 Hz.
   const distance = result.from - result.to;
   expect(distance).toBeGreaterThan(40);
-  const { samples } = result;
-  expect(Math.abs(samples[0]! - result.from)).toBeLessThan(distance * 0.5);
+  const { samples, times } = result;
+  const bound = (index: number) => distance * 0.5 * Math.max(1, Math.max(times[index]! - (times[index - 1] ?? 0), index > 1 ? times[index - 1]! - times[index - 2]! : 0) / (1000 / 60));
+  expect(Math.abs(samples[0]! - result.from)).toBeLessThan(bound(0));
   for (let index = 1; index < samples.length; index += 1) {
     expect(samples[index]!).toBeLessThanOrEqual(samples[index - 1]! + 0.5);
-    expect(samples[index - 1]! - samples[index]!).toBeLessThan(distance * 0.5);
+    expect(samples[index - 1]! - samples[index]!, `frame ${index}, ${Math.round(times[index]! - times[index - 1]!)} ms`).toBeLessThan(bound(index));
   }
   expect(samples.at(-1)!).toBeCloseTo(result.to, 0);
   // The leaving copy is gone once it has flown out.

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { expect, test } from '@playwright/test';
+import { chromium, expect, test } from '@playwright/test';
 import type { Browser, Locator, Page, TestInfo } from '@playwright/test';
 import { finishAudit, openRoute } from './shell-audit.js';
 
@@ -10,8 +10,14 @@ import { finishAudit, openRoute } from './shell-audit.js';
 //
 // Pixels only where nothing else can tell: whether the page under the layers is blurred, and still
 // the current page after it scrolls. `page.screenshot()` does not draw `backdrop-filter` in Firefox
-// and WebKit, so those checks record a video of the page, decode its last frame in the same browser
-// (a <video> on a blank page, drawn to a canvas) and read the frame there.
+// and WebKit, so those checks record a video of the page, decode its last frame in Chromium (a
+// <video> on a blank page, drawn to a canvas) and read the frame there.
+//
+// Motion is read frame by frame, and a frame's length is the renderer's: WebKit on Linux paints
+// `backdrop-filter` in software, where a frame whose blur changes takes ~100 ms on a CI runner and
+// the first one with the blur up to a second. So the samplers run until the motion has ended rather
+// than for a number of frames, the scrollers scroll a number of frames rather than for a time, and a
+// check names the frames it needs (the first, one on the way, the last) rather than counting them.
 
 const main = (page: Page) => page.getByRole('main');
 const labButton = (page: Page, name: string) => main(page).getByRole('button', { name, exact: true });
@@ -49,7 +55,7 @@ async function settled(page: Page) {
   await expect.poll(async () => {
     const frame = await read(page);
     return frame.offset === 0 && frame.layers.every(layer => layer.opacity === 1);
-  }, { timeout: 5000 }).toBe(true);
+  }, { timeout: 10_000 }).toBe(true);
 }
 async function closed(page: Page) {
   await expect(dialog(page)).toBeHidden();
@@ -124,23 +130,38 @@ function readBackdrop(): Frame {
 }
 const read = (page: Page) => page.evaluate(readBackdrop);
 
+/** The flag on `window` that keeps the sampler reading while the test's `act` runs. */
+const ACTING = '__centerBackdropActing';
+/** The longest a sampler reads, whatever its `until` says: past it the checks fail on what it read. */
+const SAMPLE_LIMIT = 10_000;
+/** A frame of the open center at rest: the drawer in place and every layer whole. */
+const atRest = (frame: Frame) => frame.present && frame.offset === 0 && frame.layers.every(layer => layer.opacity === 1);
+const gone = (frame: Frame) => !frame.present;
+
 /**
- * Reads the backdrop every animation frame for `duration` ms while `act` runs (a click, keys, or
- * events dispatched in the page). The sampler goes into the page as an expression: the page's CSP
- * rightly refuses `eval` and `new Function`, the protocol's own evaluation is not subject to it.
+ * Reads the backdrop every animation frame while `act` runs (a click, keys, or events dispatched in
+ * the page), then on for at least `min` ms from the start and until a frame meets `until` — the end
+ * of the motion, however few frames the renderer gives it. The sampler goes into the page as an
+ * expression: the page's CSP rightly refuses `eval` and `new Function`, the protocol's own
+ * evaluation is not subject to it; `until` goes in as source text too, so it reads only its frame.
  */
-async function sample(page: Page, act: () => Promise<unknown>, duration: number): Promise<Frame[]> {
+async function sample(page: Page, act: () => Promise<unknown>, { min = 0, until }: { min?: number; until?: (frame: Frame) => boolean } = {}): Promise<Frame[]> {
+  await page.evaluate(flag => { (window as unknown as Record<string, unknown>)[flag] = true; }, ACTING);
   const sampler = page.evaluate(`(async () => {
     const readFrame = ${readBackdrop.toString()};
+    const until = ${until ? until.toString() : '() => true'};
     const frames = [];
     const start = performance.now();
-    while (performance.now() - start < ${duration}) {
+    while (performance.now() - start < ${SAMPLE_LIMIT}) {
       await new Promise(resolve => requestAnimationFrame(resolve));
-      frames.push(readFrame());
+      const frame = readFrame();
+      frames.push(frame);
+      if (!window[${JSON.stringify(ACTING)}] && performance.now() - start >= ${min} && until(frame)) break;
     }
     return frames;
   })()`) as Promise<Frame[]>;
-  const [frames] = await Promise.all([sampler, act()]);
+  const acted = act().finally(() => page.evaluate(flag => { (window as unknown as Record<string, unknown>)[flag] = false; }, ACTING));
+  const [frames] = await Promise.all([sampler, acted]);
   return frames;
 }
 /**
@@ -153,14 +174,16 @@ const trackpad = (target: Locator, deltas: readonly number[]) => target.evaluate
     await new Promise(resolve => requestAnimationFrame(resolve));
   }
 }, deltas);
-/** Scrolls `target` (the window for the document's root) by `step` px every frame for `duration` ms. */
-const scrollEveryFrame = (target: Locator, step: number, duration: number) => target.evaluate(async (element, { step, duration }) => {
-  const start = performance.now();
-  while (performance.now() - start < duration) {
+/**
+ * Scrolls `target` (the window for the document's root) by `step` px in each of `frames` animation
+ * frames: the distance is the test's, whatever the renderer's frame rate.
+ */
+const scrollEveryFrame = (target: Locator, step: number, frames: number) => target.evaluate(async (element, { step, frames }) => {
+  for (let frame = 0; frame < frames; frame += 1) {
     if (element === document.documentElement) scrollBy(0, step); else element.scrollTop += step;
     await new Promise(resolve => requestAnimationFrame(resolve));
   }
-}, { step, duration });
+}, { step, frames });
 
 /** Each blur layer's box is the same in every frame it is drawn in. */
 function expectStill(frames: Frame[], reference: Layer[]) {
@@ -335,12 +358,19 @@ const UNDERLAY = `
 const VIDEO = { width: 1280, height: 720 };
 
 interface Region { x: number; y: number; width: number; height: number }
+/**
+ * A region's mean colour, and the σ of its luminance about the region's straight trend across x:
+ * the stripes left, not a smooth shading. (WebKit on Linux blurs the page's edge into the dark: its
+ * last 16 px towards the screen's edge darken smoothly, which a plain σ would count as stripes.)
+ */
 interface Stats { mean: number[]; sigma: number }
 
 /**
  * Opens a page in a fresh context that records a video, runs `scene`, holds still and closes it;
- * then decodes the video's last frame in a blank page of the same browser and returns the mean
- * colour and the σ of luminance of each region (CSS px of a 1280 × 720 window at scale 1).
+ * then decodes the video's last frame in a blank Chromium page and returns the mean colour and the σ
+ * of luminance of each region (CSS px of a 1280 × 720 window at scale 1). WebKit on Linux records
+ * the blur as it paints it, but draws a decoded WebM frame to a canvas as black: Chromium's decoder
+ * draws it on every platform, so the frame is read there, for every project alike.
  */
 async function videoFrame(browser: Browser, info: TestInfo, name: string, scene: (page: Page) => Promise<void>, regions: Region[]): Promise<Stats[]> {
   const context = await browser.newContext({
@@ -359,7 +389,8 @@ async function videoFrame(browser: Browser, info: TestInfo, name: string, scene:
     await context.close();
   }
   const video = await readFile(path);
-  const reader = await browser.newContext();
+  const decoder = browser.browserType().name() === 'chromium' ? null : await chromium.launch();
+  const reader = await (decoder ?? browser).newContext();
   try {
     const blank = await reader.newPage();
     const { stats, png } = await blank.evaluate(async ({ base64, regions }) => {
@@ -377,14 +408,21 @@ async function videoFrame(browser: Browser, info: TestInfo, name: string, scene:
       context.drawImage(element, 0, 0);
       const stats = regions.map(({ x, y, width, height }) => {
         const { data } = context.getImageData(x, y, width, height);
-        let red = 0, green = 0, blue = 0, luma = 0, square = 0;
+        let red = 0, green = 0, blue = 0, luma = 0, square = 0, column = 0, columnSquare = 0, product = 0;
         for (let index = 0; index < data.length; index += 4) {
           red += data[index]!; green += data[index + 1]!; blue += data[index + 2]!;
           const value = 0.2126 * data[index]! + 0.7152 * data[index + 1]! + 0.0722 * data[index + 2]!;
+          const at = (index / 4) % width;
           luma += value; square += value * value;
+          column += at; columnSquare += at * at; product += at * value;
         }
         const count = data.length / 4;
-        return { mean: [red / count, green / count, blue / count], sigma: Math.sqrt(Math.max(0, square / count - (luma / count) ** 2)) };
+        // Variance of luminance less the share its straight fit across x explains.
+        const variance = square / count - (luma / count) ** 2;
+        const spread = columnSquare / count - (column / count) ** 2;
+        const covariance = product / count - (column / count) * (luma / count);
+        const trend = spread > 0 ? covariance ** 2 / spread : 0;
+        return { mean: [red / count, green / count, blue / count], sigma: Math.sqrt(Math.max(0, variance - trend)) };
       });
       return { stats, png: canvas.toDataURL('image/png') };
     }, { base64: video.toString('base64'), regions });
@@ -392,6 +430,7 @@ async function videoFrame(browser: Browser, info: TestInfo, name: string, scene:
     return stats;
   } finally {
     await reader.close();
+    await decoder?.close();
   }
 }
 
@@ -585,13 +624,15 @@ test('the blur layers stand still while the drawer opens, follows a swipe and th
   await open(page, '&page=busy');
   await expect(page.getByTestId('center-busy')).toBeVisible();
   // Opening: from hidden at the first frame to whole once the drawer is in place, never moving.
-  const opening = await sample(page, () => bell(page).click(), 900);
+  const opening = await sample(page, () => bell(page).click(), { min: 900, until: atRest });
   await expect(dialog(page)).toBeVisible();
   await settled(page);
   const rest = await read(page);
   expect(rest.layers).toHaveLength(layerCount(info));
+  // At least the first frame and the last; the checks below name the others they need. (At 60 Hz the
+  // opening is a dozen frames, in WebKit on Linux two or three.)
   const drawn = opening.filter(frame => frame.present && frame.layers.length);
-  expect(drawn.length).toBeGreaterThan(10);
+  expect(drawn.length).toBeGreaterThan(1);
   expectStill(drawn, rest.layers);
   const opacities = drawn.map(frame => frame.layers[0]!.opacity);
   expect(opacities[0]).toBeLessThan(0.5);
@@ -614,7 +655,7 @@ test('the blur layers stand still while the drawer opens, follows a swipe and th
 
   // A trackpad stream towards the edge, short of the threshold: the layers pale under the fingers
   // and come back with the spring, in place.
-  const swipe = await sample(page, () => trackpad(dialog(page).getByRole('heading', { level: 2 }), [-5, -5, -5, -5]), 900);
+  const swipe = await sample(page, () => trackpad(dialog(page).getByRole('heading', { level: 2 }), [-5, -5, -5, -5]), { min: 900, until: atRest });
   expectStill(swipe, rest.layers);
   const pale = Math.min(...swipe.map(frame => frame.layers[0]!.opacity));
   expect(pale).toBeLessThan(0.99);
@@ -623,13 +664,13 @@ test('the blur layers stand still while the drawer opens, follows a swipe and th
   await expect(dialog(page)).toBeVisible();
 
   // The page scrolls under the open center: the layers neither move nor fade.
-  const scrolling = await sample(page, () => scrollEveryFrame(page.locator('html'), 12, 500), 600);
+  const scrolling = await sample(page, () => scrollEveryFrame(page.locator('html'), 12, 24));
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(200);
   expectStill(scrolling, rest.layers);
   for (const frame of scrolling) for (const layer of frame.layers) expect(layer).toMatchObject({ opacity: 1, visibility: 'visible' });
 
   // Closing: the layers fade with the drawer, hidden at 0, and the panel leaves the document.
-  const closing = await sample(page, () => page.keyboard.press('Escape'), 900);
+  const closing = await sample(page, () => page.keyboard.press('Escape'), { min: 900, until: gone });
   const leaving = closing.filter(frame => frame.present && frame.layers.length);
   expectStill(leaving, rest.layers);
   const fading = leaving.map(frame => frame.layers[0]!.opacity);
@@ -646,12 +687,17 @@ for (const [name, setup] of [
 ] as const) {
   test(`with reduced motion from ${name} the column and the backdrop's layers fade with one value, the root never`, async ({ page }, info) => {
     await setup(page);
-    const opening = await sample(page, () => bell(page).click(), 600);
+    // The fade is 80 ms: five frames at 60 Hz, fewer on a loaded runner, and in WebKit on Linux, which
+    // paints the blur in software, one frame can outlast it. At a tenth of the speed it lasts 800 ms,
+    // so frames on the way are sampled even there, if only one or two.
+    await page.getByTestId('center-motion').getByRole('button', { name: '×0.1', exact: true }).click();
+    const opening = await sample(page, () => bell(page).click(), { min: 600, until: frame => frame.present && frame.column === 1 });
     await expect(dialog(page)).toBeVisible();
     await expect(panel(page)).toHaveAttribute('data-reduced-motion', 'true');
     const check = (frames: Frame[]) => {
+      // Each frame drawn holds the rule below; the callers need one on the way (under 1) and the last.
       const drawn = frames.filter(frame => frame.present);
-      expect(drawn.length).toBeGreaterThan(3);
+      expect(drawn.length).toBeGreaterThan(1);
       for (const frame of drawn) {
         // An opacity on the root would make it the blur's backdrop root and cut the page off.
         expect(frame.root).toBe(1);
@@ -672,7 +718,7 @@ for (const [name, setup] of [
     expect(rest.layers).toHaveLength(layerCount(info));
     for (const layer of rest.layers) expect(layer).toMatchObject({ display: 'block', visibility: 'visible', opacity: 1 });
 
-    const closing = await sample(page, () => page.keyboard.press('Escape'), 600);
+    const closing = await sample(page, () => page.keyboard.press('Escape'), { min: 600, until: gone });
     const fadeOut = check(closing);
     expect(Math.min(...fadeOut)).toBeLessThan(1);
     await closed(page);
@@ -687,12 +733,12 @@ test('scrollTint: the blur layers fade out while the page scrolls under the open
   expect((await read(page)).layers).toHaveLength(layerCount(info));
 
   // The center's list scrolls: the blur stays.
-  const list = await sample(page, () => scrollEveryFrame(panel(page).locator('.cloudlet-center-scroll'), 10, 500), 700);
+  const list = await sample(page, () => scrollEveryFrame(panel(page).locator('.cloudlet-center-scroll'), 10, 12), { min: 300 });
   expect(await panel(page).locator('.cloudlet-center-scroll').evaluate(element => element.scrollTop)).toBeGreaterThan(50);
   for (const frame of list) for (const layer of frame.layers) expect(layer).toMatchObject({ opacity: 1, visibility: 'visible' });
 
-  // The page scrolls on for a second: mid-way the blur layers are out, the tone stays whole.
-  const scrolling = await sample(page, () => scrollEveryFrame(page.locator('html'), 6, 1000), 900);
+  // The page scrolls on for 50 frames: mid-way the blur layers are out, the tone stays whole.
+  const scrolling = await sample(page, () => scrollEveryFrame(page.locator('html'), 6, 50));
   expect(await page.evaluate(() => scrollY)).toBeGreaterThan(200);
   const middle = scrolling.filter((_, index) => index > scrolling.length / 2);
   expect(middle.length).toBeGreaterThan(5);
