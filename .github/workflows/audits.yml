@@ -1,11 +1,11 @@
 name: site-audits
 # The site's audits on its static export, apart from ci.yml so they never hold up the required check of a
 # pull request. The export is built once and shared as an artifact; every audit then runs in its own job,
-# in parallel. Gates (a red job is a failed audit): axe, keyboard and still layout of the landings in Chromium
-# and Firefox, text contrast over the paint without a GPU (SwiftShader `page` and no-WebGL `flat`), the pickers
-# from the keyboard in Chromium and WebKit, the first-screen budget, the docs walk, the paint
-# smoke. Reports (they run and show their results, a red one does not fail the run): the landings in Linux
-# WebKit, Lighthouse (Performance is noisy on shared runners). Local only (they
+# in parallel. Gates (a red job is a failed audit): axe, keyboard and still layout of the landings in Chromium,
+# Firefox and Linux WebKit, text contrast over the paint without a GPU (SwiftShader `page` and no-WebGL `flat`),
+# the pickers from the keyboard in Chromium and WebKit, the first-screen budget, the docs walk, the paint
+# smoke. Reports (they run and show their results, a red one does not fail the run): Lighthouse (Performance is
+# noisy on shared runners). Local only (they
 # need a GPU or hands): the `fixed` paint mode of audit-color-picker.mjs (ANGLE on Metal), scroll-bench.mjs
 # (frame times), Safari.
 on:
@@ -63,14 +63,12 @@ jobs:
     # reduced motion and 320 px, desktop and phone, both themes, with and without motion. Chromium and
     # Firefox run all eight scenarios in one job; WebKit runs one scenario per job — in one job it kept
     # memory until the runner died after an hour (with its log), each scenario on a fresh runner does not.
-    # Chromium and Firefox are gates. WebKit here is Linux WebKit, not Safari, and it is a report: it ran
-    # runners out of memory, and once that was contained it reported a contrast and a scroll-into-view failure on
-    # /toaster that neither Chromium nor Firefox on the same runner nor WebKit on a Mac show. Safari is checked
-    # on a Mac (the owner's decision, 2026-11-18).
+    # All three are gates. WebKit here is Linux WebKit, not Safari: it draws in software, and the top edge's
+    # blur and the paint's WebGL held it at one frame in two seconds, so its checks met every transition
+    # mid-way; it runs without both (software-webkit.mjs). Safari is still checked on a Mac.
     needs: export
     runs-on: ubuntu-24.04
     timeout-minutes: 75
-    continue-on-error: ${{ matrix.browser == 'webkit' }}
     strategy:
       fail-fast: false
       matrix:
