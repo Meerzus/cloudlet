@@ -84,7 +84,7 @@ export const COMPARE_FIRST_STEP: CompareStepId = 'three';
 /** Neutral captions: the plain side is described, never named after a library. */
 export const COMPARE_SIDES = {
   plain: { label: 'A plain stack', note: 'Fades in, fades out, finishes every animation.' },
-  toaster: { label: 'Toaster', note: 'Live. Tap the stack to open it.' },
+  toaster: { label: 'Toaster', note: 'Live, one at a time. Tap the stack to open it.' },
 } as const;
 
 /** A side of the comparison: the plain stack, or the frame running the real Toaster. */
