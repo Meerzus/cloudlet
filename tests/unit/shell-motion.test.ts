@@ -23,7 +23,15 @@ function harness(options: { reducedMotion?: boolean; timeScale?: number; constan
   /** Advances in 16 ms frames until nothing is scheduled. */
   const settle = (limit = 5000) => { for (let spent = 0; pending.size && spent < limit; spent += 16) step(16); };
   const last = () => frames[frames.length - 1]!;
-  return { motion, frames, pending, step, settle, last };
+  /** Time passes without a frame (a request between frames reads it). */
+  const wait = (delta: number) => { time += delta; };
+  /** Runs the scheduled frames with a timestamp `lag` ms before the clock, as Firefox can. */
+  const lateFrame = (lag: number) => {
+    const callbacks = [...pending.values()];
+    pending.clear();
+    for (const callback of callbacks) callback(time - lag);
+  };
+  return { motion, frames, pending, step, settle, last, wait, lateFrame };
 }
 
 const pill = { width: 220, height: 44, radius: 22 };
@@ -228,6 +236,61 @@ describe('host shell sampler', () => {
     expect(last().headX).toBeLessThan(90);
     settle();
     expect(last()).toMatchObject({ headX: 0, headY: 0 });
+  });
+
+  it('flies the host to its new edge on the move spring: monotonic, interruptible, settling exactly', () => {
+    const { motion, frames, step, last, settle, pending } = harness();
+    motion.setShape(pill, 'instant');
+    // The stack moved 700 px down: it starts where it was and travels back to 0.
+    motion.move(0, -700);
+    expect(last()).toMatchObject({ hostX: 0, hostY: -700 });
+    const start = frames.length;
+    settle();
+    const path = frames.slice(start).map(frame => frame.hostY);
+    for (let index = 1; index < path.length; index++) expect(path[index]!).toBeGreaterThanOrEqual(path[index - 1]!);
+    expect(Math.max(...path)).toBeLessThanOrEqual(0);
+    expect(last().hostY).toBe(0);
+    expect(pending.size).toBe(0);
+    // Critically damped, it lands within half a second at timeScale 1.
+    expect(path.length * 16).toBeLessThan(600);
+    // A second change mid-flight continues from where the host is, with its speed.
+    motion.move(-300, 700);
+    step(48);
+    const midway = last();
+    expect(midway.hostX).toBeLessThan(0);
+    expect(midway.hostY).toBeGreaterThan(0);
+    motion.move(0, -700);
+    expect(last().hostY).toBeCloseTo(midway.hostY - 700, 6);
+    step(1);
+    // Still moving up the screen as before the change: its speed carried over.
+    expect(last().hostY).toBeLessThan(midway.hostY - 700);
+    settle();
+    expect(last()).toMatchObject({ hostX: 0, hostY: 0 });
+  });
+
+  it('never samples back in time when a frame\'s timestamp is older than a request between frames', () => {
+    const { motion, step, last, wait, lateFrame, settle } = harness();
+    motion.setShape(pill, 'instant');
+    motion.move(0, -700);
+    step(16);
+    wait(8);
+    // A request between frames (hover here) samples at the clock's time…
+    motion.setHover(true);
+    const ahead = last().hostY;
+    expect(ahead).toBeGreaterThan(-700);
+    // …and the next frame, stamped 6 ms earlier, keeps that point instead of setting the host back.
+    lateFrame(6);
+    expect(last().hostY).toBeGreaterThanOrEqual(ahead);
+    settle();
+    expect(last().hostY).toBe(0);
+  });
+
+  it('puts the host on its new edge at once under reduced motion', () => {
+    const { motion, last, pending } = harness({ reducedMotion: true });
+    motion.setShape(pill, 'instant');
+    motion.move(40, -700);
+    expect(last()).toMatchObject({ hostX: 0, hostY: 0 });
+    expect(pending.size).toBe(0);
   });
 
   it('applies timeScale to every channel and keeps values continuous when it changes', () => {

@@ -173,6 +173,73 @@ test('side positions keep the pill, its tails and the morphing Island against th
   expect((await state(page)).closes).toEqual([]);
 });
 
+test('a new position flies the stack to its edge without a jump, a quick second change picks up mid-flight, reduced motion puts it there at once', async ({ page }) => {
+  await openFixture(page, { width: 1024, height: 768 });
+  const stack = host(page).locator('.cloudlet-stack');
+  /**
+   * Changes the position from a frame callback, then reads the stack's visual box on every frame
+   * until it has stood still for 10 frames: the path the eye sees, the starting point included.
+   */
+  const fly = (positions: readonly NonNullable<Parameters<MobileFixtureApi['position']>[0]>[], gap = 0) => page.evaluate(async ({ positions, gap }) => {
+    const stack = document.querySelector('.cloudlet-host .cloudlet-stack')!;
+    const box = () => { const rect = stack.getBoundingClientRect(); return { x: rect.left, y: rect.top }; };
+    const frame = () => new Promise<number>(requestAnimationFrame);
+    const start = box();
+    const path: { x: number; y: number }[] = [];
+    await frame();
+    window.mobileFixture!.position(positions[0]!);
+    for (let still = 0, at = performance.now(), next = 1; still < 10 && path.length < 400;) {
+      await frame();
+      if (next < positions.length && performance.now() - at >= gap) { window.mobileFixture!.position(positions[next++]!); at = performance.now(); still = 0; }
+      const seen = box();
+      const previous = path.at(-1) ?? start;
+      still = Math.abs(seen.x - previous.x) < 0.01 && Math.abs(seen.y - previous.y) < 0.01 ? still + 1 : 0;
+      path.push(seen);
+    }
+    const transform = getComputedStyle(document.querySelector('.cloudlet-host')!).transform;
+    return { start, path, transform };
+  }, { positions, gap });
+  await settle(stack);
+  const height = (await stack.boundingBox())!.height;
+  const top = 16;
+  const bottom = 768 - 16 - height;
+
+  // Top → bottom: the stack leaves from where it was and travels down only, landing exactly on the edge.
+  const down = await fly(['bottom-center']);
+  expect(down.start.y).toBeCloseTo(top, 0);
+  expect(down.path.length).toBeGreaterThan(5);
+  const ys = [down.start.y, ...down.path.map(point => point.y)];
+  for (let index = 1; index < ys.length; index++) {
+    expect(ys[index]!).toBeGreaterThanOrEqual(ys[index - 1]! - 0.01);
+    // No frame carries the stack most of the way: it moves, it does not teleport.
+    expect(ys[index]! - ys[index - 1]!).toBeLessThan((bottom - top) * 0.6);
+  }
+  expect(down.path.at(-1)!.y).toBeCloseTo(bottom, 1);
+  expect(down.transform).toBe('none');
+  await expect(host(page)).toHaveAttribute('data-edge', 'bottom');
+
+  // Bottom-center → bottom-right, and back to top-left 120 ms later: the second flight starts where the
+  // first one is, so no frame jumps; the stack lands on the top-left corner.
+  const corner = await fly(['bottom-right', 'top-left'], 120);
+  const points = [corner.start, ...corner.path];
+  for (let index = 1; index < points.length; index++) {
+    expect(Math.abs(points[index]!.x - points[index - 1]!.x)).toBeLessThan(600);
+    expect(Math.abs(points[index]!.y - points[index - 1]!.y)).toBeLessThan((bottom - top) * 0.6);
+  }
+  expect(corner.path.at(-1)!.x).toBeCloseTo(16, 1);
+  expect(corner.path.at(-1)!.y).toBeCloseTo(top, 1);
+  expect(corner.transform).toBe('none');
+
+  // Reduced motion: the stack is on its old edge until the commit and on its new one from then on, no flight.
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(host(page)).toHaveAttribute('data-reduced-motion', 'true');
+  const calm = await fly(['bottom-left']);
+  expect(calm.path.every(point => Math.abs(point.y - bottom) < 0.01 || Math.abs(point.y - calm.start.y) < 0.01)).toBe(true);
+  expect(calm.path.at(-1)!.y).toBeCloseTo(bottom, 1);
+  expect(calm.transform).toBe('none');
+  expect((await state(page)).closes).toEqual([]);
+});
+
 test('four safe edges and extra obstruction compose once inside a resized and panned VisualViewport; pinch never scales text', async ({ page }, info) => {
   await openFixture(page);
   await installSafeArea(page, 7, 11, 13, 17);

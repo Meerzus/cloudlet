@@ -50,6 +50,8 @@ interface Pending {
   readonly heading: DOMRect | null;
   /** Layout height before the commit: bottom-edge snapshots keep their distance to the bottom. */
   readonly height: number;
+  /** Visual position of the stack before a commit that moves it to another edge or side, for FLIP. */
+  readonly place: DOMRect | null;
 }
 
 /**
@@ -68,6 +70,7 @@ export class Host extends Component<HostProps> {
 
 const rulePaths = {
   viewport: '',
+  host: '',
   shell: ' .cloudlet-stack > .cloudlet-shell',
   bg: ' .cloudlet-stack > .cloudlet-shell > .cloudlet-bg',
   clip: ' .cloudlet-stack > .cloudlet-shell > .cloudlet-clip',
@@ -263,6 +266,8 @@ function createHostRuntime(owner: Host) {
   function write(frame: ShellFrame) {
     const r = rules;
     const { reduced: still } = frame;
+    // A position change: the host flies from where it was to its new edge (no transform at rest).
+    if (r.host) r.host.transform = frame.hostX || frame.hostY ? `translate(${px(frame.hostX)}, ${px(frame.hostY)})` : '';
     const width = Math.max(0, frame.width);
     const height = Math.max(0, frame.height);
     const radius = Math.min(Math.max(0, frame.radius), width / 2, height / 2);
@@ -788,7 +793,7 @@ function createHostRuntime(owner: Host) {
     const after = shellView(owner.props.snapshot);
     const plan = planShell(before, after);
     const pending = { plan, clones: takeSnapshots(plan), heading: plan.morph !== 'none' && measurable ? heading()?.getBoundingClientRect() ?? null : null,
-      height: layout.height };
+      height: layout.height, place: moves() ? stackRef.current?.getBoundingClientRect() ?? null : null };
     const navigation = navigating;
     navigating = null;
     focusedBefore = null;
@@ -822,6 +827,7 @@ function createHostRuntime(owner: Host) {
     }
     // The button left (collapse, the stack shrank, the prop): the next one starts unarmed.
     clearing.retain(() => clearable(owner.props));
+    if (pending?.place) move(pending.place);
     motion?.setTimeScale(owner.props.options.motion?.timeScale);
     syncConstants();
     syncReduced?.();
@@ -836,6 +842,26 @@ function createHostRuntime(owner: Host) {
     commitFocusRequest();
     // Focus moved by this lifecycle during commit emits no React focus events: reconcile the pause.
     syncFocus(doc.activeElement);
+  }
+  /** True before a commit that puts the visible stack on another edge or side (`position`, or `auto` crossing its breakpoint). */
+  function moves(): boolean {
+    const root = rootRef.current;
+    if (!root || !measurable || !shellView(owner.props.snapshot).presented) return false;
+    const { bottom, align } = placement(owner.props.options);
+    return root.dataset.edge !== (bottom ? 'bottom' : 'top') || root.dataset.align !== align;
+  }
+  /**
+   * FLIP of the whole host: the layout jump to the new edge is cancelled by a translate that springs
+   * back to 0, interruptibly (a quick second change continues from where the stack is, at its speed).
+   * Both rectangles include the running translate; under reduced motion the stack is there at once.
+   */
+  function move(from: DOMRect) {
+    const to = stackRef.current?.getBoundingClientRect();
+    if (!to || !motion) return;
+    // A finger never keeps dragging a stack that flies away.
+    swipe?.cancel();
+    const zoom = cssZoom(rootRef.current);
+    motion.move((from.left - to.left) / zoom, (from.top - to.top) / zoom);
   }
   function componentWillUnmount() {
     swipe?.dispose(); swipe = null;
@@ -857,6 +883,14 @@ function createHostRuntime(owner: Host) {
       // There is no surviving internal anchor when the entire host is removed.
       (active as HTMLElement | null)?.blur();
     }
+  }
+  /** Where `position` puts the stack: `auto` is the bottom edge below 48rem, as the stylesheet. */
+  function placement(options: ToasterProps) {
+    const position = options.position ?? 'auto';
+    const named = String(position);
+    const bottom = named.startsWith('bottom-') || (position === 'auto' && view?.matchMedia?.('(min-width: 48rem)').matches === false);
+    const align = named.endsWith('-left') ? 'left' : named.endsWith('-right') ? 'right' : 'center';
+    return { position, bottom, align };
   }
   const clearable = (props: HostProps) => props.options.clearAll !== false && shellView(props.snapshot).open && props.snapshot.stack.length > 1;
   const navigate = (handle: NotificationHandle) => {
@@ -898,10 +932,7 @@ function createHostRuntime(owner: Host) {
     const { presented, open, total, index, missed } = current;
     if (current.badge) badgeCount = current.count;
     const preview = open && peek ? snapshot.notifications.find(item => item.handle === peek!.handle) : undefined;
-    const position = options.position ?? 'auto';
-    const named = String(position);
-    const bottom = named.startsWith('bottom-') || (position === 'auto' && view?.matchMedia?.('(min-width: 48rem)').matches === false);
-    const align = named.endsWith('-left') ? 'left' : named.endsWith('-right') ? 'right' : 'center';
+    const { position, bottom, align } = placement(options);
     const tails = Math.min(2, Math.max(current.depth, heldTails));
     const slot = presented ? slotRenderer(bridge, lease, presented.handle, rejectSlotFocus) : null;
     const page = format(labels.page, defaultLabels.page, index + 1, total);

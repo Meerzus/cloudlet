@@ -1,6 +1,13 @@
 # Changelog
 
-## 1.5.0 — 2026-12-01
+## Unreleased
+
+- A new `position` on the Toaster (or `auto` crossing its 48rem breakpoint) flies the stack or the
+  Island to its new edge and side on a spring instead of jumping there. A quick second change picks
+  up from where it is, at its speed; with reduced motion it is on the new edge at once. The spring is
+  `move` in `ToasterMotion.overrides`.
+- The Toaster's motion no longer steps back by a few pixels in Firefox when an update lands just
+  before a frame.
 
 The notification center. A new subpath, `@cloudlet/toast/center`, shows your app's own
 notifications in a panel at the edge of the page: newest first, gathered into groups that stack and
