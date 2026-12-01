@@ -401,6 +401,41 @@ describe('Toaster change records', () => {
     expect(diagnostics).toEqual(['listener-error', 'listener-error']);
   });
 
+  it('two listeners that throw are two diagnostics, and the others still hear the records', () => {
+    const diagnostics: unknown[] = [];
+    const { controller } = harness({ onDiagnostic: (diagnostic) => { diagnostics.push([diagnostic.code, diagnostic.source, (diagnostic.error as Error).message]); } });
+    const component = toasterAgent(controller);
+    const after = vi.fn();
+    component.subscribe(() => { throw new Error('first'); });
+    component.subscribe(() => { throw new Error('second'); });
+    component.subscribe(after);
+    admit(controller, quiet('a'));
+    expect(after).toHaveBeenCalledTimes(1);
+    expect(diagnostics).toEqual([['listener-error', 'subscribe', 'first'], ['listener-error', 'subscribe', 'second']]);
+  });
+
+  it('a second subscriber that comes while a commit is queued does not hear what it read on subscribing', () => {
+    const { controller } = harness();
+    const component = toasterAgent(controller);
+    const first: string[][] = [];
+    const second: string[][] = [];
+    component.subscribe((changes) => { first.push((changes ?? []).map((change) => `${change.label} ${change.key}`)); });
+    let joined = false;
+    controller.onEvent((event) => {
+      if (event.type !== 'admitted' || joined) return;
+      joined = true;
+      // Queued behind the commit being delivered; the new subscriber reads it in the snapshot.
+      admit(controller, quiet('queued'));
+      component.subscribe((changes) => { second.push((changes ?? []).map((change) => `${change.label} ${change.key}`)); });
+      expect(component.snapshot().map((entry) => ('label' in entry ? entry.label : undefined))).toEqual([undefined, 'queued', 'first']);
+    });
+    admit(controller, quiet('first'));
+    admit(controller, quiet('third'));
+    expect(first).toEqual([['first present'], ['queued present'], ['third present']]);
+    // As the first subscriber always did, it hears an empty array for the change it read.
+    expect(second).toEqual([[], ['third present']]);
+  });
+
   it('dispose closes everything as the system, and nothing arrives afterwards', () => {
     const t = setup();
     admit(t.controller, quiet('a'));

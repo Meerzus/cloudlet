@@ -147,6 +147,10 @@ the Island and the center no longer fly away after a few pixels on a trackpad.
 - A pending operation's cancel button always reads `labels.cancel`: it leaves once cancellation is
   requested, so `labels.cancellationRequested` was never shown and is now documented as kept for
   compatibility only.
+- `toasterAgent`'s `subscribe`: every listener that throws reaches the controller's diagnostics as
+  its own `listener-error`, not only the first, and a second subscriber that subscribes while a
+  change is still being delivered no longer hears that change again (it gets an empty array, as
+  the first subscriber always did).
 
 ## 1.4.1 — 2026-11-29
 
