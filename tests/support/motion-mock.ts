@@ -40,6 +40,7 @@ export function createShellMotionMock() {
     exit(_edge: number, done?: () => void, fling?: { direction: number }) { record(fling ? `exit:fling:${fling.direction}` : 'exit'); finish(done); },
     hide() { record('hide'); },
     shiftHeading() { record('heading'); },
+    move(dx: number, dy: number) { record(`move:${Math.round(dx)}:${Math.round(dy)}`); },
     setTails(depth: number, change: string, _previous: number, done?: () => void) { record(`tails:${change}:${depth}`); finish(done); },
     setBadge(visible: boolean) { record(`badge:${visible}`); },
     open(done?: () => void) { record('open'); finish(done); },

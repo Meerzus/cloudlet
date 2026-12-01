@@ -115,6 +115,8 @@ export interface CloudletMotionConstants {
   readonly shapeClose: CloudletSpring;
   /** Slide between notifications inside the Island; swipes release with it. */
   readonly slide: CloudletSpring;
+  /** The stack moving to its new edge or side when `position` changes. */
+  readonly move: CloudletSpring;
   /** Badge presence; `scale` is its hidden scale. */
   readonly badge: CloudletTimedSpring & { readonly scale: number };
   /** Tails retracting on open and returning at the end of a collapse. */

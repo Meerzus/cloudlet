@@ -5,6 +5,16 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
+## Unreleased
+
+### Website
+
+- On `/`, the Toaster scene ("Same toasts. Softer landing.") says that Toaster shows the
+  notifications one at a time, each for its full time, so after Send three its phone empties later
+  than the plain stack: in the text above the phones and in the Toaster phone's caption.
+- The Toaster docs' Preview inherits the package's flight to a new edge: changing Position or Side
+  moves the stack there on a spring instead of jumping.
+
 ## 2026-12-01
 
 ### Website
