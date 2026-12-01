@@ -837,8 +837,10 @@ async function centerPreview(page, base, still, failures) {
 
   // A card's clear button asks the Preview to take it out of its list.
   const card = page.locator(`${OPEN_CENTER} .cloudlet-center-list > .cloudlet-card`).filter({ hasText: 'Weekly outlook' });
-  await card.hover();
-  await card.locator('[data-cloudlet-control="clear"]').click();
+  // From the keyboard: focus shows the button in the time's place in every scenario, while a phone has no
+  // hover and the time stays over it (a finger clears a card with a swipe).
+  await card.locator('[data-cloudlet-control="clear"]').focus();
+  await page.keyboard.press('Enter');
   await centerRest(page);
   result.cleared = await centerState(page);
   if (result.cleared?.titles.includes('Weekly outlook')) fail('clear a card', result.cleared);
