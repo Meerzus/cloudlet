@@ -606,6 +606,41 @@ describe('OnboardingChecklist task shows', () => {
     expect(warn).toHaveBeenCalled();
   });
 
+  it('marks a task whose target shows after the timeout once the show finds it, by a press on the target and not on its areas', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = [
+      { id: 'late', target: '#late', areas: ['#zone'], title: 'Open the inspector', timeout: 200 },
+      { id: 'invite', title: 'Invite your team' },
+    ];
+    const onDoneChange = vi.fn<(done: readonly string[]) => void>();
+    const page = (late: boolean) => (
+      <>
+        {late ? <button id="late" type="button">Inspector</button> : null}
+        <div id="zone">Zone</div>
+        <OnboardingChecklist steps={steps} open defaultExpanded reducedMotion onDoneChange={onDoneChange} />
+      </>
+    );
+    const { rerender } = render(page(false));
+    pick('Open the inspector');
+    await settle();
+    await settle(300);
+    expect(tourLayer()).toHaveClass('onboarding-checklist-show-lost');
+    expect(warn).toHaveBeenCalled();
+    rerender(page(true));
+    // A key (a press, a transition) starts the measuring that finds it.
+    fireEvent.keyDown(document.body, { key: 'Shift' });
+    act(() => vi.advanceTimersByTime(32));
+    expect(tourLayer()).not.toHaveClass('onboarding-checklist-show-lost');
+    expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Close']);
+    // The areas are where things go, not what the task asks for.
+    fireEvent.click(document.querySelector('#zone')!);
+    act(() => vi.advanceTimersByTime(0));
+    expect(onDoneChange).not.toHaveBeenCalled();
+    fireEvent.click(document.querySelector('#late')!);
+    act(() => vi.advanceTimersByTime(0));
+    expect(onDoneChange).toHaveBeenCalledWith(['late']);
+  });
+
   it('ends the show without a mark on Esc', async () => {
     const onDoneChange = vi.fn<(done: readonly string[]) => void>();
     const onActiveChange = vi.fn<(active: string | null) => void>();

@@ -844,6 +844,30 @@ describe('Onboarding steps that wait for their target to appear', () => {
     vi.useRealTimers();
   });
 
+  it('takes a target that shows after the timeout as found: its press goes on, Next goes away and Tab reaches it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = [{ id: 'settings', target: '#settings', title: 'Settings live here', requireAction: true, timeout: 100 }, { id: 'done', title: 'All set' }];
+    const page = (settings: boolean) => <>{settings ? <button id="settings" type="button">Settings</button> : null}<Onboarding steps={steps} defaultOpen reducedMotion /></>;
+    const { rerender } = render(page(false));
+    act(() => vi.advanceTimersByTime(100));
+    // Not found in time: the step stands in the centre with Next back.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(button('Next')).toBeEnabled();
+    rerender(page(true));
+    // A key (or a press, or a transition) starts the measuring that finds it after all.
+    fireEvent.keyDown(document.body, { key: 'Shift' });
+    act(() => vi.advanceTimersByTime(32));
+    expect(dialog().style.transform).toBe(BESIDE_SETTINGS);
+    expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
+    dialog().focus();
+    key('Tab');
+    key('Tab');
+    expect(document.querySelector('#settings')).toHaveFocus();
+    fireEvent.click(document.querySelector('#settings')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('All set');
+  });
+
   it('shows a target that is already there at once: no data-pending, no onWaitChange', () => {
     const onWaitChange = vi.fn();
     render(<Late settings onWaitChange={onWaitChange} />);
@@ -1255,7 +1279,7 @@ describe('Onboarding steps the person drags in', () => {
     fireEvent.pointerDown(card, { clientX: 160, clientY: 220 });
     // A press alone is no drag yet.
     expect(layer()).not.toHaveAttribute('data-dragging');
-    fireEvent.pointerMove(document, { clientX: 200, clientY: 240 });
+    fireEvent.pointerMove(document, { clientX: 200, clientY: 240, buttons: 1 });
     expect(layer()).toHaveAttribute('data-dragging');
     for (const [x, y] of [[180, 230], [320, 300], [480, 260]] as const) {
       boxes.card = { x, y, width: 132, height: 44 };
@@ -1313,13 +1337,15 @@ describe('Onboarding steps the person drags in', () => {
     try {
       const { rerender } = render(page('drag'));
       fireEvent.pointerDown(document.querySelector('#card')!, { clientX: 160, clientY: 220 });
-      fireEvent.pointerMove(document, { clientX: 220, clientY: 260 });
+      fireEvent.pointerMove(document, { clientX: 220, clientY: 260, buttons: 1 });
       rerender(page('far'));
       expect(scrollIntoView).not.toHaveBeenCalled();
+      // Once the drag is over, the step shown during it scrolls its target into view.
       fireEvent.pointerUp(document);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
       rerender(page('drag'));
       rerender(page('far'));
-      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
     } finally {
       Element.prototype.scrollIntoView = saved;
     }
@@ -1376,6 +1402,161 @@ describe('Onboarding steps the person drags in', () => {
       'Onboarding: area 1 of step "drag" is an empty selector; it is left out.',
       'Onboarding: area 2 of step "drag" is a { testId } without a value; it is left out.',
     ]);
+  });
+
+  it('takes no HTML drag the page cancelled: Next, Esc and the scroll to the next target stay the tour\'s', () => {
+    const scrollIntoView = vi.fn();
+    const saved = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    boxes.far = { x: 100, y: 2000, width: 120, height: 40 };
+    const onFinish = vi.fn();
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', title: 'Swipe it' }, { id: 'far', target: '#far', title: 'Far away' }, { id: 'end', title: 'End' }];
+    try {
+      render(<><div id="card" draggable><img id="picture" alt="" /></div><div id="far">Far</div><Onboarding steps={steps} defaultOpen reducedMotion onFinish={onFinish} /></>);
+      // A swipe that owns its pointer cancels the drag of a link or an image inside (the toast's gestures do).
+      const picture = document.querySelector('#picture')!;
+      picture.addEventListener('dragstart', (event) => event.preventDefault());
+      fireEvent.dragStart(picture);
+      frames();
+      expect(layer()).not.toHaveAttribute('data-dragging');
+      // One cancelled further along, after the tour's capturing listener, and with its propagation stopped: decided a task later.
+      const card = document.querySelector('#card')!;
+      const stop = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      card.addEventListener('dragstart', stop);
+      fireEvent.dragStart(card);
+      act(() => vi.advanceTimersByTime(0));
+      expect(layer()).not.toHaveAttribute('data-dragging');
+      card.removeEventListener('dragstart', stop);
+      fireEvent.click(button('Next'));
+      expect(dialog()).toHaveAccessibleName('Far away');
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      dialog().focus();
+      key('Escape');
+      expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'far' });
+    } finally {
+      Element.prototype.scrollIntoView = saved;
+    }
+  });
+
+  it('ends an HTML drag that never sent its dragend at the next pointer event, but not at the pointercancel that starts it', () => {
+    render(<><div id="card" draggable>Card</div><Onboarding steps={[{ id: 'drag', target: '#card', title: 'Drag it' }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion /></>);
+    const card = document.querySelector('#card')!;
+    // A drag whose propagation the page stopped but did not cancel is a drag.
+    const stop = (event: Event) => event.stopPropagation();
+    card.addEventListener('dragstart', stop);
+    fireEvent.dragStart(card);
+    act(() => vi.advanceTimersByTime(0));
+    expect(layer()).toHaveAttribute('data-dragging');
+    card.removeEventListener('dragstart', stop);
+    fireEvent.pointerCancel(document);
+    expect(layer()).toHaveAttribute('data-dragging');
+    // No dragend came: the pointer moving with no button down ends it.
+    fireEvent.pointerMove(document, { clientX: 300, clientY: 300, buttons: 0 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    // And so does a pointer going down or up.
+    fireEvent.dragStart(card);
+    expect(layer()).toHaveAttribute('data-dragging');
+    fireEvent.pointerDown(document.body, { clientX: 10, clientY: 10 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    fireEvent.pointerUp(document);
+    fireEvent.dragStart(card);
+    expect(layer()).toHaveAttribute('data-dragging');
+    fireEvent.pointerUp(document);
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    // The measuring loop stops once things are calm again.
+    frames(20);
+    expect(vi.getTimerCount()).toBe(0);
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('ends a press whose pointerup got lost (a Ctrl+click\'s context menu) when the pointer moves with no button down', () => {
+    render(<Board />);
+    const card = document.querySelector<HTMLElement>('#card')!;
+    fireEvent.pointerDown(card, { clientX: 160, clientY: 220 });
+    fireEvent.pointerMove(document, { clientX: 200, clientY: 240, buttons: 1 });
+    expect(layer()).toHaveAttribute('data-dragging');
+    // The menu took the pointerup; the mouse moves on with no button down.
+    fireEvent.pointerMove(document, { clientX: 260, clientY: 300, buttons: 0 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    // A press that never moved and lost its pointerup: a later move with no button is no drag.
+    fireEvent.pointerDown(card, { clientX: 160, clientY: 220 });
+    fireEvent.pointerMove(document, { clientX: 400, clientY: 400, buttons: 0 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    fireEvent.pointerMove(document, { clientX: 500, clientY: 500, buttons: 1 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    // A touch in contact reports its button: it drags as before.
+    fireEvent.pointerDown(card, { clientX: 160, clientY: 220, pointerType: 'touch' });
+    fireEvent.pointerMove(document, { clientX: 200, clientY: 240, buttons: 1, pointerType: 'touch' });
+    expect(layer()).toHaveAttribute('data-dragging');
+    fireEvent.pointerUp(document, { pointerType: 'touch' });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+  });
+
+  it('goes on by a press on the target alone for requireAction without advanceOn, and on the areas too with advanceOn', async () => {
+    const page = (step: OnboardingStep) => <><div id="card">Card</div><div id="column">Done</div><Onboarding steps={[step, { id: 'after', title: 'After' }]} defaultOpen reducedMotion /></>;
+    const { unmount } = render(page({ id: 'drag', target: '#card', areas: ['#column'], title: 'Press the card', requireAction: true }));
+    fireEvent.click(document.querySelector('#column')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('Press the card');
+    fireEvent.click(document.querySelector('#card')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+    unmount();
+
+    render(page({ id: 'drag', target: '#card', areas: ['#column'], title: 'Press the card', advanceOn: 'click', requireAction: true }));
+    fireEvent.click(document.querySelector('#column')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('scrolls to the target and moves focus into the pill once the press that changed the step ends', async () => {
+    const scrollIntoView = vi.fn();
+    const saved = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    boxes.slider = { x: 100, y: 200, width: 200, height: 20 };
+    boxes.far = { x: 100, y: 2000, width: 120, height: 40 };
+    const steps: OnboardingStep[] = [
+      { id: 'slide', target: '#slider', title: 'Slide it', advanceOn: { event: 'input', when: (event) => Number((event.target as HTMLInputElement).value) >= 50 } },
+      { id: 'far', target: '#far', title: 'Far away' },
+    ];
+    try {
+      render(<><input id="slider" type="range" defaultValue="0" /><div id="far">Far</div><Onboarding steps={steps} defaultOpen reducedMotion /></>);
+      const slider = document.querySelector<HTMLInputElement>('#slider')!;
+      slider.focus();
+      // The person holds the thumb and slides past the mark: the step changes under the pressed pointer.
+      fireEvent.pointerDown(slider, { clientX: 120, clientY: 210 });
+      fireEvent.input(slider, { target: { value: '60' } });
+      await passed();
+      expect(dialog()).toHaveAccessibleName('Far away');
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(slider).toHaveFocus();
+      fireEvent.pointerUp(document);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(dialog()).toHaveFocus();
+    } finally {
+      Element.prototype.scrollIntoView = saved;
+    }
+  });
+
+  it('keeps the cutout on the dragged element when the page takes it out mid-drag, and finds the target again once the drag ends', () => {
+    boxes.a = { x: 100, y: 200, width: 120, height: 40 };
+    boxes.b = { x: 400, y: 500, width: 120, height: 40 };
+    const page = (source: boolean) => <>{source ? <div id="a" className="card">A</div> : null}<div id="b" className="card">B</div><Onboarding steps={[{ id: 'drag', target: '.card', title: 'Drag a card' }]} defaultOpen reducedMotion /></>;
+    const { rerender } = render(page(true));
+    expect(ringPath()).toMatch(/^M100 194H220/);
+    fireEvent.pointerDown(document.querySelector('#a')!, { clientX: 160, clientY: 220 });
+    fireEvent.pointerMove(document, { clientX: 200, clientY: 240, buttons: 1 });
+    // A drag library takes the source out while its overlay moves: `.card` now finds the other card.
+    rerender(page(false));
+    frames(3);
+    expect(ringPath()).toMatch(/^M100 194H220/);
+    fireEvent.pointerUp(document);
+    frames(3);
+    expect(ringPath()).toMatch(/^M400 494H520/);
   });
 });
 

@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSP
 import { createPortal } from 'react-dom';
 import { springEasing, type SpringConfig } from '@/lib/spring';
 import { resolveTarget, targetShown, type ResolveOptions } from './geometry';
-import { MOTION, Onboarding, prefersStill, snapshot, useControllable, useTargetWarnings, type OnboardingFinish, type OnboardingStep, type OnboardingWait } from './onboarding';
+import { MOTION, Onboarding, OnboardingTargetFound, prefersStill, snapshot, useControllable, useTargetWarnings, type OnboardingFinish, type OnboardingStep, type OnboardingWait } from './onboarding';
 import { SPRING_STEP, SpringChannel } from './spring-channel';
 import {
   checklistProgress,
@@ -331,13 +331,16 @@ function waitsNot(step: OnboardingStep): boolean {
 }
 
 /**
- * A task with a target is done by acting on it — its `advanceOn`, or a press without one — and, unless
- * the step says `requireAction: false`, only so: its show has no Done, so a task is not marked done
- * without being done. With `requireAction: false` the show's Done marks it too.
+ * A task with a target is done by acting on it — its `advanceOn`, or a press on the target without
+ * one — and, unless the step says `requireAction: false`, only so: its show has no Done, so a task is
+ * not marked done without being done. With `requireAction: false` the show's Done marks it too.
  */
 function asShown(step: OnboardingStep): OnboardingStep {
   if (step.target === undefined) return step;
-  return { ...step, advanceOn: step.advanceOn ?? 'click', requireAction: step.requireAction ?? true };
+  const requireAction = step.requireAction ?? true;
+  // A step that requires the action goes on by a press on its target without `advanceOn` (not on its areas).
+  if (step.advanceOn !== undefined || requireAction) return { ...step, requireAction };
+  return { ...step, advanceOn: 'click', requireAction };
 }
 
 /** The first task not done after `after` in the list, going round; the first not done without `after`. */
@@ -776,6 +779,10 @@ export function OnboardingChecklist({
     if (wait !== null || !now?.open || now.step.target === undefined) return;
     markLost(!targetThere(now.step, document, { testIdAttribute: current.current.testIdAttribute }));
   };
+  // The show stopped waiting without its target, and the tour found it later after all: acting on it marks the task again.
+  const onShowFound = () => {
+    if (current.current.show?.open) markLost(false);
+  };
   const onShowFinish = ({ reason, step: id }: OnboardingFinish) => {
     setShow((now) => (now ? { ...now, open: false } : now));
     released.current = id;
@@ -787,18 +794,20 @@ export function OnboardingChecklist({
   const tourSteps = useMemo(() => (shownStep ? [asShown(shownStep)] : []), [shownStep]);
   // Mounted with the checklist, so a show opens in the commit that asks for it.
   const tour = (
-    <Onboarding
-      steps={tourSteps}
-      open={show?.open ?? false}
-      onFinish={onShowFinish}
-      onWaitChange={onShowWait}
-      overlay={overlay}
-      exit={show?.exit ?? 'collapse'}
-      labels={{ skip: labels.close }}
-      reducedMotion={reducedMotion}
-      testIdAttribute={testIdAttribute}
-      className={`onboarding-checklist-show${shownStep?.target === undefined ? '' : ' onboarding-checklist-show-aimed'}${shownStep?.target !== undefined && lostShown ? ' onboarding-checklist-show-lost' : ''}${className ? ` ${className}` : ''}`}
-    />
+    <OnboardingTargetFound.Provider value={onShowFound}>
+      <Onboarding
+        steps={tourSteps}
+        open={show?.open ?? false}
+        onFinish={onShowFinish}
+        onWaitChange={onShowWait}
+        overlay={overlay}
+        exit={show?.exit ?? 'collapse'}
+        labels={{ skip: labels.close }}
+        reducedMotion={reducedMotion}
+        testIdAttribute={testIdAttribute}
+        className={`onboarding-checklist-show${shownStep?.target === undefined ? '' : ' onboarding-checklist-show-aimed'}${shownStep?.target !== undefined && lostShown ? ' onboarding-checklist-show-lost' : ''}${className ? ` ${className}` : ''}`}
+      />
+    </OnboardingTargetFound.Provider>
   );
 
   if (!present || typeof document === 'undefined') return tour;

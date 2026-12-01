@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { SpringConfig } from '@/lib/spring';
 import {
@@ -83,7 +83,8 @@ export interface OnboardingStep {
    * How long, in ms, the step waits for a target that is not on the page (or not shown) when it
    * becomes current: the pill already shows the step with Next off, the cutout holds where it was,
    * and the target is picked up as soon as it appears. Past this the step shows in the centre, as a
-   * step without a target. `0` does not wait; `Infinity` waits as long as the step is current.
+   * step without a target; a target that shows up later is still taken at the next press, key or
+   * transition on the page. `0` does not wait; `Infinity` waits as long as the step is current.
    * Default 5000. The time counts from when the step became current and covers `before` too.
    */
   readonly timeout?: number;
@@ -355,6 +356,10 @@ interface StageCallbacks {
   readonly areas: AreaSource;
   /** The target or the set of areas is another element now: listeners move to it. */
   readonly onElementsChange: () => void;
+  /** The step's target, not found when the step showed, is on the page after all: the stage follows it now. */
+  readonly onFound: (element: Element) => void;
+  /** The press or the drag is over: what it held back (moving focus) may happen now. */
+  readonly onRelease: () => void;
 }
 
 /** The area's cutout: a rectangle and its corner radius. */
@@ -396,6 +401,8 @@ class Stage {
   private drag = false;
   /** An HTML drag (dragstart → dragend) is going on. */
   private nativeDrag = false;
+  /** A step shown during a press or a drag did not scroll its target into view: it does once they end. */
+  private revealLater = false;
   private trackFrame = 0;
   private calm = 0;
   private readonly hole = {
@@ -505,6 +512,7 @@ class Stage {
     this.press = null;
     this.drag = false;
     this.nativeDrag = false;
+    this.revealLater = false;
     this.written.dim = this.written.ring = this.written.transform = this.written.width = this.written.height = this.written.areas = '';
   }
 
@@ -517,8 +525,18 @@ class Stage {
     this.track();
   }
 
-  /** A pressed pointer that moved past a few px drags. */
-  pointerMove(x: number, y: number) {
+  /**
+   * A pressed pointer that moved past a few px drags. One that moves with no button down is not
+   * pressed: its `pointerup` got lost (a Ctrl+click's context menu on macOS takes it), so the press
+   * ends here, and so does an HTML drag that never sent its `dragend` — the browser sends no pointer
+   * events during one. A touch or a pen in contact reports a button, so only a lifted one ends it.
+   */
+  pointerMove(x: number, y: number, buttons: number) {
+    if (buttons === 0) {
+      this.noNativeDrag();
+      this.pointerUp();
+      return;
+    }
     const press = this.press;
     if (!press || this.drag || Math.hypot(x - press.x, y - press.y) < DRAG_DISTANCE) return;
     this.setDrag(true);
@@ -527,17 +545,42 @@ class Stage {
   /** The pointer is up (or cancelled): the drag ends, unless an HTML drag goes on. */
   pointerUp() {
     if (this.press === null && !this.drag) return;
+    const was = this.dragging;
     this.press = null;
     if (!this.nativeDrag) this.setDrag(false);
     this.track();
+    this.afterRelease(was);
   }
 
-  /** An HTML drag started (`dragstart`) or ended (`dragend`, `drop`). */
+  /**
+   * A pointer went down or up (not cancelled) anywhere: no HTML drag goes on, as the browser sends no
+   * pointer events through one. A `dragstart` whose `dragend` never came is over.
+   */
+  noNativeDrag() {
+    if (!this.nativeDrag) return;
+    const was = this.dragging;
+    this.nativeDrag = false;
+    if (this.press === null) this.setDrag(false);
+    this.track();
+    this.afterRelease(was);
+  }
+
+  /** An HTML drag started (a `dragstart` the page let through) or ended (`dragend`, `drop`). */
   nativeDragChange(on: boolean) {
+    const was = this.dragging;
     this.nativeDrag = on;
     if (on) this.press = null;
     this.setDrag(on);
     this.track();
+    this.afterRelease(was);
+  }
+
+  /** The press or the drag just ended: a target the step could not scroll to during it scrolls into view now, and the component may move focus. */
+  private afterRelease(was: boolean) {
+    if (!was || this.dragging) return;
+    if (this.revealLater && this.mode === 'step' && !this.waiting && this.target && targetShown(this.target)) this.reveal(this.target);
+    this.revealLater = false;
+    this.callbacks?.onRelease();
   }
 
   /** Something may move the target or its areas (a key, a transition): measure until calm. */
@@ -585,6 +628,8 @@ class Stage {
   private followTarget(): boolean {
     const target = this.target;
     if (!target || !targetShown(target)) {
+      // A dragged source a library hides or takes out of the page: the cutout holds where it was until the drag ends.
+      if (target && this.drag) return false;
       if (this.relocated() || (target && !this.point)) {
         this.aimAtTarget(MOTION.shapeOpen);
         return true;
@@ -621,14 +666,20 @@ class Stage {
     return true;
   }
 
-  /** The target the step resolved is gone or hidden and the page shows another for it: follow that one. */
+  /**
+   * The target the step resolved is gone or hidden and the page shows another for it: follow that
+   * one. A step shown without its target (it was not found in time) takes it once it is there. Not
+   * during a drag: the selector may find another element while the dragged one is hidden or moved.
+   */
   private relocated(): boolean {
     // A waiting step's target is the watch's to find.
-    if (this.waiting || this.mode !== 'step') return false;
+    if (this.waiting || this.mode !== 'step' || (this.drag && this.target)) return false;
     const found = this.callbacks?.relocate() ?? null;
     if (!found || found === this.target || !targetShown(found)) return false;
+    const late = this.target === null;
     this.follow(found);
-    this.callbacks?.onElementsChange();
+    if (late) this.callbacks?.onFound(found);
+    else this.callbacks?.onElementsChange();
     return true;
   }
 
@@ -709,15 +760,10 @@ class Stage {
     this.waiting = false;
     this.follow(target);
     this.viewport = viewportOf(parts.root);
-    // A target out of view, under a sticky header or with the cutout's edge under one, scrolls into
-    // the middle; the cutout chases it as it comes (scroll events move it). Never during a drag: the
-    // page under the person's pointer stays where it is.
-    if (target && !this.dragging) {
-      const rect = rectOf(target);
-      if ((!inView(rect, this.viewport) || covered(target, rect, parts.root) || edgeHidden(target, rect, parts.root)) && typeof target.scrollIntoView === 'function') {
-        target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: this.still ? 'instant' : 'smooth' });
-      }
-    }
+    // Never during a press or a drag: the page under the person's pointer stays where it is, and the
+    // target scrolls once they let go.
+    this.revealLater = target !== null && this.dragging;
+    if (target && !this.dragging) this.reveal(target);
     // A new step brings its own clips: written before paint, so the dimming never shows without them.
     if (!this.measureAreas()) this.render();
     this.measurePill(false);
@@ -738,6 +784,7 @@ class Stage {
     if (!parts || this.mode !== 'step') return;
     this.placement = placement;
     this.waiting = true;
+    this.revealLater = false;
     if (this.target && !targetShown(this.target)) this.follow(null);
     this.viewport = viewportOf(parts.root);
     if (!this.measureAreas()) this.render();
@@ -748,9 +795,20 @@ class Stage {
     }
   }
 
-  /** Something on the page changed: a target that went away closes the cutout where it is. */
+  /** Something on the page changed: a target that went away closes the cutout where it is (not during a drag, which holds it). */
   recheck() {
-    if (this.mode === 'step' && this.target && !this.point && !targetShown(this.target)) this.aimAtTarget(MOTION.shapeOpen);
+    if (this.mode === 'step' && this.target && !this.point && !this.drag && !targetShown(this.target)) this.aimAtTarget(MOTION.shapeOpen);
+  }
+
+  /** A target out of view, under a sticky header or with the cutout's edge under one, scrolls into the middle; the cutout chases it as it comes (scroll events move it). */
+  private reveal(target: Element) {
+    const parts = this.parts;
+    if (!parts) return;
+    this.viewport = viewportOf(parts.root);
+    const rect = rectOf(target);
+    if ((!inView(rect, this.viewport) || covered(target, rect, parts.root) || edgeHidden(target, rect, parts.root)) && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'center', inline: 'nearest', behavior: this.still ? 'instant' : 'smooth' });
+    }
   }
 
   /**
@@ -792,6 +850,7 @@ class Stage {
     this.stopTracking();
     this.press = null;
     this.nativeDrag = false;
+    this.revealLater = false;
     this.setDrag(false);
     this.targetObserver?.disconnect();
     this.targetObserver = null;
@@ -871,7 +930,11 @@ class Stage {
    */
   private aimAtTarget(config: SpringConfig) {
     if (!this.parts || this.mode !== 'step') return;
-    if (this.target && !targetShown(this.target)) this.relocated();
+    if (this.target && !targetShown(this.target)) {
+      // During a drag a hidden or removed target keeps its cutout until the drag ends.
+      if (this.drag) return;
+      this.relocated();
+    }
     const target = this.target;
     if (target && targetShown(target)) {
       const raw = rectOf(target);
@@ -1265,6 +1328,15 @@ function advanceOf(step: OnboardingStep): OnboardingStep['advanceOn'] {
   return step.advanceOn ?? (step.requireAction === true ? 'click' : undefined);
 }
 
+/** The step goes on by a press only because it requires the action without `advanceOn`: a press on its target, not on its areas. */
+const pressOnTargetOnly = (step: OnboardingStep) => step.advanceOn === undefined && step.requireAction === true;
+
+/**
+ * Told when a tour finds its step's target after it stopped waiting for it, so the step is on its
+ * target after all. The checklist provides it to learn that a task's show found its target late.
+ */
+export const OnboardingTargetFound = createContext<(() => void) | null>(null);
+
 /** The step's target, when it is on the page and shown. */
 function shownTarget(step: OnboardingStep, document: Document, options: ResolveOptions): Element | null {
   const element = resolveTarget(step.target, document, options);
@@ -1645,6 +1717,36 @@ export function Onboarding({
   const press = useRef<Press | null>(null);
   /** The tour is showing as of the last commit: an unmount then returns focus. */
   const shown = useRef(false);
+  /** The checklist's ear for a target found late (`OnboardingTargetFound`). */
+  const onFoundLate = useContext(OnboardingTargetFound);
+  const foundReport = useRef(onFoundLate);
+  foundReport.current = onFoundLate;
+  /** A step change or a wait during a press or a drag left focus where it was: decided again once it ends, with the previous step's target. */
+  const focusLater = useRef<{ readonly previous: Element | null } | null>(null);
+
+  /**
+   * Focus moves into the pill when it was lost, sits on a pill button that went away or turned off,
+   * or stayed on the previous step's target (`previous`). Never during a press or a drag: focus stays
+   * with what the person is moving, and the decision waits for them to let go.
+   */
+  const refocus = (previous: Element | null) => {
+    const element = root.current;
+    const dialog = pill.current;
+    const s = stage.current;
+    if (!element || !dialog || !s?.active) return;
+    if (s.dragging) {
+      focusLater.current = { previous: focusLater.current?.previous ?? previous };
+      return;
+    }
+    focusLater.current = null;
+    const document = element.ownerDocument;
+    const active = document.activeElement;
+    const stale = active !== null && dialog.contains(active) && active !== dialog && !canFocus(active);
+    const behind = active !== null && previous !== null && previous.contains(active) && target.current?.contains(active) !== true;
+    if (focusLost(document) || stale || behind) dialog.focus({ preventScroll: true });
+  };
+  const refocusNow = useRef(refocus);
+  refocusNow.current = refocus;
 
   // The layer's lifetime: attach the stage, lift the layer into the top layer, follow reduced motion live.
   useLayoutEffect(() => {
@@ -1666,6 +1768,19 @@ export function Onboarding({
         // The listeners of `advanceOn` move to the elements the stage follows now.
         if (target.current !== null && s.element !== null) target.current = s.element;
         relink();
+      },
+      onFound: (element) => {
+        // The step shown without its target (in the centre) is on it now, as a waiting step that gets
+        // its target: `advanceOn` listens there, Tab reaches it, a step with `requireAction` loses Next.
+        target.current = element;
+        gate.current = null;
+        setMissing(false);
+        relink();
+        foundReport.current?.();
+      },
+      onRelease: () => {
+        const later = focusLater.current;
+        if (later) refocusNow.current(later.previous);
       },
     });
     const refresh = () => s.setStill(prefersStill(element, latest.current.reducedMotion));
@@ -1763,6 +1878,7 @@ export function Onboarding({
         back.focus();
       }
       target.current = null;
+      focusLater.current = null;
       s.close(kind, origin.current, () => {
         setExiting(false);
         // An uncontrolled tour starts over next time.
@@ -1812,12 +1928,10 @@ export function Onboarding({
       if (waiting) s.hold(placement, changed);
       else s.show(resolved, placement, changed);
       // Focus stays on the pressed button; it moves into the pill when it was lost, sits on a button
-      // that went away or turned off, or stayed on the previous step's target.
-      const active = document.activeElement;
-      const stale = active !== null && pill.current?.contains(active) === true && active !== pill.current && !canFocus(active);
-      const behind = active !== null && previous !== null && previous.contains(active) && resolved?.contains(active) !== true;
-      // Not in the middle of a drag: focus stays with what the person is moving.
-      if ((focusLost(document) || stale || behind) && !s.dragging) pill.current?.focus({ preventScroll: true });
+      // that went away or turned off, or stayed on the previous step's target — once any press or
+      // drag is over.
+      focusLater.current = null;
+      refocus(previous);
     }
     shownIndex.current = index;
     shownId.current = current.id;
@@ -1914,14 +2028,11 @@ export function Onboarding({
     // `waitingKey` is `waiting` as a string.
   }, [waitingKey]);
 
-  // Next turns off while the step waits: focus on it moves into the pill, as from Back on the first step.
+  // Next turns off while the step waits, and goes away when a step that requires the action finds its
+  // target late: focus on it moves into the pill, as from Back on the first step.
   useLayoutEffect(() => {
-    const element = root.current;
-    const dialog = pill.current;
-    if (!pending || !element || !dialog || stage.current?.dragging) return;
-    const active = element.ownerDocument.activeElement;
-    if (focusLost(element.ownerDocument) || (active !== null && active !== dialog && dialog.contains(active) && !canFocus(active))) dialog.focus({ preventScroll: true });
-  }, [pending]);
+    if (pending || waits) refocus(null);
+  }, [pending, waits]);
 
   // Presses on the page, so a tour opened by a button the browser did not focus can still return there.
   useEffect(() => {
@@ -1944,14 +2055,40 @@ export function Onboarding({
     const view = document.defaultView;
     const outside = (event: Event) => !s.owns(event.target);
     const onPointerDown = (event: PointerEvent) => {
+      s.noNativeDrag();
       if (outside(event) && (event.button === 0 || event.pointerType !== 'mouse')) s.pointerDown(event.clientX, event.clientY);
     };
-    const onPointerMove = (event: PointerEvent) => s.pointerMove(event.clientX, event.clientY);
-    const onPointerUp = () => s.pointerUp();
-    const onDragStart = (event: DragEvent) => {
-      if (outside(event)) s.nativeDragChange(true);
+    const onPointerMove = (event: PointerEvent) => s.pointerMove(event.clientX, event.clientY, event.buttons);
+    // A `pointercancel` is what the browser sends as an HTML drag starts: that drag goes on.
+    const onPointerUp = (event: Event) => {
+      if (event.type === 'pointerup') s.noNativeDrag();
+      s.pointerUp();
     };
-    const onDragEnd = () => s.nativeDragChange(false);
+    // A `dragstart` is a drag only if the page lets it through: one an app cancels (a swipe that owns
+    // its pointer, an image kept from being dragged) gets no `dragend`. It is decided once the event
+    // has been everywhere — on the window, or a task later for one whose propagation was stopped.
+    let starting: DragEvent | null = null;
+    let startTimer: ReturnType<typeof setTimeout> | undefined;
+    const decideDrag = () => {
+      clearTimeout(startTimer);
+      const event = starting;
+      starting = null;
+      if (event && !event.defaultPrevented) s.nativeDragChange(true);
+    };
+    const onDragStart = (event: DragEvent) => {
+      if (!outside(event)) return;
+      starting = event;
+      clearTimeout(startTimer);
+      startTimer = setTimeout(decideDrag, 0);
+    };
+    const onDragStarted = (event: Event) => {
+      if (event === starting) decideDrag();
+    };
+    const onDragEnd = () => {
+      starting = null;
+      clearTimeout(startTimer);
+      s.nativeDragChange(false);
+    };
     const onNudge = (event: Event) => {
       if (outside(event)) s.nudge();
     };
@@ -1961,6 +2098,7 @@ export function Onboarding({
     document.addEventListener('pointerup', onPointerUp, capture);
     document.addEventListener('pointercancel', onPointerUp, capture);
     document.addEventListener('dragstart', onDragStart, capture);
+    view?.addEventListener('dragstart', onDragStarted, { passive: true });
     document.addEventListener('dragend', onDragEnd, capture);
     document.addEventListener('drop', onDragEnd, capture);
     document.addEventListener('keydown', onNudge, capture);
@@ -1973,7 +2111,9 @@ export function Onboarding({
       document.removeEventListener('pointermove', onPointerMove, capture);
       document.removeEventListener('pointerup', onPointerUp, capture);
       document.removeEventListener('pointercancel', onPointerUp, capture);
+      clearTimeout(startTimer);
       document.removeEventListener('dragstart', onDragStart, capture);
+      view?.removeEventListener('dragstart', onDragStarted);
       document.removeEventListener('dragend', onDragEnd, capture);
       document.removeEventListener('drop', onDragEnd, capture);
       document.removeEventListener('keydown', onNudge, capture);
@@ -2084,9 +2224,10 @@ export function Onboarding({
     element.animate({ opacity: [opacity, 1] }, { duration: (PULSE.settle * (1 - opacity)) / (1 - PULSE.low), easing: 'ease-out' });
   }, [pending]);
 
-  // A step with `advanceOn` (or `requireAction`, which goes on by a press without one): a press on its
-  // target or one of its areas, or its `advanceOn` event there that `when` lets through, goes on —
-  // next to Next, unless the step requires the action (the page's own handlers run as usual). Listens
+  // A step with `advanceOn`: a press on its target or one of its areas, or its `advanceOn` event there
+  // that `when` lets through, goes on — next to Next, unless the step requires the action (the page's
+  // own handlers run as usual). A step with `requireAction` and no `advanceOn` goes on by a press on
+  // its target alone: the areas are where things are dropped, not what the step asks for. Listens
   // once the target is there: a step still waiting for it has none yet; the listeners move when the
   // page replaces the target or an area appears. `when` is read when the event comes, so a new
   // function on every render does not re-attach the listener. The tour moves on once the event has
@@ -2096,10 +2237,11 @@ export function Onboarding({
   const advance = step ? advanceOf(step) : undefined;
   const advanceEvent = advance === undefined ? undefined : advance === 'click' ? 'click' : advance.event;
   const waitsKey = advance !== undefined && (step?.target === undefined || !missing) ? stepKey : undefined;
+  const targetOnly = step !== undefined && pressOnTargetOnly(step);
   const when = useRef(advance);
   when.current = advance;
   useEffect(() => {
-    const elements = [...new Set([target.current, ...(stage.current?.areas ?? [])])].filter((element): element is Element => element !== null);
+    const elements = [...new Set([target.current, ...(targetOnly ? [] : (stage.current?.areas ?? []))])].filter((element): element is Element => element !== null);
     if (!showing || pending || waitsKey === undefined || advanceEvent === undefined || elements.length === 0) return;
     const onEvent = (event: Event) => {
       const rule = when.current;
@@ -2132,7 +2274,7 @@ export function Onboarding({
     };
     // A placement or overlay change resolves the target again (the step effect above), and `links`
     // counts the stage following another target or set of areas: the listeners move to them.
-  }, [showing, pending, waitsKey, advanceEvent, placement, overlay, links]);
+  }, [showing, pending, waitsKey, advanceEvent, targetOnly, placement, overlay, links]);
 
   // Keys while the tour is open: → ← Esc, and Tab round the pill and the target.
   useEffect(() => {

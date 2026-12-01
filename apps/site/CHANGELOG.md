@@ -253,6 +253,8 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   `waitsForPerson` is true only for such steps. In the checklist a task with a target is still marked
   only by acting on it — `requireAction` is `true` there unless the step says `requireAction: false`,
   which gives its show a Done that marks the task too.
+- If you copied the component earlier: a step with only `advanceOn` now also has Next and →. To keep
+  such a step strict as before — no Next, → does nothing — add `requireAction: true` to it.
 - A step's `target` can also be `{ id }` (found by `getElementById`, no escaping), `{ testId }`
   (found by `data-testid`, or the attribute the new `testIdAttribute` prop of `Onboarding` and
   `OnboardingChecklist` names, such as `data-cy`; the value is escaped) or an element itself;
