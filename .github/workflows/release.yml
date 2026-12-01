@@ -102,6 +102,12 @@ jobs:
         with:
           name: package
           path: package
+      # A re-run of a release whose publish went through but whose GitHub Release failed finds the
+      # version on the registry: with the same shasum and integrity as this archive the publish is
+      # skipped and the job goes on to the Release; a different archive under that version, or a
+      # registry that cannot be read, fails here.
+      - id: registry
+        run: node scripts/release-registry.mjs "./package/$TARBALL" >> "$GITHUB_OUTPUT"
       # The archive that passed the checks above is the one published, byte for byte. The leading ./
       # keeps npm from reading `package/<file>` as a GitHub `owner/repo` shorthand.
       #
@@ -113,7 +119,8 @@ jobs:
       # --provenance works with a token as well. After the bootstrap the package gets its trusted
       # publisher, the secret and the token are deleted and the package disallows tokens, so this
       # line resolves to an empty value and OIDC is the only way in.
-      - run: npm publish "./package/$TARBALL" --access public --tag "$DIST_TAG" --provenance --ignore-scripts
+      - if: steps.registry.outputs.published != 'true'
+        run: npm publish "./package/$TARBALL" --access public --tag "$DIST_TAG" --provenance --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       # Only a stable toast-v… release takes the repository's Latest mark; agent-v… releases (an
