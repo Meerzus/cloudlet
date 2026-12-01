@@ -3,29 +3,23 @@ title: toasterAgent
 description: The Toaster's adapter for the agent bridge, @cloudlet/toast/agent — its records, verbs, permissions, refusals and the changes it reports.
 ---
 
-`toasterAgent` connects a Toaster controller to [`@cloudlet/agent`](/docs/agents/api/agent). It lives in the package as the subpath `@cloudlet/toast/agent`, from `1.4.0`; the main entry never loads it. Like the bridge it is **experimental**: its records may change before the bridge reaches `1.0`. The guide is [Agents](/docs/agents). Given a notification center, the same adapter shows and drives it too: [Notification center](#notification-center).
+`toasterAgent` connects a Toaster controller to [`@cloudlet/agent`](/docs/agents/api/agent). It lives in the package as the subpath `@cloudlet/toast/agent`, from `1.4.0`; the main entry never loads it. Like the bridge it is **experimental**: its records may change before the bridge reaches `1.0`. The guide is [Agents](/docs/agents).
 
 ```ts title="signature"
 import type { CancellationSignal, CloudletController } from '@cloudlet/toast';
-import type { ToasterAgent, ToasterAgentOptions, ToasterCenterAgent } from '@cloudlet/toast/agent';
-import type { NotificationCenterController } from '@cloudlet/toast/center';
+import type { ToasterAgent, ToasterAgentOptions } from '@cloudlet/toast/agent';
 
 declare function toasterAgent<Slot, Signal extends CancellationSignal>(
   controller: Omit<CloudletController<Slot, Signal>, 'track'>,
   options?: ToasterAgentOptions,
 ): ToasterAgent;
-declare function toasterAgent<Slot, Signal extends CancellationSignal>(
-  controller: Omit<CloudletController<Slot, Signal>, 'track'>,
-  options: ToasterAgentOptions & { readonly center: NotificationCenterController<Slot> },
-): ToasterCenterAgent;
 ```
 
 | Name | Type | Description |
 |---|---|---|
 | `controller` | `CloudletController` | A controller of this copy of `@cloudlet/toast`; any other throws a `TypeError`. |
 | `options.name` | `string` | Optional. The component's name and the prefix of its refs, `[a-z][a-z0-9-]*`; default `toaster`. Two controllers on one agent need two names. |
-| `options.center` | `NotificationCenterController` | Optional. The [notification center](/docs/components/notification-center#agent) that `createNotificationCenter` connected to this `controller`; any other center throws a `TypeError`. |
-| returns | `ToasterAgent`, or `ToasterCenterAgent` with `center` | The object to pass to `agent.connect`. |
+| returns | `ToasterAgent` | The object to pass to `agent.connect`. |
 
 The adapter touches no DOM, starts no timers, never takes the host from a `Toaster` and never moves focus. It speaks protocol `1`, so any `@cloudlet/agent` 0.x that understands protocol `1` works with it; the two packages do not depend on each other.
 
@@ -115,115 +109,10 @@ The adapter words these itself; the bridge words the rest from the record's `act
 | Toaster | `island` | The `ref` of the notification the Island shows, or null. |
 | Toaster | `overflow` | The missed count, after it was acknowledged. |
 
-Without `center`, a toast that leaves for a notification center turns `present` false with the reason `center`, by whoever moved it (`system` when its time ran out, whoever opened the center otherwise), and nothing more is said of it.
-
 Two sources follow from the rule rather than from a hand: `action` going back to `idle` because an operation's outcome replaced the content is `system`, and `field:<name>` turning null because the app replaced the form is `app`. A report never holds more than 1000 changes, which is the bridge's limit; a pause or a timer tick changes the snapshot with an empty report.
-
-## Notification center
-
-With `toasterAgent(controller, { center })` the snapshot holds the Toaster's records as above, each toast with its place in the center in `center`; then `CenterEntry`, the center's own record (`toaster:center`); then the groups in the order the center shows them: a `CenterGroupEntry` for each group with a key (`toaster:group:1`), followed by its notifications that have left the Toaster, and a notification without a group on its own. Together they are `ToasterCenterAgentEntry`. A notification keeps one `ref` for its whole life: the toast `toaster:3` that leaves the Toaster is the `CenterNotificationEntry` `toaster:3`. A live toast stands only among the Toaster's notifications; its group lists its `ref`. A group's number stays with its key, even when the key comes back later. Neither the notifications' `data` nor a form's values reach the snapshot. The guide is the center's [Agent](/docs/components/notification-center#agent) section.
-
-### Center records
-
-`CenterPlace`, in the `center` key of a toast's record; null for a toast that does not go to the center:
-
-| Field | Type | Description |
-|---|---|---|
-| `group` | `string \| null` | The `ref` of its group's record; null for a notification that stands alone. |
-| `time` | `string` | When it reached the center, or the `time` given to `add`: ISO 8601 in UTC. |
-| `unseen` | `boolean` | It arrived while the center was closed, since the center was last opened. |
-
-`CenterEntry`:
-
-| Field | Type | Description |
-|---|---|---|
-| `component` | `'center'` | |
-| `actions` | `readonly string[]` | `open` while closed with a mounted panel, `close` while open, `clear` while it holds notifications. |
-| `open` | `boolean` | The center is open: notifications that go to it skip the Toaster. |
-| `mounted` | `boolean` | A `NotificationCenter` panel is mounted for the center. |
-| `count` | `number` | Notifications in the center, live toasts that go to it included. |
-| `unseen` | `number` | Notifications that arrived while the center was closed, since it was last opened. |
-
-`CenterGroupEntry`, only for notifications that share a group key:
-
-| Field | Type | Description |
-|---|---|---|
-| `component` | `'center-group'` | |
-| `actions` | `readonly string[]` | In the open center, `expand` for a collapsed group of two or more and `collapse` for an expanded one; `clear` always. |
-| `label` | `string` | The group key as the app gave it. |
-| `count`, `unseen` | `number` | Its notifications, and those of them that are unseen. |
-| `expanded` | `boolean` | Its stack is expanded; a group of one never is. |
-| `entries` | `readonly string[]` | The `ref` of its notifications, newest first, live toasts included. |
-
-`CenterNotificationEntry`:
-
-| Field | Type | Description |
-|---|---|---|
-| `component` | `'center-notification'` | |
-| `actions` | `readonly string[]` | `dismiss`; `show` with a mounted panel while it is out of view (the center closed or its group collapsed); `press`, `fill`, `submit`, `cancel`, `retry` as on a toast. |
-| `label`, `text`, `kind`, `priority`, `occurrences`, `progress`, `draft`, `operation`, `action` | as in `NotificationEntry` | `action` carries the same marker, field authors and fixed phrases. |
-| `time`, `unseen`, `group` | as in `CenterPlace` | |
-
-### Center verbs and permissions
-
-| Record | Verb | Args | Needs | What it does |
-|---|---|---|---|---|
-| Center | `open` | — | `allow` | Opens the center: every group opens collapsed, and toasts that go to the center leave the Toaster for it. Needs a mounted `NotificationCenter`; refused while the person is using the Toaster. |
-| Center | `close` | — | `allow` | Closes the center; refused while one of its forms holds text the person typed. |
-| Center | `clear` | — | `confirm` | Closes every notification in the center, live toasts that go to it included, for the reason `clear`. |
-| Group | `expand` | — | `allow` | Expands the group's stack in the open center; a group of one does not expand. |
-| Group | `collapse` | — | `allow` | Collapses the stack back to its newest notification. |
-| Group | `clear` | — | `confirm` | Closes every notification of the group, live toasts that go to it included, for the reason `clear`; the group's record leaves the snapshot (`gone`). |
-| Center notification | `dismiss` | — | `allow` | Clears it from the center, as its close button does, whatever action or operation runs (`gone`); refused when the person typed in its form. |
-| Center notification | `show` | — | `allow` | Opens the center and expands its group, without moving focus. Needs a mounted `NotificationCenter`; refused while the person is using the Toaster. |
-| Center notification | `press`, `submit` | — | the marker | As on a toast. |
-| Center notification | `fill`, `cancel`, `retry` | as on a toast | `allow` | As on a toast. |
-
-Each step comes from the source `agent`. A step approved on a toast that leaves for the center before it runs runs there, on the same `ref`. The Toaster's own `clear` closes only its toasts, those that would go to the center included; the notifications in the center stay, and its verb text says so.
-
-**Clearing needs a person.** `clear` on a group or the center is `confirm` whatever the markers of its notifications: your `allow` is asked with `needsPerson: true`. The approval covers the notifications the check saw: when one joined or left before the step runs, the step is stale and nothing is cleared. The verb texts of `dismiss`, `expand` and `clear` tell a model that dismissing notifications one by one does not get around it.
-
-**Needs a person.** A `press`, `submit` or `clear` that nobody approved opens the center for the person, never moving focus: on the notification, with its group expanded, or for the group or the whole center. While they use the Toaster, it opens after the same wait as the Island; the newest request, for the Island or the center, wins. The agent reads `Needs a person: …` with one of:
-
-| Step on | Note |
-|---|---|
-| A notification in the center | `The notification center is open on it.` or `The notification center will open on it once they stop using the Toaster.` |
-| A group | `The notification center is open on the group "Deploys".` or `The notification center will open on the group "Deploys" once they stop using the Toaster.` |
-| The center | `The notification center is open.` or `The notification center will open once they stop using the Toaster.` |
-| No mounted `NotificationCenter` | `No notification center is on screen, so tell them what it does.` for a notification, `… so tell them what to clear.` for a group or the center. |
-
-### Center refusals
-
-Arguments, `fill`, `press`, `submit` and operations refuse as on a toast.
-
-| When | Message |
-|---|---|
-| `open` or `show` without a mounted `NotificationCenter` | `No notification center is on screen: "open" needs one.` |
-| `open` or `show` while the person is using the Toaster | `The person is using the Island. Try again later.` |
-| `close` while a form in the center holds the person's text | `The person is typing in a form in the notification center. Try again later.` |
-| `expand` or `collapse` in the closed center | `The notification center is closed: "expand" needs it open. "show" on one of the group's notifications opens it there.` |
-| `expand` on a group of one | `The group "Deploys" holds one notification, so it does not expand.` |
-| `dismiss` over the person's text | `The person typed in "Reply". Dismissing the notification would lose it.` |
-| `clear` over the person's text | `The person typed in the form of "Deploy failed". Clearing it would lose that.` |
-
-### Center changes
-
-A notification's keys are the same on both of its records, with `component` `notification` on a toast and `center-notification` once it has left. Within one report the center's records come first, then each `place`, then the rest as without a center.
-
-| Record | Key | Values |
-|---|---|---|
-| Center | `open` | Who opened or closed the center. |
-| Group | `expanded` | Who expanded or collapsed the group; opening the center collapses every group as whoever opened it. A group that shrinks to one notification forgets it without a record. |
-| Center notification | `place` | `toaster` to `center`: the toast left the Toaster and kept its `ref`; `system` when its time ran out, whoever opened the center otherwise. |
-| Center notification | `present` | `true` for a notification that arrives straight in the center: from `add` (`app`), from storage (`system`), or while the center is open; `false` when it closes, with the reason. |
-| Center notification | `content`, `action`, `operation`, `field:<name>` | As on a toast. |
-
-The counts, `unseen` and which notifications a group holds give no records: they follow from `present`, `place` and `open`. A panel that mounts or unmounts changes the snapshot with an empty report.
 
 ## ToasterAgent
 
 `ToasterAgent` is the `AgentComponent` the adapter returns: `protocol`, `name`, `snapshot` (the same frozen array until the controller changes, empty after `dispose`), `subscribe`, `check`, `run`, `summon` and `verbs`, the text of each verb above for a model.
-
-`ToasterCenterAgent`, which the adapter returns with `center`, has the same members over `ToasterCenterAgentEntry` records: its snapshot stays the same array until the controller, the center or its panel changes, `run` reads the center again too, `summon` opens the center for a step on the center's records, and `verbs` adds the texts of `center`, `center-group` and `center-notification`.
 
 The subpath also exports the shapes of the bridge's protocol it implements, so that `@cloudlet/toast` needs no dependency on `@cloudlet/agent`, even for types: `AgentEntryShape`, `AgentSignalShape`, `AgentValueShape`, `AgentPermissionShape`, `AgentStepCallShape`, `AgentStepNamesShape`, `AgentStepCheckShape`, `AgentRunContextShape`, `AgentRunOutcomeShape`, `AgentSummonOutcomeShape`, `AgentChangeShape`, `AgentVerbsShape` and `AgentComponentShape`. They match `AgentEntry`, `AgentSignal` and the rest of the [bridge's types](/docs/agents/api/agent#writing-an-adapter) one for one; you never write them yourself.

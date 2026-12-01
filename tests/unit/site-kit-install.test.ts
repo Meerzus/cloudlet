@@ -25,7 +25,7 @@ function filesOf(name: string): string[] {
 
 /** Whether `source` exports `name` as a function, a const or in an `export { … }` list. */
 function exportsName(source: string, name: string): boolean {
-  return new RegExp(`export (?:async )?(?:function|const|class) ${name}\\b|export \\{[^}]*\\b${name}\\b[^}]*\\}`).test(source);
+  return new RegExp(`export (?:async )?(?:function|const|class) ${name}\\b|export (?:type )?\\{[^}]*\\b${name}\\b[^}]*\\}`).test(source);
 }
 
 describe('kit install section', () => {
@@ -73,7 +73,8 @@ describe('kit install section', () => {
           expect(file, `${item}: ${from}`).toBeDefined();
           source = read(file!);
         }
-        for (const name of names) expect(exportsName(source, name), `${item}: ${name} from ${from}`).toBe(true);
+        // `type Name` imports a type: the file exports it in an `export type { … }` list.
+        for (const name of names) expect(exportsName(source, name.replace(/^type /u, '')), `${item}: ${name} from ${from}`).toBe(true);
       }
     }
   });
@@ -83,7 +84,7 @@ describe('kit install section', () => {
     for (const kind of SNIPPET_KINDS) expect(kinds).toContain(`'${kind}'`);
     for (const item of REGISTRY_ITEMS) {
       const body = usageLines(item, SNIPPET_START).join('\n');
-      for (const { names } of INSTALL_SNIPPETS[item].imports) for (const name of names) expect(body, `${item}: ${name}`).toContain(name);
+      for (const { names } of INSTALL_SNIPPETS[item].imports) for (const name of names) expect(body, `${item}: ${name}`).toContain(name.replace(/^type /u, ''));
     }
   });
 
@@ -92,7 +93,7 @@ describe('kit install section', () => {
     expect(snippetCode('toaster', values)).toContain('controller.show({ title: "Say \\"hi\\"", kind: "error" });');
     expect(snippetCode('color-picker', values)).toContain('useState("oklch(70% 0.19 48)")');
     expect(snippetCode('color-palette', values)).toContain('useState(["#000000"])');
-    expect(snippetCode('notification-center', { ...values, note: 'Say "hi"' })).toContain('center.add({ title: "Say \\"hi\\"" });');
+    expect(snippetCode('notification-center', { ...values, note: 'Say "hi"' })).toContain('title: "Say \\"hi\\"", time: Date.now(), read: false }, ...list]);');
     for (const item of REGISTRY_ITEMS) {
       const code = snippetCode(item, SNIPPET_START);
       expect(highlight(code).map((token) => token.text).join('')).toBe(code);

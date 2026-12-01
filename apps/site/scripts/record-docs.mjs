@@ -24,20 +24,18 @@
  * the Format control, the open panel is not clipped); Max, Format and Opacity change the live
  * palette, its array and the code, and a smaller Max drops the last colors; both from the mouse
  * and the keyboard, with Copy, reduced motion and axe.
- * The notification center's page: its sections go Preview, Installation, Usage, Examples, Agent, API
- * Reference; every code block copies, every link into the docs lands, axe is clean, no sideways
- * scroll (375 px on phones, the open center too). Its Preview: the bell is on once the page's center
- * exists, Send a notification, Send a group and From your backend (mouse, Enter, Space) are counted
- * on the bell, the bell opens the panel with the focus on its heading, `aria-expanded` and
- * `aria-controls`, the group's stack expands, Escape closes and the focus is back on the bell, Enter
- * on the bell opens it too; Side and Backdrop change the code and the panel's `data-side` and
- * `data-backdrop`, Copy gives the code; axe with the center closed, open and its group expanded.
- * Its six examples each do what their code says, open the center on what they sent and copy their
- * code; the kept notification survives a reload and its button still works. Leaving the page: on
- * the Toaster's page there is no center and a Run with a description is not kept. Every step on the
- * center waits for its springs to rest, not for a time; the page's storage is emptied before each
- * part (on another page, where no center writes it), so neither parts nor scenarios inherit
- * notifications.
+ * The notification center's page: its sections go Preview, Installation, Usage with a section per
+ * feature, each with its live example, API Reference (no Agent); every code block copies, every link into the docs lands, axe is clean, no
+ * sideways scroll (375 px on phones, the open center too). Its Preview keeps its own list: Send a
+ * notification, Send a group and Load from the server (mouse, Enter, Space) are counted as unread
+ * on the bell and never reach the page's Toaster, the bell opens the panel with the focus on its
+ * heading, `aria-expanded` and `aria-controls`, and marks what it shows read; the group's stack
+ * expands, a card's clear button takes it out of the list, Escape closes and the focus is back on
+ * the bell, Enter on the bell opens it too; Side and Backdrop change the code and the panel's
+ * `data-side` and `data-backdrop`, Copy gives the code; axe with the center closed, open and its
+ * group expanded. Its six examples (REST, WebSocket, groups, own cards, read state, controlled
+ * open) each do what their code says on their own bell and panel and copy their code. Every step
+ * on the center waits for its springs to rest, not for a time.
  * Styling and the advanced pages (Positioning, SSR, CSP, Accessibility) pass axe, the page never scrolls sideways, and every table wider
  * than the column scrolls inside itself. Style editor: the stage frame shows a
  * pinned pill and an open Island that stays open while the controls are pressed, the radius control
@@ -53,7 +51,7 @@
  * button, ⌘K / Ctrl K and `/` (not on the landings, `/` stays a character in the
  * field), a word from Accessibility finds the page and Enter opens it, arrows move, there is an
  * empty and a no-result state, Escape closes and gives the focus back, axe is clean with it open;
- * the drawer opens and closes from the keyboard; "notification center", `createNotificationCenter` and
+ * the drawer opens and closes from the keyboard; "notification center", `NotificationItem` and
  * `useNotificationCenter` find the center's page; `/llms.txt`, `/llms-full.txt`, the `.md` of a page
  * and the registry items (the center's too) are served, and the lists for agents, the sitemap and
  * the search index know the component pages. Agents: the demo runs, waits at the press that needs a person, goes on once
@@ -669,34 +667,33 @@ async function colorPage(page, base, name, phone, still, failures) {
   return result;
 }
 
-/** The notification center's page, the key its center keeps the page's notifications under, its sections and its live examples. */
+/** The notification center's page, its sections and its live examples. */
 const CENTER_PAGE = '/docs/components/notification-center';
-const CENTER_KEY = 'cloudlet-docs:notifications';
-const CENTER_SECTIONS = ['preview', 'installation', 'usage', 'examples', 'agent', 'api-reference'];
-const CENTER_EXAMPLES = ['connect', 'groups', 'backend', 'keep', 'form', 'button'].map((name) => `notification-center/${name}`);
+/** Usage runs through the features, each with its live example right under its description. */
+const CENTER_SECTIONS = ['preview', 'installation', 'usage', 'from-a-rest-api', 'from-a-websocket', 'groups', 'read-state-and-badge', 'custom-cards', 'controlled-open', 'api-reference'];
+const CENTER_EXAMPLES = ['rest', 'socket', 'groups', 'read', 'render', 'controlled'].map((name) => `notification-center/${name}`);
 /** The open panel: a closed one is removed once its spring settles, a closing one is `aria-hidden`. */
 const OPEN_CENTER = '[data-cloudlet-center]:not([aria-hidden="true"])';
 const PREVIEW_BELL = '.docs-center-preview [data-slot="notification-center-button"]';
+/** How long the Preview's simulated server takes (SERVER_DELAY_MS), with room to render. */
+const CENTER_SERVER_WAIT = 900;
 
-/** The code the center's Preview shows: `<NotificationCenter />` with the props off their defaults. */
-const centerCode = (side, backdrop) => `<NotificationCenter center={center}${side === 'right' ? '' : ` side="${side}"`}${backdrop === 'blur' ? '' : ` backdrop="${backdrop}"`} />`;
+/** The code the center's Preview shows: `<NotificationCenter />` over its list, with the props off their defaults. */
+const centerCode = (side, backdrop) => {
+  const props = ['center={center}', 'notifications={notifications}', 'onDismiss={dismiss}', 'onClear={clear}', 'onRead={markRead}'];
+  if (side !== 'right') props.push(`side="${side}"`);
+  if (backdrop !== 'blur') props.push(`backdrop="${backdrop}"`);
+  return `<NotificationCenter\n${props.map((prop) => `  ${prop}\n`).join('')}/>`;
+};
 
 /**
- * The center's page with nothing kept: its storage is emptied on another page of the docs, where no
- * center reads or writes it, so no step and no scenario inherits another's notifications. Resolves
- * once the Preview's bell is on (the page's controller and center exist).
+ * The center's page, freshly loaded: every Preview and example starts with its own list, which
+ * lives in the page's memory only. Resolves once the Preview's bell is there and the page hydrated.
  */
 async function freshCenterPage(page, base, hash = '') {
-  await page.goto(`${base}/docs/installation`);
-  await page.evaluate((key) => localStorage.removeItem(key), CENTER_KEY);
   await page.goto(`${base}${CENTER_PAGE}${hash}`);
-  await centerReady(page);
-}
-
-/** The Preview's bell is enabled: the client created the page's center (after a load or a reload). */
-async function centerReady(page) {
-  await page.waitForFunction((selector) => document.querySelector(selector)?.disabled === false, PREVIEW_BELL, { timeout: 10000 }).catch(() => {});
-  await wait(page, 300);
+  await page.locator(PREVIEW_BELL).waitFor({ timeout: 10000 }).catch(() => {});
+  await wait(page, 600);
 }
 
 /** The open panel, if any: id, side, backdrop, the titles of its cards, its groups and where the focus is. */
@@ -778,14 +775,15 @@ async function bellState(bell) {
 }
 
 /**
- * Preview of the notification center: the bell is on once the page's center exists; Send a
- * notification (mouse), Send a group (Enter) and From your backend (Space) reach the center and the
- * bell counts them; the bell opens the panel over the page with the focus on its heading,
- * `aria-expanded` and `aria-controls` naming the panel; the group's stack opens into three; Escape
- * closes and gives the focus back to the bell, whose count is gone; Enter on the bell opens it too;
- * Side and Backdrop change the code and the panel's `data-side` and `data-backdrop`, from the
- * mouse and the arrows; Copy gives the code; axe with the center closed, open and its group
- * expanded; no sideways scroll.
+ * Preview of the notification center over its own list: Send a notification (mouse), Send a group
+ * (Enter) and Load from the server (Space) change the list, and the bell counts the unread ones;
+ * nothing goes to the page's Toaster. The bell opens the panel over the page with the focus on its
+ * heading, `aria-expanded` and `aria-controls` naming the panel, and the unread ones are marked read
+ * (the badge goes); the group's stack opens into three; a card's clear button takes it out of the
+ * list; Escape closes and gives the focus back to the bell; Enter on the bell opens it too; Side
+ * and Backdrop change the code and the panel's `data-side` and `data-backdrop`, from the mouse and
+ * the arrows; Copy gives the code; axe with the center closed, open and its group expanded; no
+ * sideways scroll.
  */
 async function centerPreview(page, base, still, failures) {
   const fail = (step, value) => failures.push(`center preview ${step}: ${JSON.stringify(value)}`);
@@ -804,25 +802,26 @@ async function centerPreview(page, base, still, failures) {
   await still('center-preview');
   result.axe.closed = await axe(page);
 
-  // The mouse sends a toast; the keyboard sends a group (Enter) and one from the backend (Space).
+  // The mouse adds one; the keyboard adds a group (Enter) and a page from the server (Space).
   await press(figure.locator('[data-preview="one"]'));
-  await wait(page, 500);
+  await wait(page, 300);
   result.one = { bell: await bellState(bell), toasts: await pageToasts(page) };
-  if (result.one.bell.label !== 'Notifications, 1 new' || !result.one.toasts.includes('Rain on the way')) fail('send a notification', result.one);
+  if (result.one.bell.label !== 'Notifications, 1 unread' || result.one.toasts.length !== 0) fail('send a notification', result.one);
   await figure.locator('[data-preview="group"]').focus();
   await page.keyboard.press('Enter');
   await wait(page, 300);
-  await figure.locator('[data-preview="backend"]').focus();
+  await figure.locator('[data-preview="server"]').focus();
   await page.keyboard.press('Space');
-  await wait(page, 300);
+  await wait(page, CENTER_SERVER_WAIT);
   result.keyboard = await bellState(bell);
-  if (result.keyboard.label !== 'Notifications, 5 new') fail('send from the keyboard', result.keyboard);
+  if (result.keyboard.label !== 'Notifications, 4 unread') fail('add from the keyboard', result.keyboard);
 
-  // The bell opens the center: everything sent is there, the group as one stack.
+  // The bell opens the center: everything added is there, the group as one stack, and seen is read.
   await press(bell);
   result.open = { ...(await centerOpened(page)), bell: await bellState(bell) };
-  const sent = ['Rain on the way', 'Storm warning lifted', 'sunrise.jpg is in the cloud', 'cumulus.jpg is in the cloud', 'rainbow.jpg is in the cloud'];
-  if (result.open.side !== 'right' || result.open.backdrop !== 'blur' || result.open.focus !== 'heading' || result.open.bell.expanded !== 'true' || result.open.bell.controls !== result.open.id || sent.some((title) => !result.open.titles?.includes(title))) fail('open', result.open);
+  const added = ['Rain on the way', 'Storm warning lifted', 'Weekly outlook', 'sunrise.jpg is in the cloud'];
+  if (result.open.side !== 'right' || result.open.backdrop !== 'blur' || result.open.focus !== 'heading' || result.open.bell.expanded !== 'true' || result.open.bell.controls !== result.open.id || added.some((title) => !result.open.titles?.includes(title))) fail('open', result.open);
+  if (result.open.bell.label !== 'Notifications') fail('read on opening', result.open.bell);
   if (result.open.groups?.length !== 1 || result.open.groups[0].name !== 'Summer skies, 3 notifications' || result.open.groups[0].expanded !== 'false') fail('stack', result.open.groups);
   await still('center-open');
   result.axe.open = await axe(page);
@@ -836,7 +835,15 @@ async function centerPreview(page, base, still, failures) {
   await still('center-group');
   result.axe.group = await axe(page);
 
-  // Escape closes; the focus is back on the bell and the count is gone.
+  // A card's clear button asks the Preview to take it out of its list.
+  const card = page.locator(`${OPEN_CENTER} .cloudlet-center-list > .cloudlet-card`).filter({ hasText: 'Weekly outlook' });
+  await card.hover();
+  await card.locator('[data-cloudlet-control="clear"]').click();
+  await centerRest(page);
+  result.cleared = await centerState(page);
+  if (result.cleared?.titles.includes('Weekly outlook')) fail('clear a card', result.cleared);
+
+  // Escape closes; the focus is back on the bell.
   await page.keyboard.press('Escape');
   result.closed = { panels: await centerClosed(page), bell: await bellState(bell) };
   if (result.closed.panels !== 0 || !result.closed.bell.focused || result.closed.bell.expanded !== 'false' || result.closed.bell.label !== 'Notifications') fail('Escape', result.closed);
@@ -886,18 +893,17 @@ async function centerPreview(page, base, still, failures) {
 }
 
 /**
- * The live examples of the center's page, each on the page's own center (the last on a center of
- * its own): a press does what its code says, the center opens on what it sent, Escape closes it;
- * Show code unfolds the file and Copy gives it. The example that keeps notifications: after a
- * reload its entry and its Track button are back, and Track still shows its toast.
+ * The live examples of the center's page, each over its own list with its own bell and panel: a
+ * press does what its code says, its bell opens the center on its list, Escape closes it; Show code
+ * unfolds the file and Copy gives it.
  */
 async function centerExamples(page, base, still, failures) {
-  await freshCenterPage(page, base, '#examples');
+  await freshCenterPage(page, base, '#from-a-rest-api');
   const result = [];
   const button = (figure, name) => figure.locator('.docs-demo-stage').getByRole('button', { name, exact: true });
-  // "Open the center" of an example; its panel is the page's.
+  const bellOf = (figure) => figure.locator('.docs-demo-stage [data-slot="notification-center-button"]');
   const openFrom = async (figure) => {
-    await button(figure, 'Open the center').click();
+    await bellOf(figure).click();
     return centerOpened(page);
   };
   const close = async () => {
@@ -915,79 +921,51 @@ async function centerExamples(page, base, still, failures) {
       continue;
     }
     await figure.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-    if (short === 'connect') {
-      await button(figure, 'Upload a photo').click();
-      await wait(page, 500);
-      entry.toasts = await pageToasts(page);
+    if (short === 'rest') {
+      // The list loaded with the page; Load again fetches it once more.
+      await button(figure, 'Load again').waitFor({ timeout: 5000 }).catch(() => {});
+      entry.bell = await bellState(bellOf(figure));
       entry.open = await openFrom(figure);
-      if (!entry.toasts.includes('sunset.jpg is in the cloud') || !entry.open?.titles.includes('sunset.jpg is in the cloud')) fail('toast into the center', entry);
+      if (entry.bell.label !== 'Notifications, 1 unread' || entry.open?.titles.join() !== 'Rain on the way,Storm warning lifted,Weekly outlook') fail('loaded', entry);
+    } else if (short === 'socket') {
+      await button(figure, 'Connect').click();
+      await wait(page, 4500);
+      entry.bell = await bellState(bellOf(figure));
+      await button(figure, 'Disconnect').click();
+      entry.open = await openFrom(figure);
+      if (!/^Notifications, [2-9] unread$/u.test(entry.bell.label ?? '') || (entry.open?.titles.length ?? 0) < 2) fail('messages', entry);
     } else if (short === 'groups') {
-      await button(figure, 'Spot three clouds').click();
-      await wait(page, 500);
       entry.open = await openFrom(figure);
-      if (!entry.open?.groups.some((group) => group.name === 'Sky journal, 3 notifications' && group.expanded === 'false')) fail('stack', entry.open);
-    } else if (short === 'backend') {
-      const output = () => figure.locator('output').textContent();
-      await button(figure, 'Load from the server').click();
-      await wait(page, 300);
-      entry.first = await output();
-      await button(figure, 'Load from the server').focus();
-      await page.keyboard.press('Enter');
-      await wait(page, 300);
-      entry.again = await output();
-      entry.toasts = await pageToasts(page);
+      const names = entry.open?.groups.map((group) => group.name) ?? [];
+      if (!names.includes('Deploys, 3 notifications') || !names.includes('Mail, 2 notifications')) fail('stacks', entry.open);
+      await still('center-example-groups');
+    } else if (short === 'render') {
       entry.open = await openFrom(figure);
-      if (entry.first !== 'Added 2, no toast' || entry.again !== 'Already in the center: id-conflict' || entry.toasts.includes('Wind picked up') || !entry.open?.titles.includes('Wind picked up') || !entry.open?.titles.includes('Fog lifted over the harbour')) fail('add', entry);
-    } else if (short === 'keep') {
-      await button(figure, 'Order a cloud').click();
-      await wait(page, 500);
+      entry.avatar = await page.locator(`${OPEN_CENTER} .cloudlet-card .rounded-full`).first().textContent().catch(() => null);
+      await page.locator(OPEN_CENTER).getByRole('button', { name: 'Reply', exact: true }).click();
+      entry.closedByAction = await centerClosed(page);
+      entry.status = await figure.locator('[aria-live="polite"]').textContent();
+      if (entry.open?.titles.join() !== 'Anna,Oleg' || entry.avatar !== 'A' || entry.closedByAction !== 0 || entry.status !== 'Replying to Anna') fail('own cards', entry);
+      await still('center-example-render');
+    } else if (short === 'read') {
+      entry.before = await bellState(bellOf(figure));
       entry.open = await openFrom(figure);
-      await close();
-      // A reload: the entry comes back from storage with its button, which still runs its command.
-      await page.reload();
-      await centerReady(page);
-      await page.locator(PREVIEW_BELL).click();
-      entry.reloaded = await centerOpened(page);
-      const track = page.locator(OPEN_CENTER).getByRole('button', { name: 'Track', exact: true });
-      entry.track = await track.count();
-      if (entry.track === 1) await track.click();
-      await wait(page, 500);
-      entry.toasts = await pageToasts(page);
-      await still('center-keep-reloaded');
-      if (!entry.open?.titles.includes('A cloud is on its way') || !entry.reloaded?.titles.includes('A cloud is on its way') || entry.track !== 1 || !entry.toasts.includes('Your cloud is over the hills')) fail('kept across a reload', entry);
-      await close();
-      await figure.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-    } else if (short === 'form') {
-      await button(figure, 'Ask a cloud').click();
-      await wait(page, 500);
-      entry.toasts = await pageToasts(page);
-      entry.open = await openFrom(figure);
-      // The question moved into the center with its field; the answer joins it at once.
-      const field = page.locator(OPEN_CENTER).getByRole('textbox', { name: 'Where to' });
-      entry.field = await field.count();
-      if (entry.field === 1) {
-        await field.fill('the sea');
-        await page.locator(OPEN_CENTER).getByRole('button', { name: 'Send', exact: true }).click();
-        await page.waitForFunction((selector) => document.querySelector(selector)?.textContent?.includes('Drifting to the sea'), OPEN_CENTER, { timeout: 3000 }).catch(() => {});
-      }
-      entry.answered = await centerState(page);
-      if (!entry.toasts.includes('A cloud asks where to drift') || !entry.open?.titles.includes('A cloud asks where to drift') || entry.field !== 1 || !entry.answered?.titles.includes('Drifting to the sea')) fail('form', entry);
-      await still('center-form');
-    } else if (short === 'button') {
-      const inbox = figure.locator('.docs-demo-stage button[aria-haspopup="dialog"]');
-      await button(figure, 'Send to the inbox').click();
-      await wait(page, 300);
-      entry.inbox = await bellState(inbox);
-      await inbox.click();
+      entry.after = await bellState(bellOf(figure));
+      if (entry.before.label !== 'Notifications, 2 unread' || entry.after.label !== 'Notifications') fail('read', entry);
+    } else if (short === 'controlled') {
+      await button(figure, 'Show the alert').click();
       entry.open = await centerOpened(page);
-      if (entry.inbox.label !== 'Inbox, 1 new' || entry.open?.focus !== 'heading' || entry.open?.titles.join() !== 'A cloud passed overhead') fail('own button', entry);
+      await page.locator(OPEN_CENTER).getByRole('button', { name: 'Done', exact: true }).click();
+      entry.closedByAction = await centerClosed(page);
+      entry.status = await figure.locator('[aria-live="polite"]').textContent();
+      if (entry.open?.titles.join() !== 'Frost tonight' || entry.closedByAction !== 0 || entry.status !== 'Closed') fail('controlled', entry);
     }
-    entry.closed = await close();
-    if (short === 'button') {
-      entry.back = await bellState(figure.locator('.docs-demo-stage button[aria-haspopup="dialog"]'));
-      if (!entry.back.focused || entry.back.label !== 'Inbox') fail('focus back', entry.back);
+    if (short !== 'render' && short !== 'controlled') {
+      entry.closed = await close();
+      entry.back = await bellState(bellOf(figure));
+      if (entry.closed !== 0) fail('Escape', entry.closed);
+      if (!entry.back.focused) fail('focus back', entry.back);
     }
-    if (entry.closed !== 0) fail('Escape', entry.closed);
     // Long code starts folded: Show code unfolds it; Copy gives the whole file either way.
     const fold = figure.locator('.docs-demo-fold');
     if ((await fold.count()) > 0) {
@@ -1004,10 +982,10 @@ async function centerExamples(page, base, still, failures) {
 
 /**
  * The center's page as a whole: its sections are in the table of contents in the order Preview,
- * Installation, Usage, Examples, Agent, API Reference; its examples are the six; every code
- * block copies; every link into the docs lands on a page and a heading; axe; no sideways scroll, at
- * 375 px on phones too. Then leaving it: on the Toaster's page (a client-side link) there is no
- * center, a Run with a description leaves by its timer, and the page's storage is untouched.
+ * Installation, Usage, then each feature with its example (REST, WebSocket, groups, read state,
+ * custom cards, controlled open), API Reference; its examples are the six, in that order; every code block
+ * copies; every link into the docs lands on a page and a heading; axe; no sideways scroll, at 375
+ * px on phones too, with the open center as well.
  */
 async function centerPage(page, base, phone, still, failures) {
   const fail = (step, value) => failures.push(`center page ${step}: ${JSON.stringify(value)}`);
@@ -1016,7 +994,7 @@ async function centerPage(page, base, phone, still, failures) {
   result.h1 = (await page.locator('article h1').textContent())?.trim();
   result.toc = await page.locator(phone ? '.docs-toc-mobile .docs-toc-item' : '.docs-toc .docs-toc-item').evaluateAll((items) => items.map((item) => item.getAttribute('href')));
   const order = CENTER_SECTIONS.map((entry) => result.toc.indexOf(`#${entry}`));
-  if (result.h1 !== 'Notification center' || order.includes(-1) || order.some((place, index) => index > 0 && place < order[index - 1])) fail('sections', { h1: result.h1, toc: result.toc });
+  if (result.h1 !== 'Notification center' || order.includes(-1) || order.some((place, index) => index > 0 && place < order[index - 1]) || result.toc.includes('#agent')) fail('sections', { h1: result.h1, toc: result.toc });
   result.examples = await page.locator('[data-example]').evaluateAll((figures) => figures.map((figure) => figure.getAttribute('data-example')));
   if (result.examples.join() !== CENTER_EXAMPLES.join()) fail('examples', result.examples);
   result.blocks = [];
@@ -1051,33 +1029,6 @@ async function centerPage(page, base, phone, still, failures) {
   }
   await page.evaluate(() => window.scrollTo(0, 0));
   result.axe = await axe(page);
-
-  // Leaving the page: a notification sent here is kept; on the Toaster's page nothing reaches the center.
-  await page.locator('[data-preview="backend"]').evaluate((element) => element.scrollIntoView({ block: 'center' }));
-  await page.locator('[data-preview="backend"]').click();
-  await wait(page, 300);
-  const kept = await page.evaluate((key) => localStorage.getItem(key), CENTER_KEY);
-  if (phone) {
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await page.getByRole('button', { name: 'Menu', exact: true }).click();
-    await wait(page, 400);
-    await page.locator('dialog.docs-drawer a[href="/docs/components/toaster"]').click();
-  } else {
-    await page.locator('.docs-sidebar a[href="/docs/components/toaster"]').click();
-  }
-  await page.waitForURL((url) => url.pathname === '/docs/components/toaster', { timeout: 5000 }).catch(() => {});
-  await wait(page, 600);
-  const run = page.locator('.docs-demo:not(.docs-preview) .docs-demo-trigger[data-demo="description"]').first();
-  await run.evaluate((element) => element.scrollIntoView({ block: 'center' }));
-  await run.click();
-  await wait(page, 500);
-  result.left = { path: new URL(page.url()).pathname, toasts: await pageToasts(page), bells: await page.locator('[data-slot="notification-center-button"]').count() };
-  // Info leaves after six seconds; with a center it would go to the center (and its storage) after eight.
-  await page.waitForFunction(() => ![...document.querySelectorAll('.cloudlet-host .cloudlet-title')].some((title) => title.textContent?.trim() === 'Forecast updated'), null, { timeout: 15000 }).catch(() => {});
-  await wait(page, 2500);
-  result.left.after = { toasts: await pageToasts(page), panels: await page.locator('[data-cloudlet-center]').count(), storage: (await page.evaluate((key) => localStorage.getItem(key), CENTER_KEY)) === kept };
-  if (result.left.path !== '/docs/components/toaster' || !result.left.toasts.includes('Forecast updated') || result.left.bells !== 0 || result.left.after.toasts.includes('Forecast updated') || result.left.after.panels !== 0 || !result.left.after.storage || kept === null) fail('leave', result.left);
-  await page.evaluate((key) => localStorage.removeItem(key), CENTER_KEY);
   return result;
 }
 
@@ -1532,7 +1483,7 @@ async function search(page, base, phone, still, failures) {
 
   // The notification center's page by its name and by the names of its exports.
   result.center = {};
-  for (const query of ['notification center', 'createNotificationCenter', 'useNotificationCenter']) {
+  for (const query of ['notification center', 'NotificationItem', 'useNotificationCenter']) {
     await page.locator('article h1').click();
     await page.keyboard.press('/');
     await wait(page, 400);

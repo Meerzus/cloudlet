@@ -77,7 +77,7 @@ export const COMPONENTS: readonly SiteComponent[] = [
   {
     id: 'notification-center',
     name: 'Notification center',
-    description: 'Keeps what the Toaster let go, in a panel behind a bell.',
+    description: 'Your app’s own notifications in a panel behind a bell.',
     // No landing: the Components panel and the footers lead to its docs.
     path: NOTIFICATION_CENTER_DOCS_PATH,
     docs: NOTIFICATION_CENTER_DOCS_PATH,

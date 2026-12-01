@@ -90,18 +90,17 @@ describe('the install section on the kit landing', () => {
     expect(view.active().textContent).toContain('Start tour');
     act(() => view.byLabel('Notification center').click());
     expect(view.byLabel(`Copy command: ${registryUrlCommand('notification-center')}`)).toBeDefined();
-    expect(view.active().textContent).toContain('const center = createNotificationCenter(controller);');
-    expect(view.active().textContent).toContain('<NotificationCenter center={center} />');
+    expect(view.active().textContent).toContain('const center = useNotificationCenter();');
+    expect(view.active().textContent).toContain('<NotificationCenterButton center={center} count={unread} />');
+    expect(view.active().textContent).toContain('<NotificationCenter center={center} notifications={items}');
   });
 
-  it("adds the center's notification on Run and Enter, the bell counts it and opens the snippet's own center, and the page's Toaster is never asked", async () => {
+  it("adds the line's notification to the snippet's own list on Run and Enter, the bell counts it unread and opens the center, and the page's Toaster is never asked", async () => {
     const user = userEvent.setup();
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const view = section();
     const bell = () => view.active().querySelector<HTMLButtonElement>('.notification-center-button');
     const status = () => view.container.querySelector('[role="status"]')!;
-    // Before its segment is chosen there is no center: the bell waits, disabled, and Run with it.
-    expect(view.container.querySelector('.notification-center-button')).toBeDisabled();
     await user.click(view.byLabel('Notification center'));
     expect(bell()).toBeEnabled();
     expect(bell()).toHaveAccessibleName('Notifications');
@@ -109,24 +108,25 @@ describe('the install section on the kit landing', () => {
     expect(run).toBeEnabled();
     const title = view.byLabel(/notification for the center/) as HTMLInputElement;
     fireEvent.change(title, { target: { value: 'Backup done' } });
-    expect(view.active().textContent).toContain('center.add({ title: "" });');
+    expect(view.active().textContent).toContain('setItems((list) => [{ id: crypto.randomUUID(), title: "", time: Date.now(), read: false }, ...list]);');
     await user.click(run);
-    expect(bell()).toHaveAccessibleName('Notifications, 1 new');
-    expect(status()).toHaveTextContent('Added to the notification center, 1 new');
+    expect(bell()).toHaveAccessibleName('Notifications, 1 unread');
+    expect(status()).toHaveTextContent('Added to the notification center, 1 unread');
     fireEvent.keyDown(title, { key: 'Enter' });
-    expect(bell()).toHaveAccessibleName('Notifications, 2 new');
-    // No toast: the line adds straight to the center, which the page's controller never sees.
+    expect(bell()).toHaveAccessibleName('Notifications, 2 unread');
+    // No toast: the line adds to the snippet's own list, which the page's controller never sees.
     expect(page.show).not.toHaveBeenCalled();
     expect(screen.queryByRole('dialog')).toBeNull();
     await user.click(bell()!);
     const dialog = screen.getByRole('dialog', { name: 'Notifications' });
     expect(within(dialog).getAllByText('Backup done')).toHaveLength(2);
     expect(bell()).toHaveAttribute('aria-expanded', 'true');
+    // Seen in the open center: onRead marks them read and the count goes.
     expect(bell()).toHaveAccessibleName('Notifications');
     // Leaving the segment closes its center.
     await user.click(view.byLabel('Toaster'));
     expect(view.container.querySelector('.notification-center-button')).toHaveAttribute('aria-expanded', 'false');
-    // The section's end disposes the snippet's controller with its center.
+    // The section's end takes its center with it.
     view.unmount();
     expect(screen.queryByRole('dialog')).toBeNull();
   });

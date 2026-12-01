@@ -70,11 +70,10 @@ export const INSTALL_SNIPPETS: Readonly<Record<RegistryItem, InstallSnippet>> = 
     ],
   },
   'notification-center': {
-    adds: 'A panel wrapper and a bell you own, and @cloudlet/toast from npm as their dependency.',
+    adds: 'A panel wrapper and a bell you own over your own list of notifications, and @cloudlet/toast from npm as their dependency.',
     imports: [
-      { names: ['createCloudlet'], from: '@cloudlet/toast' },
-      { names: ['createNotificationCenter'], from: '@cloudlet/toast/center' },
-      { names: ['NotificationCenter', 'NotificationCenterButton'], from: '@/components/ui/notification-center' },
+      { names: ['useState'], from: 'react' },
+      { names: ['NotificationCenter', 'NotificationCenterButton', 'useNotificationCenter', 'type NotificationItem'], from: '@/components/ui/notification-center' },
     ],
   },
 };
@@ -118,11 +117,12 @@ export function usageLines(item: RegistryItem, values: SnippetValues): string[] 
       ];
     case 'notification-center':
       return [
-        'const controller = createCloudlet();',
-        'const center = createNotificationCenter(controller);',
-        '<NotificationCenterButton center={center} />',
-        '<NotificationCenter center={center} />',
-        `center.add({ title: ${quoted(values.note)} });`,
+        'const center = useNotificationCenter();',
+        'const [items, setItems] = useState<NotificationItem[]>([]);',
+        'const unread = items.filter((item) => item.read === false).length;',
+        '<NotificationCenterButton center={center} count={unread} />',
+        '<NotificationCenter center={center} notifications={items} onDismiss={(id) => setItems((list) => list.filter((item) => item.id !== id))} onRead={(ids) => setItems((list) => list.map((item) => (ids.includes(item.id) ? { ...item, read: true } : item)))} />',
+        `setItems((list) => [{ id: crypto.randomUUID(), title: ${quoted(values.note)}, time: Date.now(), read: false }, ...list]);`,
       ];
   }
 }
