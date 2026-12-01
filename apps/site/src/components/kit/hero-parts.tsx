@@ -7,8 +7,9 @@ import { usePickerColor } from '@/components/picker/picker-color';
 import { usePageNotifications } from '@/components/site/notifications';
 import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { ColorPickerPanel } from '@/components/ui/color-picker/color-picker';
+import { TOAST_GLYPHS } from '@/lib/toast-glyphs';
 import { useNotedColor } from './kit-color';
-import { sendToast, TOAST_GLYPHS } from './toast-flight';
+import { sendToast } from './toast-flight';
 
 /** A notification the hero's Toaster can send: what its record shows and what lands in the Island. */
 export interface HeroToast {

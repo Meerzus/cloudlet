@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { PLAIN_FADE_MS, PLAIN_LIMIT, type CompareEvent, type CompareTarget, type CompareToast } from '@/lib/compare-scene';
+import { TOAST_GLYPHS } from '@/lib/toast-glyphs';
 
 type Phase = 'in' | 'shown' | 'out';
 
@@ -111,7 +112,7 @@ function PlainIcon({ kind }: { kind: CompareToast['kind'] }) {
   if (kind === 'loading') return <span className="kt-plain-icon kt-plain-spinner" data-kind="loading" />;
   return (
     <span className="kt-plain-icon" data-kind={kind}>
-      <svg viewBox="0 0 16 16">{kind === 'success' ? <path d="M4.5 8.5 7 11l4.5-5.5" /> : <path d="M8 7.25v4M8 4.75v.01" />}</svg>
+      <svg viewBox="0 0 16 16"><path d={TOAST_GLYPHS[kind]} /></svg>
     </span>
   );
 }
