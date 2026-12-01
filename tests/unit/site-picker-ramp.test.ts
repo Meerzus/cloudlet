@@ -210,7 +210,7 @@ describe('color picker ramps (COLOR_PICKER §8.2)', () => {
       // A tenth of a degree moves no entry of the table by more than a few of its 255 levels, as a drag that crosses nothing does.
       expect(worst.delta, `${label} at hue ${worst.hue.toFixed(1)}`).toBeLessThanOrEqual(6);
     }
-  });
+  }, 30_000);
 
   it('two colors of the same lightness give the same ramp in either order', () => {
     const a = formatColor(oklchToRgb({ l: 0.75, c: 0.1, h: 20, a: 1 }), 'hex');

@@ -2,15 +2,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { heroRamp } from '../../apps/site/src/lib/picker-ramp';
 
 /** A renderer that only records what it was asked: jsdom has no WebGL. */
-const made = vi.hoisted(() => [] as { canvas: HTMLCanvasElement; calls: string[]; destroyed: boolean }[]);
+type Made = { canvas: HTMLCanvasElement; calls: string[]; destroyed: boolean; live: boolean; context: (live: boolean) => void };
+const made = vi.hoisted(() => [] as Made[]);
 vi.mock('../../apps/site/src/components/picker/paint-renderer', () => ({
   LIFT: 0.97,
   PaintRenderer: {
-    create(canvas: HTMLCanvasElement) {
-      const record = { canvas, calls: [] as string[], destroyed: false };
+    create(canvas: HTMLCanvasElement, _lut: Uint8Array, options: { onContext?: (live: boolean) => void } = {}) {
+      // `context` plays the browser: it loses the context or gives it back, as the renderer reports it.
+      const record: Made = { canvas, calls: [], destroyed: false, live: true, context: (live) => ((record.live = live), options.onContext?.(live)) };
       made.push(record);
       const note = (name: string) => () => void record.calls.push(name);
       return {
+        get live() {
+          return record.live;
+        },
         setFrame: note('setFrame'),
         setLayout: note('setLayout'),
         setScroll: note('setScroll'),
@@ -117,6 +122,46 @@ describe('the paint of several sections on one page', () => {
     second.destroy();
     expect(renderer!.destroyed).toBe(true);
     expect(document.querySelectorAll('canvas.paint-section-gl')).toHaveLength(0);
+  });
+
+  it('a lost context shows the flat color, comes back to the section on screen, and is given up if it never does', async () => {
+    vi.useFakeTimers();
+    try {
+      const { mountSectionPaint, RESTORE_WAIT } = await import('../../apps/site/src/components/picker/section-paint');
+      const only = section('chapter');
+      const paint = mountSectionPaint({ box: only.box, section: only.element, still: only.still, frame: only.frame, calm: 'p', hex: '#2e8b57', stops: heroRamp('#2e8b57')!.stops });
+      near(only.element, true);
+      const [renderer] = made;
+      expect(only.box.dataset.state).toBe('drawn');
+
+      // The GPU resets: the canvas leaves and the box shows its flat color while the renderer waits.
+      renderer!.context(false);
+      expect(renderer!.canvas.parentElement).toBeNull();
+      expect(only.box.dataset.state).toBe('flat');
+      expect(only.box.dataset.paint).toBe('fixed');
+      expect(renderer!.destroyed).toBe(false);
+
+      // It comes back: the same renderer, rebuilt, draws the section again.
+      renderer!.calls.length = 0;
+      renderer!.context(true);
+      expect(renderer!.canvas.parentElement).toBe(only.box);
+      expect(only.box.dataset.state).toBe('drawn');
+      expect(renderer!.calls).toEqual(expect.arrayContaining(['setLayout', 'paint']));
+      vi.advanceTimersByTime(RESTORE_WAIT * 2);
+      expect(renderer!.destroyed).toBe(false);
+
+      // Lost again and never back: after RESTORE_WAIT the section draws still frames on the CPU.
+      renderer!.context(false);
+      vi.advanceTimersByTime(RESTORE_WAIT - 1);
+      expect(only.box.dataset.paint).toBe('fixed');
+      vi.advanceTimersByTime(1);
+      expect(renderer!.destroyed).toBe(true);
+      expect(only.box.dataset.paint).toBe('still');
+      paint.destroy();
+      expect(made).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('a page with one painted section draws it as before', async () => {

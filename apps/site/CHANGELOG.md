@@ -12,6 +12,11 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 - On `/color-picker` the page's paint no longer jumps when, while you drag the page color, its
   lightness passes another palette color's: two colors of nearly the same lightness now trade places
   on the paint smoothly, blending as they pass, instead of swapping in one frame.
+- The paint on `/` and `/color-picker` comes back after the laptop sleeps or the GPU resets: while
+  its WebGL context is lost the page shows its flat color, and once the browser gives the context
+  back the paint is drawn again without a reload. Leaving either page now releases its context at
+  once. Without WebGL 2, a section's still paint is worked out only while it is near the window and
+  no longer again for every resize elsewhere on the page.
 
 ## 2026-12-01
 
