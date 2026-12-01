@@ -14,6 +14,26 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   than the plain stack: in the text above the phones and in the Toaster phone's caption.
 - The Toaster docs' Preview inherits the package's flight to a new edge: changing Position or Side
   moves the stack there on a spring instead of jumping.
+- On `/color-picker` the page's paint no longer jumps when, while you drag the page color, its
+  lightness passes another palette color's: two colors of nearly the same lightness now trade places
+  on the paint smoothly, blending as they pass, instead of swapping in one frame.
+- The paint on `/` and `/color-picker` comes back after the laptop sleeps or the GPU resets: while
+  its WebGL context is lost the page shows its flat color, and once the browser gives the context
+  back the paint is drawn again without a reload. Leaving either page now releases its context at
+  once. Without WebGL 2, a section's still paint is worked out only while it is near the window and
+  no longer again for every resize elsewhere on the page.
+- In the install section on `/`, an emptied title shows the starting one ("Saved") faded in its
+  field, and Run sends and Copy copies that same title, instead of sending "Saved" while the code
+  showed and copied `""`; the same for the notification center's line. The component's name over the
+  code no longer blurs in when the page loads, only after a switch.
+- A notification sent from the hero or the install section in a background tab is no longer lost
+  when its flight ends before the hand-off.
+- After a hash typed into the address bar (or set by a script), going on through the docs and then
+  Back shows the page of the address again, instead of leaving the last page on screen under it.
+- Back and Forward between `/` and a component's landing keep their morph through framework updates:
+  the site now plays them itself on the Navigation API and holds the browser's scroll until the new
+  page is in. Browsers without the Navigation API move through history without the morph. Turning
+  on reduced motion after pressing an "Open …" link now also stops that transition.
 
 ### Color picker and Color palette
 

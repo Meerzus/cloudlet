@@ -1,4 +1,5 @@
 import type { NotificationKind } from '@cloudlet/toast';
+import { pageStill } from '@/lib/reduced-motion';
 import { springEasing } from '@/lib/spring';
 
 /** The kinds' glyphs, as the package draws them (16 px, stroked); loading is its spinner. */
@@ -53,12 +54,33 @@ export function flyToast(from: DOMRect, title: string, kind: NotificationKind, l
     ],
     { duration: FLIGHT.duration, easing: FLIGHT.easing, fill: 'forwards' },
   );
-  const timer = window.setTimeout(land, FLIGHT.duration * HAND_OFF);
+  // In a background tab the hand-off timer is throttled and the flight can end first: the end lands it then.
+  let landed = false;
+  const handOff = () => {
+    if (landed) return;
+    landed = true;
+    land();
+  };
+  const timer = window.setTimeout(handOff, FLIGHT.duration * HAND_OFF);
   void flight.finished
     .then(() => ghost.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' }).finished)
     .catch(() => {})
     .finally(() => {
       window.clearTimeout(timer);
       ghost.remove();
+      handOff();
     });
+}
+
+/**
+ * Sends a notification from a control on the page: it flies out of `from` into the page's Toaster
+ * (`flyToast`), or `land` simply sends it — under reduced motion, without the element, or in a
+ * browser without `Element.animate()`.
+ */
+export function sendToast(from: Element | null | undefined, title: string, kind: NotificationKind, land: () => void) {
+  if (!from || pageStill() || typeof document.body.animate !== 'function') {
+    land();
+    return;
+  }
+  flyToast(from.getBoundingClientRect(), title, kind, land);
 }

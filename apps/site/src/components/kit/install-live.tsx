@@ -2,18 +2,19 @@
 
 import { Check, Copy, Play } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
-import { useCopy, usePageNotifications } from '@/components/site/notifications';
+import { usePageNotifications } from '@/components/site/notifications';
+import { useCopied } from '@/components/site/use-copied';
 import { useTheme } from '@/components/site/theme';
 import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { ColorPicker } from '@/components/ui/color-picker/color-picker';
 import { NotificationCenter, NotificationCenterButton, useNotificationCenter, type NotificationItem } from '@/components/ui/notification-center';
 import { Onboarding, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
 import { highlight } from '@/lib/highlight';
-import { pageStill } from '@/lib/reduced-motion';
 import {
   importLine,
   INSTALL_SNIPPETS,
   quoted,
+  runValues,
   SNIPPET_KINDS,
   SNIPPET_START,
   SNIPPET_STEPS,
@@ -23,10 +24,7 @@ import {
 } from '@/lib/install-code';
 import { COMPONENTS, registryUrlCommand, type RegistryItem } from '@/lib/site';
 import { CommandButton, InstallCommand } from './install-command';
-import { flyToast } from './toast-flight';
-
-/** How long the code's Copy shows its check. */
-const COPIED_FOR = 1600;
+import { sendToast } from './toast-flight';
 
 /** What a screen reader hears after the center's Run: the bell's badge says it only to the eye. */
 function addedMessage(unread: number): string {
@@ -77,9 +75,11 @@ export function InstallLive() {
   const [item, setItem] = useState<RegistryItem>('toaster');
   const [values, setValues] = useState<SnippetValues>(SNIPPET_START);
   const [runs, setRuns] = useState(0);
-  const [copied, setCopied] = useState(false);
+  const [copied, copy] = useCopied({ toast: true });
   const controller = usePageNotifications();
-  const copy = useCopy();
+  // The item's name and what it adds come in by blur only after a switch, not on the first render.
+  const [switched, setSwitched] = useState(false);
+  const swap = switched ? 'kit-swap' : undefined;
   const toasterLine = useRef<HTMLSpanElement>(null);
   const codeBlock = useRef<HTMLElement>(null);
   const [touring, setTouring] = useState(false);
@@ -103,27 +103,15 @@ export function InstallLive() {
     if (item !== 'notification-center') setOpen(false);
   }, [item, setOpen]);
 
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), COPIED_FOR);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
-
   const run = () => {
     if (!controller) return;
-    const spec = { title: values.title.trim() || SNIPPET_START.title, kind: values.kind };
+    const spec = { title: runValues(values).title, kind: values.kind };
     setRuns((count) => count + 1);
-    const line = toasterLine.current?.querySelector('.ki-src');
-    const still = pageStill() || typeof document.body.animate !== 'function';
-    if (still || !line) {
-      controller.show(spec);
-      return;
-    }
-    flyToast(line.getBoundingClientRect(), spec.title, spec.kind, () => controller.show(spec));
+    sendToast(toasterLine.current?.querySelector('.ki-src'), spec.title, spec.kind, () => controller.show(spec));
   };
 
   const add = () => {
-    setNotes((list) => [note(values.note.trim() || SNIPPET_START.note), ...list]);
+    setNotes((list) => [note(runValues(values).note), ...list]);
     setAdded(addedMessage(unread + 1));
   };
 
@@ -161,7 +149,8 @@ export function InstallLive() {
             <input
               className="ki-edit"
               value={values.title}
-              size={Math.max(1, values.title.length)}
+              placeholder={SNIPPET_START.title}
+              size={Math.max(1, (values.title || SNIPPET_START.title).length)}
               maxLength={40}
               spellCheck={false}
               autoComplete="off"
@@ -271,7 +260,8 @@ export function InstallLive() {
               <input
                 className="ki-edit"
                 value={values.note}
-                size={Math.max(1, values.note.length)}
+                placeholder={SNIPPET_START.note}
+                size={Math.max(1, (values.note || SNIPPET_START.note).length)}
                 maxLength={40}
                 spellCheck={false}
                 autoComplete="off"
@@ -294,8 +284,14 @@ export function InstallLive() {
   return (
     <div className="ki-grid">
       <div className="ki-commands">
-        <InstallCommand item={item} onItemChange={setItem} />
-        <p key={item} className="ki-adds kit-swap">
+        <InstallCommand
+          item={item}
+          onItemChange={(next) => {
+            setItem(next);
+            setSwitched(true);
+          }}
+        />
+        <p key={item} className={swap ? `ki-adds ${swap}` : 'ki-adds'}>
           {INSTALL_SNIPPETS[item].adds}
         </p>
         <div className="ki-fallback">
@@ -309,9 +305,9 @@ export function InstallLive() {
       <figure ref={codeBlock} className="ki-code" aria-labelledby="ki-code-label">
         <figcaption className="ki-code-bar">
           <span id="ki-code-label" className="ki-code-label">
-            Then, in your code — <span key={item} className="kit-swap">{name}</span>
+            Then, in your code — <span key={item} className={swap}>{name}</span>
           </span>
-          <button type="button" className="ki-code-copy" onClick={async () => setCopied(await copy(snippetCode(item, values)))} aria-label={`Copy the ${name} code`}>
+          <button type="button" className="ki-code-copy" onClick={() => void copy(snippetCode(item, runValues(values)))} aria-label={`Copy the ${name} code`}>
             {copied ? <Check className="ki-code-copy-icon" aria-hidden="true" /> : <Copy className="ki-code-copy-icon" aria-hidden="true" />}
             Copy
           </button>

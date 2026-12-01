@@ -6,14 +6,14 @@ import { usePickerColor } from '@/components/picker/picker-color';
 import { SceneLink } from '@/components/site/scene-transition';
 import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { ColorPicker } from '@/components/ui/color-picker/color-picker';
-import { formatColor, parseColor } from '@/components/ui/color-picker/color';
-import type { ColorChangeKind } from '@/lib/color-report';
 import { harmoniesOf } from '@/lib/harmonies';
 import { PALETTE_MAX } from '@/lib/picker-start';
 import { SCENE_LANDINGS, withColors } from '@/lib/scene-transition';
 import type { RegistryItem } from '@/lib/site';
 import { InstallCommand } from './install-command';
-import { useColorNote } from './kit-color';
+import { hexOf, useNotedColor } from './kit-color';
+
+export { hexOf };
 
 /** The colors one press sets on both sides: warm, cool, light and deep, all of them start colors of the color picker's landing. */
 export const COLOR_CHIPS = ['#ff6a3d', '#f2b84b', '#7cc6fe', '#e8577e', '#2e8b57', '#3b2a6b'] as const;
@@ -26,12 +26,6 @@ export const COLOR_SIDES = {
   palette: { label: 'Color palette', note: 'Each color its own picker.' },
 } as const;
 
-/** Any color the controls emit as `#rrggbb`, alpha dropped; null when it does not parse. */
-export const hexOf = (value: string) => {
-  const rgba = parseColor(value);
-  return rgba ? formatColor({ ...rgba, a: 1 }, 'hex') : null;
-};
-
 /**
  * The color picker's and the palette's comparisons on the kit's landing, over the chapter's paint.
  * Each puts the plain way and the kit's component side by side on two identical sheets, and both
@@ -40,11 +34,10 @@ export const hexOf = (value: string) => {
  * control, a drag repaints at once) and, once it has settled, the page's Island reports it.
  */
 export function ColorCompare() {
-  const note = useColorNote();
   return (
     <>
-      <PickerPair note={note} />
-      <PalettePair note={note} />
+      <PickerPair />
+      <PalettePair />
     </>
   );
 }
@@ -99,15 +92,11 @@ function Side({ side, caption, children }: { side: 'plain' | 'cloudlet'; caption
   );
 }
 
-function PickerPair({ note }: { note: (kind: ColorChangeKind) => void }) {
-  const { value, hex, pick } = usePickerColor();
+function PickerPair() {
+  const { value, hex } = usePickerColor();
   const kit = useRef<HTMLDivElement>(null);
   /** A new color repaints the chapter and is reported; the same one again (a format switch) is not. */
-  const set = (next: string, from: Element | null, bleed?: boolean) => {
-    const changed = hexOf(next) !== hex;
-    pick(next, from ?? undefined, bleed);
-    if (changed) note('accent');
-  };
+  const set = useNotedColor().pick;
 
   return (
     <Pair
@@ -169,17 +158,13 @@ function PickerPair({ note }: { note: (kind: ColorChangeKind) => void }) {
   );
 }
 
-function PalettePair({ note }: { note: (kind: ColorChangeKind) => void }) {
-  const { hex, palette, paletteHex, setPalette } = usePickerColor();
+function PalettePair() {
+  const { hex, palette, paletteHex } = usePickerColor();
   const hints = useMemo(() => harmoniesOf(hex), [hex]);
   const plainRow = useRef<HTMLDivElement>(null);
   const kitRow = useRef<HTMLDivElement>(null);
   /** A palette that differs repaints the chapter in its colors (spreading out of the row) and is reported. */
-  const set = (colors: readonly string[], from: Element | null, bleed?: boolean) => {
-    const changed = colors.map((color) => hexOf(color) ?? '').join() !== paletteHex.join();
-    setPalette(colors, from ?? undefined, bleed);
-    if (changed) note('palette');
-  };
+  const set = useNotedColor().setPalette;
 
   return (
     <Pair
