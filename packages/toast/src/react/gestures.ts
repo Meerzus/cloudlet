@@ -16,7 +16,7 @@ export function rubberBand(offset: number, dimension: number, coefficient: numbe
 /**
  * Release decision along one axis. Returns the sign of the travel when the swipe
  * commits that way (distance past `MOTION.swipe.distance` of `dimension`, or a flick of
- * at least `minDistance` px faster than `velocity` px/ms), 0 when it springs back.
+ * at least `flick` px released at `velocity` px/ms or faster), 0 when it springs back.
  * A direction without a destination never commits; a flick back always cancels.
  */
 export function decideRelease(offset: number, velocity: number, dimension: number,
@@ -24,11 +24,41 @@ export function decideRelease(offset: number, velocity: number, dimension: numbe
   const sign = offset > 0 ? 1 : offset < 0 ? -1 : 0;
   if (!sign || !(sign > 0 ? allowed.positive : allowed.negative)) return 0;
   const toward = Number.isFinite(velocity) ? velocity * sign : 0;
-  if (toward < -swipe.velocity) return 0;
+  if (toward <= -swipe.velocity) return 0;
   const distance = Math.abs(offset);
   if (dimension > 0 && distance > dimension * swipe.distance) return sign;
-  return distance >= swipe.minDistance && toward > swipe.velocity ? sign : 0;
+  return distance >= swipe.flick && toward >= swipe.velocity ? sign : 0;
 }
+
+/**
+ * The release speed of one axis: the travel over the last `MOTION.swipe.window` ms of samples, in
+ * px/ms, at most `maxVelocity` either way. The sample just before the window anchors it, so a
+ * stream that went quiet and then delivered a burst counts the quiet time too; a span shorter
+ * than one frame counts as one frame.
+ */
+export function createVelocity() {
+  const samples: { time: number; position: number }[] = [];
+  return {
+    reset(time: number, position: number) {
+      samples.length = 0;
+      samples.push({ time, position });
+    },
+    add(time: number, position: number) {
+      samples.push({ time, position });
+      // Keep the window and the one sample before it.
+      while (samples.length > 2 && samples[1]!.time <= time - swipe.window) samples.shift();
+    },
+    get(): number {
+      const last = samples[samples.length - 1];
+      const anchor = samples[0];
+      if (!last || !anchor || last === anchor) return 0;
+      const span = Math.max(last.time - anchor.time, 16);
+      const velocity = (last.position - anchor.position) / span;
+      return Number.isFinite(velocity) ? Math.max(-swipe.maxVelocity, Math.min(swipe.maxVelocity, velocity)) : 0;
+    },
+  };
+}
+type Velocity = ReturnType<typeof createVelocity>;
 
 export type SwipeAxis = 'x' | 'y';
 
@@ -86,11 +116,9 @@ interface PointerSwipe {
   captured: boolean;
   x: number;
   y: number;
-  lastX: number;
-  lastY: number;
-  time: number;
-  velocityX: number;
-  velocityY: number;
+  /** Release speeds over the last samples (CSS px/ms). */
+  readonly velocityX: Velocity;
+  readonly velocityY: Velocity;
 }
 
 interface WheelSwipe {
@@ -109,7 +137,8 @@ interface WheelSwipe {
   spentAt: number;
   lastDx: number;
   offset: number;
-  velocity: number;
+  /** Release speed over the last deltas (CSS px/ms), of `offset`. */
+  readonly velocity: Velocity;
   time: number;
   timer: number;
 }
@@ -153,7 +182,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     view!.clearTimeout(stream.timer);
     if (stream.session) delete root.dataset.dragging;
     stream.candidate?.release();
-    if (commit) stream.session?.end(stream.offset, stream.velocity);
+    if (commit) stream.session?.end(stream.offset, stream.velocity.get());
     else stream.session?.cancel();
   }
   const cancel = () => {
@@ -175,24 +204,21 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     endWheel(false);
     const candidate = options.begin(target, 'pointer');
     if (!candidate) return;
+    const velocityX = createVelocity();
+    const velocityY = createVelocity();
+    velocityX.reset(event.timeStamp, 0);
+    velocityY.reset(event.timeStamp, 0);
     current = {
       pointer: event.pointerId, candidate, zoom: cssZoom(root), startX: event.clientX, startY: event.clientY, session: null, axis: null,
-      captured: false, x: 0, y: 0, lastX: event.clientX, lastY: event.clientY, time: event.timeStamp, velocityX: 0, velocityY: 0,
+      captured: false, x: 0, y: 0, velocityX, velocityY,
     };
   };
-  function sample(gesture: PointerSwipe, event: PointerEvent, release = false) {
-    const elapsed = event.timeStamp - gesture.time;
-    for (const axis of ['X', 'Y'] as const) {
-      const position = axis === 'X' ? event.clientX : event.clientY;
-      const last = gesture[`last${axis}`];
-      // A pause before lifting the finger is not a flick.
-      if (elapsed > 0 && position !== last) gesture[`velocity${axis}`] = (position - last) / gesture.zoom / elapsed;
-      else if (elapsed > 0 && (!release || elapsed > 80)) gesture[`velocity${axis}`] = 0;
-      gesture[`last${axis}`] = position;
-    }
+  function sample(gesture: PointerSwipe, event: PointerEvent) {
     gesture.x = (event.clientX - gesture.startX) / gesture.zoom;
     gesture.y = (event.clientY - gesture.startY) / gesture.zoom;
-    gesture.time = event.timeStamp;
+    // A pause before lifting the finger is in the window too: it is no flick.
+    gesture.velocityX.add(event.timeStamp, gesture.x);
+    gesture.velocityY.add(event.timeStamp, gesture.y);
   }
   const move = (event: PointerEvent) => {
     const gesture = current;
@@ -225,10 +251,10 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
   const up = (event: PointerEvent) => {
     const gesture = current;
     if (!gesture || event.pointerId !== gesture.pointer) return;
-    sample(gesture, event, true);
+    sample(gesture, event);
     finish();
     const x = gesture.axis === 'x';
-    gesture.session?.end(x ? gesture.x : gesture.y, x ? gesture.velocityX : gesture.velocityY);
+    gesture.session?.end(x ? gesture.x : gesture.y, x ? gesture.velocityX.get() : gesture.velocityY.get());
   };
   const cancelled = (event: PointerEvent) => {
     if (current?.pointer === event.pointerId) cancel();
@@ -276,7 +302,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
       const claimed = event.target instanceof view.Element && (options.claimsWheel?.(event.target) ?? false);
       wheel = {
         claimed, zoom, axis: null, travelX: 0, travelY: 0, candidate: null, session: null,
-        spent: false, spentAt: 0, lastDx: dx, offset: 0, velocity: 0, time, timer: 0,
+        spent: false, spentAt: 0, lastDx: dx, offset: 0, velocity: createVelocity(), time, timer: 0,
       };
     }
     const stream = wheel;
@@ -301,6 +327,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
           stream.session = session;
           // The travel of the intent window counts, as a pointer's does.
           stream.offset = dx - stream.travelX;
+          stream.velocity.reset(stream.time, stream.offset);
         }
       }
     }
@@ -313,17 +340,17 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     }
     event.preventDefault();
     // Fingers moving left scroll right (positive deltaX): the content follows the fingers.
-    const elapsed = time - stream.time;
-    if (elapsed > 0) stream.velocity = -dx / elapsed;
     stream.offset -= dx;
     stream.time = time;
+    stream.velocity.add(time, stream.offset);
     root.dataset.dragging = 'x';
     stream.session.move(stream.offset);
     // A trackpad swipe commits as soon as its release would: macOS momentum keeps
     // sending wheel events for a second or more, which otherwise holds the preview in place.
+    const velocity = stream.velocity.get();
     const commits = stream.session.decide
-      ? stream.session.decide(stream.offset, stream.velocity)
-      : decideRelease(stream.offset, stream.velocity, root.clientWidth || 0, { negative: true, positive: true }) !== 0;
+      ? stream.session.decide(stream.offset, velocity)
+      : decideRelease(stream.offset, velocity, root.clientWidth || 0, { negative: true, positive: true }) !== 0;
     if (commits) {
       const session = stream.session;
       stream.session = null;
@@ -331,7 +358,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
       stream.spentAt = time;
       delete root.dataset.dragging;
       stream.candidate?.release();
-      session.end(stream.offset, stream.velocity);
+      session.end(stream.offset, velocity);
     }
   };
   const listeners: [EventTarget, string, EventListener, boolean][] = [
