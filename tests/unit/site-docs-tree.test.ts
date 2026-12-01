@@ -23,6 +23,7 @@ const SPEC_ORDER = [
   'components/color-picker',
   'components/color-palette',
   'components/onboarding',
+  'components/notification-center',
   '---Toaster guides---',
   `${TOASTER}/notifications`,
   `${TOASTER}/operations`,
@@ -99,7 +100,7 @@ describe('site docs tree', () => {
 
   it('lists only component pages under Components', () => {
     const group = meta.pages.slice(meta.pages.indexOf('---Components---') + 1, meta.pages.indexOf('---Toaster guides---'));
-    expect(group).toEqual([`${TOASTER}/index`, 'components/color-picker', 'components/color-palette', 'components/onboarding']);
+    expect(group).toEqual([`${TOASTER}/index`, 'components/color-picker', 'components/color-palette', 'components/onboarding', 'components/notification-center']);
   });
 
   it('has the notification Guides written, with Run blocks', () => {
@@ -171,7 +172,7 @@ describe('site docs tree', () => {
 
   it("has the kit's Introduction and Installation, with commands in the forms of site.ts", () => {
     const intro = frontmatter('index').body;
-    for (const link of ['/docs/components/toaster', '/docs/components/color-picker', '/docs/components/color-palette', '/docs/components/onboarding', '/docs/installation']) {
+    for (const link of ['/docs/components/toaster', '/docs/components/color-picker', '/docs/components/color-palette', '/docs/components/onboarding', '/docs/components/notification-center', '/docs/installation']) {
       expect(intro, `index: link to ${link}`).toContain(`](${link})`);
     }
     // The Markdown of every page and llms.txt are said once, for the whole docs, here.
@@ -213,6 +214,25 @@ describe('site docs tree', () => {
     }
   });
 
+  it('keeps the notification center on one component page, its sections in the order of the others', () => {
+    const { fields, body } = frontmatter('components/notification-center');
+    expect(fields['title']).toBe('Notification center');
+    // Usage, Examples and API Reference follow in this order as they are written; the center has no Agent section.
+    const order = ['Preview', 'Installation', 'Usage', 'Examples', 'API Reference'];
+    const headings = [...body.matchAll(/^## (.+)$/gmu)].map((match) => match[1]);
+    expect(headings.slice(0, 2)).toEqual(['Preview', 'Installation']);
+    expect(headings, 'sections in the order of the component pages').toEqual(order.filter((heading) => headings.includes(heading)));
+    const section = (name: string) => body.split(`\n## ${name}\n`)[1]?.split('\n## ')[0] ?? '';
+    expect(headings, 'no Agent section').not.toContain('Agent');
+    expect(section('Preview'), 'Preview: the live preview over its own list').toMatch(/^<NotificationCenterPreview \/>$/mu);
+    const installation = section('Installation');
+    expect(installation, 'Installation: the version that has the center').toContain('`@cloudlet/toast` 1.5.0 or newer');
+    expect(installation, 'Installation: the entry it is imported from').toContain('`@cloudlet/toast/center`');
+    const commands = [...installation.matchAll(/<InstallCommand command="([^"]+)" \/>/gu)].map((match) => match[1]);
+    expect(commands).toEqual([INSTALL_COMMAND, registryUrlCommand('notification-center')]);
+    for (const file of ['components/ui/notification-center.tsx', 'components/ui/notification-center.css']) expect(installation, file).toContain(`\`${file}\``);
+  });
+
   it('runs the whole demo catalog in Examples, a group per heading with its blurb, in catalog order', () => {
     const examples = frontmatter(`${TOASTER}/index`).body.split('\n## Examples\n')[1]?.split('\n## ')[0] ?? '';
     const groups = examples.split(/^### /mu).slice(1);
@@ -235,6 +255,14 @@ describe('site docs tree', () => {
       const section = body.split('\n## Agent\n')[1]?.split('\n## ')[0] ?? '';
       expect(section, `${page}: Agent links to /docs/agents`).toContain('](/docs/agents)');
     }
+  });
+
+  it('keeps the notification center out of the Toaster: no coupling on its page, the Toaster\'s reference or the Agents pages', () => {
+    const center = frontmatter('components/notification-center').body;
+    for (const gone of ['createNotificationCenter', 'persist', 'toasterAgent', 'center.add']) expect(center, gone).not.toContain(gone);
+    for (const name of ['notifications={notifications}', 'onDismiss', 'onClear', 'onAction', 'onRead', 'renderNotification']) expect(center, name).toContain(name);
+    expect(frontmatter(`${TOASTER}/api/controller`).body).not.toMatch(/notification-center/u);
+    for (const page of ['agents/index', 'agents/api/toast']) expect(frontmatter(page).body, page).not.toMatch(/notification center/iu);
   });
 
   it('has the Agents guide in Getting started and its recipes and references in a group of their own', () => {

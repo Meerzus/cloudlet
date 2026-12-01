@@ -28,6 +28,8 @@ export const COLOR_PALETTE_PATH = `${COLOR_PICKER_PATH}#palette`;
 export const COLOR_PALETTE_DOCS_PATH = `${DOCS_PATH}/components/color-palette`;
 /** The onboarding tour's page in the docs; until it has a landing, its page in the Components panel too. */
 export const ONBOARDING_DOCS_PATH = `${DOCS_PATH}/components/onboarding`;
+/** The notification center's page in the docs, where the docs' Toaster runs on a controller with a center. */
+export const NOTIFICATION_CENTER_DOCS_PATH = `${DOCS_PATH}/components/notification-center`;
 /** The kit's page about the agent bridge, with its live demo. */
 export const AGENTS_DOCS_PATH = `${DOCS_PATH}/agents`;
 /** A component of the kit, as the header's Components panel and the footers list it. */
@@ -72,6 +74,14 @@ export const COMPONENTS: readonly SiteComponent[] = [
     path: ONBOARDING_DOCS_PATH,
     docs: ONBOARDING_DOCS_PATH,
   },
+  {
+    id: 'notification-center',
+    name: 'Notification center',
+    description: 'Your app’s own notifications in a panel behind a bell.',
+    // No landing: the Components panel and the footers lead to its docs.
+    path: NOTIFICATION_CENTER_DOCS_PATH,
+    docs: NOTIFICATION_CENTER_DOCS_PATH,
+  },
 ];
 /** `pathname` is `path` or a page under it. */
 export function isUnder(pathname: string, path: string): boolean {
@@ -113,7 +123,7 @@ export function isQuietPath(pathname: string): boolean {
 /** Stable versions are npm's `latest`; prereleases would go under `next`. */
 export const INSTALL_COMMAND = 'npm install @cloudlet/toast';
 /** The kit's registry items, in the order the docs list them; `registry/registry.json` names them the same. */
-export const REGISTRY_ITEMS = ['toaster', 'color-picker', 'color-palette', 'onboarding'] as const;
+export const REGISTRY_ITEMS = ['toaster', 'color-picker', 'color-palette', 'onboarding', 'notification-center'] as const;
 export type RegistryItem = (typeof REGISTRY_ITEMS)[number];
 /** The namespace the shadcn CLI resolves through its registry directory. */
 export const REGISTRY_NAMESPACE = '@cloudlet';

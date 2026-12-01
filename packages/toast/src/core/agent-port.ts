@@ -78,6 +78,8 @@ export interface ToasterPort<Slot> {
    * events themselves only after its state listeners.
    */
   readonly subscribe: (listener: (commit: PortCommit<Slot>) => void) => () => void;
+  /** Hands an error of the reader's own listeners to the controller's diagnostics, one each. */
+  readonly report: (error: unknown) => void;
   /** Opens the Island on the top notification, unless a person is busy with the Toaster. */
   readonly open: () => Changed | Rejection<'disposed' | 'no-host' | 'empty' | 'busy'>;
   /** Collapses the Island, unless it holds a draft. */
@@ -144,6 +146,7 @@ export function createToasterPort<Slot>(controller: object): ToasterPort<Slot> {
         closedBy: commit.closedBy,
       });
     }),
+    report: (error) => { k.failure('listener-error', 'subscribe', error); },
     open() {
       if (k.disposed) return reject('disposed');
       if (k.lease === null) return reject('no-host');

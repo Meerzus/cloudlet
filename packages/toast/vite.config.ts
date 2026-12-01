@@ -2,6 +2,11 @@ import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
 const rootEntry = fileURLToPath(new URL('./src/index.ts', import.meta.url));
+const centerEntry = fileURLToPath(new URL('./src/center.ts', import.meta.url));
+/** Entries whose React values pass through a client facade, by the facade's import path. */
+const facades = new Map([[rootEntry, './react.js'], [centerEntry, './center-react.js']]);
+/** The facades keep their `'use client'` directive. */
+const clientFacades = ['/src/react.ts', '/src/center-react.ts'];
 
 export default defineConfig({
   plugins: [{
@@ -9,9 +14,9 @@ export default defineConfig({
     apply: 'build',
     enforce: 'pre',
     resolveId(source, importer) {
-      // Keep the root's client facade reference literal. Even preserveModules
+      // Keep the root's and the center's client facade references literal. Even preserveModules
       // otherwise redirects these exports to their hook implementation module.
-      if (importer === rootEntry && source === './react.js') return { id: source, external: true };
+      if (importer && facades.get(importer) === source) return { id: source, external: true };
     },
   }],
   build: {
@@ -24,6 +29,8 @@ export default defineConfig({
         index: rootEntry,
         react: fileURLToPath(new URL('./src/react.ts', import.meta.url)),
         agent: fileURLToPath(new URL('./src/agent.ts', import.meta.url)),
+        center: centerEntry,
+        'center-react': fileURLToPath(new URL('./src/center-react.ts', import.meta.url)),
         styles: fileURLToPath(new URL('./src/styles.css', import.meta.url)),
       },
       formats: ['es'],
@@ -39,9 +46,9 @@ export default defineConfig({
         preserveModulesRoot: fileURLToPath(new URL('./src', import.meta.url)),
       },
       onwarn(warning, defaultHandler) {
-        // This exact entry's directive survives in preserveModules output.
-        // check-package verifies both its directive and the root import path.
-        if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('use client') && warning.id?.endsWith('/src/react.ts')) return;
+        // These exact entries' directives survive in preserveModules output.
+        // check-package verifies both directives and the root and center import paths.
+        if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('use client') && clientFacades.some(path => warning.id?.endsWith(path))) return;
         defaultHandler(warning);
       },
       // Preserve the actual import graph as well as the client directive:

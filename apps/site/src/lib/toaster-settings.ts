@@ -1,4 +1,5 @@
 import type { ToasterProps } from '@cloudlet/toast';
+import type { CodeToken } from './code-table';
 
 /**
  * The page Toaster's live settings as a visitor picks them: an edge, a side and a direction, the
@@ -44,12 +45,6 @@ export function positionOf(edge: Edge, side: Side): Position {
 /** Whether a side can be picked on an edge: every side on Top and Bottom, only Center on Auto. */
 export const sideEnabled = (edge: Edge, side: Side) => edge !== 'auto' || side === 'center';
 
-/** One token of the code: its text and the Shiki theme variable it is coloured with. */
-export interface CodeToken {
-  readonly content: string;
-  readonly color: string;
-}
-
 const FOREGROUND = 'var(--shiki-foreground)';
 const TAG = 'var(--shiki-token-constant)';
 const ATTRIBUTE = 'var(--shiki-token-function)';
@@ -77,6 +72,3 @@ export function toasterCode({ position, dir }: { position: Position; dir: Direct
     { content: ' />', color: FOREGROUND },
   ];
 }
-
-/** The plain text of the code, as Copy gives it. */
-export const codeText = (tokens: readonly CodeToken[]) => tokens.map((token) => token.content).join('');

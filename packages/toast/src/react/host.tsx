@@ -642,7 +642,7 @@ function createHostRuntime(owner: Host) {
   function collapseSession(): SwipeSession {
     const toward = bottomEdge() ? 1 : -1;
     // Towards the edge the Island stretches softly; away from it the resistance is strong.
-    const resist = (offset: number) => rubberBand(offset, offset * toward > 0 ? layout.height : MOTION.swipe.minDistance);
+    const resist = (offset: number) => rubberBand(offset, offset * toward > 0 ? layout.height : MOTION.swipe.resist);
     return {
       move: offset => motion?.drag('dragY', resist(offset)),
       end: (offset, velocity) => {

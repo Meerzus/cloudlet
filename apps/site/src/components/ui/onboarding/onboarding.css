@@ -16,6 +16,9 @@
   --onboarding-dim: rgb(0 0 0 / 0.5);
   --onboarding-edge: rgb(255 255 255 / 0.5);
   --onboarding-ring: var(--ring, #245cdb);
+  /* The outline of a step's areas (drop zones): the cutout's edge, or the ring colour, dashed, with overlay="none". */
+  --onboarding-area-edge: var(--onboarding-edge);
+  --onboarding-area-ring: var(--onboarding-ring);
   --onboarding-z-index: 2147483000;
   --onboarding-font-family: inherit;
   --onboarding-mono: var(--font-geist-mono, ui-monospace), ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -57,6 +60,11 @@
 .onboarding[data-overlay='none'] .onboarding-dim { display: none; }
 .onboarding[data-overlay='none'] .onboarding-ring { stroke: var(--onboarding-ring); stroke-width: 1.5px; }
 .onboarding[data-overlay='none'] .onboarding-halo { display: inline; stroke: color-mix(in oklab, var(--onboarding-ring) 18%, transparent); stroke-width: 8px; }
+/* A step's areas: cut out of the dimming (clips in onboarding.tsx) and outlined. */
+.onboarding-area-ring { fill: none; stroke: var(--onboarding-area-edge); stroke-width: 1px; pointer-events: none; }
+.onboarding[data-overlay='none'] .onboarding-area-ring { stroke: var(--onboarding-area-ring); stroke-width: 1.5px; stroke-dasharray: 4 4; }
+/* During a drag the pill holds still and lets the pointer and drops through to the page under it. */
+.onboarding[data-dragging] .onboarding-pill { pointer-events: none; }
 
 .onboarding-pill {
   position: absolute;
@@ -234,6 +242,8 @@
   .onboarding-dim { fill: Canvas; fill-opacity: 0.7; }
   .onboarding-ring,
   .onboarding[data-overlay='none'] .onboarding-ring { stroke: Highlight; stroke-width: 2px; }
+  .onboarding-area-ring,
+  .onboarding[data-overlay='none'] .onboarding-area-ring { stroke: Highlight; stroke-width: 2px; }
   .onboarding[data-overlay='none'] .onboarding-halo { display: none; }
   .onboarding-pill { background: Canvas; color: CanvasText; box-shadow: none; outline: 1px solid CanvasText; outline-offset: -1px; }
   .onboarding-count,

@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { renderToString } from 'react-dom/server';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Onboarding, type OnboardingDuration, type OnboardingFinish, type OnboardingProps, type OnboardingStep, type OnboardingWait } from '@/components/ui/onboarding/onboarding';
+import { Onboarding, type OnboardingDuration, type OnboardingFinish, type OnboardingProps, type OnboardingStep, type OnboardingTarget, type OnboardingWait } from '@/components/ui/onboarding/onboarding';
 
 const STEPS: readonly OnboardingStep[] = [
   { id: 'create', target: '#create', title: 'Create a project', body: 'Start here.' },
@@ -437,9 +437,49 @@ describe('Onboarding from the keyboard', () => {
 
 describe('Onboarding steps that wait for the target', () => {
   const WAITING: readonly OnboardingStep[] = [
-    { id: 'create', target: '#create', title: 'Press New project', advanceOn: 'click' },
-    { id: 'search', target: '#search', title: 'Now search', advanceOn: 'click' },
+    { id: 'create', target: '#create', title: 'Press New project', advanceOn: 'click', requireAction: true },
+    { id: 'search', target: '#search', title: 'Now search', advanceOn: 'click', requireAction: true },
   ];
+
+  it('keeps Next and → on a step with advanceOn alone, and a press on the target goes on as well', async () => {
+    const onCreate = vi.fn();
+    const steps: OnboardingStep[] = [
+      { id: 'create', target: '#create', title: 'Press New project', advanceOn: 'click' },
+      { id: 'search', target: '#search', title: 'Now search', advanceOn: 'click' },
+      { id: 'done', title: 'Done' },
+    ];
+    render(
+      <>
+        <button id="create" type="button" onClick={onCreate}>New project</button>
+        <button id="search" type="button">Search</button>
+        <Onboarding steps={steps} defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Press New project' });
+    // The press goes on, and the target's own handler runs.
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
+    await passed();
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(dialog()).toHaveAccessibleName('Now search');
+    // Next goes on too.
+    expect(button('Next')).toBeEnabled();
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('Done');
+    fireEvent.click(button('Back'));
+    // And →.
+    dialog().focus();
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('Done');
+  });
+
+  it('goes on by a press on the target of a step with requireAction and no advanceOn', async () => {
+    render(<Page><Onboarding steps={[{ id: 'create', target: '#create', title: 'Press it', requireAction: true }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog', { name: 'Press it' });
+    expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  });
 
   it('has no Next, goes on when the target is pressed and still runs the target', async () => {
     const onCreate = vi.fn();
@@ -522,7 +562,7 @@ describe('Onboarding steps that wait for the target', () => {
     render(
       <>
         <input id="name" aria-label="Project name" />
-        <Onboarding steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input', when } }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion onFinish={onFinish} />
+        <Onboarding steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input', when }, requireAction: true }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion onFinish={onFinish} />
       </>,
     );
     await screen.findByRole('dialog', { name: 'Name it' });
@@ -685,6 +725,81 @@ describe('Onboarding steps that wait for the target', () => {
   });
 });
 
+describe('Onboarding target forms', () => {
+  /** The step found its target when a press on it moves the tour on (the listener sits on the element found). */
+  const pressMovesOn = async (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name }));
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  };
+  const one = (target: OnboardingTarget): OnboardingStep[] => [{ id: 'press', target, title: 'Press it', advanceOn: 'click', timeout: 0 }, { id: 'after', title: 'After' }];
+
+  it('finds { id }, even one a selector would need escaping for', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<><button id="1st:new" type="button">New</button><Onboarding steps={one({ id: '1st:new' })} defaultOpen reducedMotion /></>);
+    await screen.findByRole('dialog', { name: 'Press it' });
+    expect(warn).not.toHaveBeenCalled();
+    await pressMovesOn('New');
+  });
+
+  it('finds { testId } by data-testid, escaping the value', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<><button data-testid='say "new"' type="button">New</button><Onboarding steps={one({ testId: 'say "new"' })} defaultOpen reducedMotion /></>);
+    await screen.findByRole('dialog', { name: 'Press it' });
+    expect(warn).not.toHaveBeenCalled();
+    await pressMovesOn('New');
+  });
+
+  it('finds { testId } by the attribute testIdAttribute names, and not by data-testid then', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(
+      <>
+        <button data-testid="new" type="button">Wrong</button>
+        <button data-cy="new" type="button">New</button>
+        <Onboarding steps={one({ testId: 'new' })} testIdAttribute="data-cy" defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Press it' });
+    fireEvent.click(screen.getByRole('button', { name: 'Wrong' }));
+    await passed();
+    expect(dialog()).toHaveAccessibleName('Press it');
+    await pressMovesOn('New');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('takes an element itself', async () => {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.textContent = 'New';
+    document.body.append(element);
+    try {
+      render(<Onboarding steps={one(element)} defaultOpen reducedMotion />);
+      await screen.findByRole('dialog', { name: 'Press it' });
+      await pressMovesOn('New');
+    } finally {
+      element.remove();
+    }
+  });
+
+  it('warns in development about targets that can never point at anything, once each', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps = [
+      { id: 'empty', target: { id: '' }, title: 'Empty id' },
+      { id: 'broken', target: '##', title: 'Broken' },
+      { id: 'odd', target: 42, title: 'Odd' },
+    ] as unknown as OnboardingStep[];
+    const { rerender } = render(<Onboarding steps={steps} testIdAttribute="not an attribute" />);
+    rerender(<Onboarding steps={[...steps]} testIdAttribute="not an attribute" />);
+    const messages = warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toEqual([
+      'Onboarding: testIdAttribute "not an attribute" is not an attribute name; { testId } targets find nothing.',
+      'Onboarding: the target of step "empty" is an { id } without a value; the step can never point at it.',
+      'Onboarding: the target of step "broken" is selector "##", which does not parse; the step can never point at it.',
+      'Onboarding: the target of step "odd" is number, which is not a selector, { id }, { testId }, an element, a ref or a function; the step can never point at it.',
+    ]);
+  });
+});
+
 describe('Onboarding steps that wait for their target to appear', () => {
   const LATE: readonly OnboardingStep[] = [
     { id: 'create', target: '#create', title: 'Create a project' },
@@ -727,6 +842,30 @@ describe('Onboarding steps that wait for their target to appear', () => {
   });
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('takes a target that shows after the timeout as found: its press goes on, Next goes away and Tab reaches it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = [{ id: 'settings', target: '#settings', title: 'Settings live here', requireAction: true, timeout: 100 }, { id: 'done', title: 'All set' }];
+    const page = (settings: boolean) => <>{settings ? <button id="settings" type="button">Settings</button> : null}<Onboarding steps={steps} defaultOpen reducedMotion /></>;
+    const { rerender } = render(page(false));
+    act(() => vi.advanceTimersByTime(100));
+    // Not found in time: the step stands in the centre with Next back.
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(button('Next')).toBeEnabled();
+    rerender(page(true));
+    // A key (or a press, or a transition) starts the measuring that finds it after all.
+    fireEvent.keyDown(document.body, { key: 'Shift' });
+    act(() => vi.advanceTimersByTime(32));
+    expect(dialog().style.transform).toBe(BESIDE_SETTINGS);
+    expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
+    dialog().focus();
+    key('Tab');
+    key('Tab');
+    expect(document.querySelector('#settings')).toHaveFocus();
+    fireEvent.click(document.querySelector('#settings')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('All set');
   });
 
   it('shows a target that is already there at once: no data-pending, no onWaitChange', () => {
@@ -907,7 +1046,7 @@ describe('Onboarding steps that wait for their target to appear', () => {
 
   it('gives a step with advanceOn its Next back after the timeout, and takes its own timeout', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const steps: OnboardingStep[] = [{ id: 'press', target: '#settings', title: 'Press Settings', advanceOn: 'click', timeout: 1500 }, { id: 'after', title: 'After' }];
+    const steps: OnboardingStep[] = [{ id: 'press', target: '#settings', title: 'Press Settings', advanceOn: 'click', requireAction: true, timeout: 1500 }, { id: 'after', title: 'After' }];
     render(<Page><Onboarding steps={steps} defaultOpen reducedMotion /></Page>);
     expect(layer()).toHaveAttribute('data-pending');
     expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
@@ -1056,6 +1195,368 @@ describe('Onboarding steps that wait for their target to appear', () => {
     expect(layer()).not.toHaveAttribute('data-pending');
     expect(onWaitChange).toHaveBeenLastCalledWith(null);
     expect(onWaitChange).toHaveBeenCalledTimes(4);
+  });
+});
+
+describe('Onboarding steps the person drags in', () => {
+  /** Where each element stands; tests move them as a drag would (a transform included: the box is what counts). */
+  let boxes: Record<string, { x: number; y: number; width: number; height: number }>;
+  const FRAME = 'M0 0H1024V768H0Z';
+  const ringPath = () => document.querySelector('.onboarding-ring')?.getAttribute('d') ?? '';
+  const areaRingPath = () => document.querySelector('.onboarding-area-ring')?.getAttribute('d') ?? '';
+  const pillTransform = () => document.querySelector<HTMLElement>('.onboarding-pill')?.style.transform;
+  const clips = () => [...document.querySelectorAll<SVGClipPathElement>('.onboarding-area-clip')];
+  /** Runs a few frames of the tour's measuring loop. */
+  const frames = (count = 2) => act(() => vi.advanceTimersByTime(16 * count));
+
+  function Board({ column = true, cardKey = 'a', ...props }: { column?: boolean; cardKey?: string } & Partial<OnboardingProps>) {
+    return (
+      <>
+        <div id="card" key={cardKey} tabIndex={0} aria-roledescription="draggable" role="button">Card</div>
+        {column ? <div id="column" data-testid="done-column">Done</div> : null}
+        <Onboarding
+          steps={[{ id: 'drag', target: '#card', areas: [{ testId: 'done-column' }], title: 'Drag the card to Done', advanceOn: { event: 'card-dropped' } }, { id: 'after', title: 'After' }]}
+          defaultOpen
+          reducedMotion
+          {...props}
+        />
+      </>
+    );
+  }
+
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+    boxes = { card: { x: 100, y: 200, width: 120, height: 40 }, column: { x: 600, y: 100, width: 200, height: 400 } };
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const box = boxes[this.id] ?? { x: 0, y: 0, width: 352, height: 56 };
+      return { ...box, top: box.y, left: box.x, right: box.x + box.width, bottom: box.y + box.height, toJSON() {} } as DOMRect;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('cuts its areas out of the dimming, each clip chained to the next, and outlines them', () => {
+    render(<Board />);
+    expect(clips()).toHaveLength(1);
+    expect(document.querySelector('.onboarding-dim')).toHaveAttribute('clip-path', `url(#${clips()[0]!.id})`);
+    // The viewport less the column's cutout (6 px around it, its corners rounded by 6 px).
+    expect(clips()[0]!.querySelector('path')?.getAttribute('d')).toBe(`${FRAME}M600 94H800A6 6 0 0 1 806 100V500A6 6 0 0 1 800 506H600A6 6 0 0 1 594 500V100A6 6 0 0 1 600 94Z`);
+    expect(clips()[0]!.querySelector('path')).toHaveAttribute('clip-rule', 'evenodd');
+    expect(areaRingPath()).toBe('M600 94H800A6 6 0 0 1 806 100V500A6 6 0 0 1 800 506H600A6 6 0 0 1 594 500V100A6 6 0 0 1 600 94Z');
+    // The next step has no areas: no clips, nothing outlined.
+    fireEvent.click(button('Next'));
+    expect(clips()).toHaveLength(0);
+    expect(document.querySelector('.onboarding-dim')).not.toHaveAttribute('clip-path');
+    expect(areaRingPath()).toBe('');
+  });
+
+  it('chains the clips of several areas, and an area not on the page clips nothing until it shows', () => {
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', areas: ['#column', '#later'], title: 'Drag it' }];
+    const { rerender } = render(<><div id="card">Card</div><div id="column">Done</div><Onboarding steps={steps} defaultOpen reducedMotion /></>);
+    expect(clips()).toHaveLength(2);
+    expect(clips()[0]).toHaveAttribute('clip-path', `url(#${clips()[1]!.id})`);
+    expect(clips()[1]).not.toHaveAttribute('clip-path');
+    expect(clips()[1]!.querySelector('path')?.getAttribute('d')).toBe(FRAME);
+    boxes.later = { x: 300, y: 600, width: 100, height: 50 };
+    rerender(<><div id="card">Card</div><div id="column">Done</div><div id="later">Later</div><Onboarding steps={steps} defaultOpen reducedMotion /></>);
+    // A drop zone that appears as a drag starts is picked up by the measuring the drag starts.
+    fireEvent.pointerDown(document.querySelector('#card')!, { clientX: 160, clientY: 220 });
+    frames();
+    expect(clips()[1]!.querySelector('path')?.getAttribute('d')).toMatch(/^M0 0H1024V768H0ZM300 594H400/);
+    fireEvent.pointerUp(document);
+  });
+
+  it('follows a target dragged by a transform each frame, holds the pill, and keeps the tour, its focus and its step through Esc', () => {
+    const onFinish = vi.fn();
+    const onOpenChange = vi.fn();
+    render(<Board onFinish={onFinish} onOpenChange={onOpenChange} />);
+    const card = document.querySelector<HTMLElement>('#card')!;
+    expect(ringPath()).toMatch(/^M100 194H220/);
+    const beside = pillTransform();
+    expect(beside).toBe('translate3d(160px, 258px, 0)');
+    card.focus();
+    fireEvent.pointerDown(card, { clientX: 160, clientY: 220 });
+    // A press alone is no drag yet.
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    fireEvent.pointerMove(document, { clientX: 200, clientY: 240, buttons: 1 });
+    expect(layer()).toHaveAttribute('data-dragging');
+    for (const [x, y] of [[180, 230], [320, 300], [480, 260]] as const) {
+      boxes.card = { x, y, width: 132, height: 44 };
+      frames(1);
+      expect(ringPath()).toMatch(new RegExp(`^M${x} ${y - 6}H${x + 132}`));
+      expect(pillTransform()).toBe(beside);
+    }
+    // Esc and the arrows belong to the drag; focus stays on the card.
+    key('Escape');
+    key('ArrowRight');
+    expect(onFinish).not.toHaveBeenCalled();
+    expect(onOpenChange).not.toHaveBeenCalled();
+    expect(dialog()).toHaveAccessibleName('Drag the card to Done');
+    expect(card).toHaveFocus();
+    // The drop: the pill springs (here, under reduced motion, jumps) to its place beside where the card landed.
+    fireEvent.pointerUp(document);
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    expect(pillTransform()).toBe('translate3d(546px, 322px, 0)');
+    // The calm frames after it still follow a card that settles into place.
+    boxes.card = { x: 610, y: 120, width: 120, height: 40 };
+    frames(3);
+    expect(ringPath()).toMatch(/^M610 114H730/);
+    expect(pillTransform()).toBe('translate3d(670px, 178px, 0)');
+  });
+
+  it('goes on by the app\'s event on the target or a drop on an area, and Next still works', async () => {
+    const { unmount } = render(<Board />);
+    document.querySelector('#card')!.dispatchEvent(new CustomEvent('card-dropped', { bubbles: true }));
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+    unmount();
+
+    render(<Board />);
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('After');
+    cleanup();
+
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', areas: ['#column'], title: 'Drop it on Done', advanceOn: { event: 'drop' } }, { id: 'after', title: 'After' }];
+    render(<><div id="card" draggable>Card</div><div id="column">Done</div><Onboarding steps={steps} defaultOpen reducedMotion /></>);
+    fireEvent.dragStart(document.querySelector('#card')!);
+    expect(layer()).toHaveAttribute('data-dragging');
+    fireEvent.drop(document.querySelector('#column')!);
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('does not scroll the page to a target while the person drags', () => {
+    const scrollIntoView = vi.fn();
+    const saved = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    boxes.far = { x: 100, y: 2000, width: 120, height: 40 };
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', title: 'Drag it' }, { id: 'far', target: '#far', title: 'Far away' }];
+    const page = (step: string) => <><div id="card">Card</div><div id="far">Far</div><Onboarding steps={steps} open step={step} reducedMotion /></>;
+    try {
+      const { rerender } = render(page('drag'));
+      fireEvent.pointerDown(document.querySelector('#card')!, { clientX: 160, clientY: 220 });
+      fireEvent.pointerMove(document, { clientX: 220, clientY: 260, buttons: 1 });
+      rerender(page('far'));
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      // Once the drag is over, the step shown during it scrolls its target into view.
+      fireEvent.pointerUp(document);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      rerender(page('drag'));
+      rerender(page('far'));
+      expect(scrollIntoView).toHaveBeenCalledTimes(2);
+    } finally {
+      Element.prototype.scrollIntoView = saved;
+    }
+  });
+
+  it('follows a target the page replaced (a card re-rendered into its column) and listens on the new one', async () => {
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', title: 'Press the card', advanceOn: 'click' }, { id: 'after', title: 'After' }];
+    const page = (key: string) => <><div id="card" key={key}>Card</div><Onboarding steps={steps} defaultOpen reducedMotion /></>;
+    const { rerender } = render(page('a'));
+    boxes.card = { x: 500, y: 300, width: 120, height: 40 };
+    rerender(page('b'));
+    // A key (or a drag, or a transition) starts the measuring that finds it again.
+    fireEvent.keyDown(document.body, { key: 'Shift' });
+    frames();
+    expect(ringPath()).toMatch(/^M500 294H620/);
+    fireEvent.click(document.querySelector('#card')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('leaves the arrows and Esc to a focused draggable even outside a drag', () => {
+    const onFinish = vi.fn();
+    render(<Board onFinish={onFinish} />);
+    document.querySelector<HTMLElement>('#card')!.focus();
+    key('ArrowRight');
+    key('Escape');
+    expect(dialog()).toHaveAccessibleName('Drag the card to Done');
+    expect(onFinish).not.toHaveBeenCalled();
+    dialog().focus();
+    key('Escape');
+    expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'drag' });
+  });
+
+  it('goes round the pill, the target and the areas with Tab', () => {
+    render(
+      <>
+        <div id="card"><button type="button">Grab</button></div>
+        <div id="column"><button type="button">Drop here</button></div>
+        <Onboarding steps={[{ id: 'drag', target: '#card', areas: ['#column'], title: 'Drag it' }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion />
+      </>,
+    );
+    const order: string[] = [];
+    for (let at = 0; at < 5; at += 1) {
+      key('Tab');
+      order.push(document.activeElement?.textContent ?? '');
+    }
+    expect(order).toEqual(['Skip', 'Next', 'Grab', 'Drop here', 'Skip']);
+  });
+
+  it('warns in development about an area that can never point at anything', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<Onboarding steps={[{ id: 'drag', target: '#card', areas: ['', { testId: '' }], title: 'Drag it' }]} />);
+    expect(warn.mock.calls.map(([message]) => message)).toEqual([
+      'Onboarding: area 1 of step "drag" is an empty selector; it is left out.',
+      'Onboarding: area 2 of step "drag" is a { testId } without a value; it is left out.',
+    ]);
+  });
+
+  it('takes no HTML drag the page cancelled: Next, Esc and the scroll to the next target stay the tour\'s', () => {
+    const scrollIntoView = vi.fn();
+    const saved = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    boxes.far = { x: 100, y: 2000, width: 120, height: 40 };
+    const onFinish = vi.fn();
+    const steps: OnboardingStep[] = [{ id: 'drag', target: '#card', title: 'Swipe it' }, { id: 'far', target: '#far', title: 'Far away' }, { id: 'end', title: 'End' }];
+    try {
+      render(<><div id="card" draggable><img id="picture" alt="" /></div><div id="far">Far</div><Onboarding steps={steps} defaultOpen reducedMotion onFinish={onFinish} /></>);
+      // A swipe that owns its pointer cancels the drag of a link or an image inside (the toast's gestures do).
+      const picture = document.querySelector('#picture')!;
+      picture.addEventListener('dragstart', (event) => event.preventDefault());
+      fireEvent.dragStart(picture);
+      frames();
+      expect(layer()).not.toHaveAttribute('data-dragging');
+      // One cancelled further along, after the tour's capturing listener, and with its propagation stopped: decided a task later.
+      const card = document.querySelector('#card')!;
+      const stop = (event: Event) => {
+        event.preventDefault();
+        event.stopPropagation();
+      };
+      card.addEventListener('dragstart', stop);
+      fireEvent.dragStart(card);
+      act(() => vi.advanceTimersByTime(0));
+      expect(layer()).not.toHaveAttribute('data-dragging');
+      card.removeEventListener('dragstart', stop);
+      fireEvent.click(button('Next'));
+      expect(dialog()).toHaveAccessibleName('Far away');
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      dialog().focus();
+      key('Escape');
+      expect(onFinish).toHaveBeenCalledWith({ reason: 'skipped', step: 'far' });
+    } finally {
+      Element.prototype.scrollIntoView = saved;
+    }
+  });
+
+  it('ends an HTML drag that never sent its dragend at the next pointer event, but not at the pointercancel that starts it', () => {
+    render(<><div id="card" draggable>Card</div><Onboarding steps={[{ id: 'drag', target: '#card', title: 'Drag it' }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion /></>);
+    const card = document.querySelector('#card')!;
+    // A drag whose propagation the page stopped but did not cancel is a drag.
+    const stop = (event: Event) => event.stopPropagation();
+    card.addEventListener('dragstart', stop);
+    fireEvent.dragStart(card);
+    act(() => vi.advanceTimersByTime(0));
+    expect(layer()).toHaveAttribute('data-dragging');
+    card.removeEventListener('dragstart', stop);
+    fireEvent.pointerCancel(document);
+    expect(layer()).toHaveAttribute('data-dragging');
+    // No dragend came: the pointer moving with no button down ends it.
+    fireEvent.pointerMove(document, { clientX: 300, clientY: 300, buttons: 0 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    // And so does a pointer going down or up.
+    fireEvent.dragStart(card);
+    expect(layer()).toHaveAttribute('data-dragging');
+    fireEvent.pointerDown(document.body, { clientX: 10, clientY: 10 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    fireEvent.pointerUp(document);
+    fireEvent.dragStart(card);
+    expect(layer()).toHaveAttribute('data-dragging');
+    fireEvent.pointerUp(document);
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    // The measuring loop stops once things are calm again.
+    frames(20);
+    expect(vi.getTimerCount()).toBe(0);
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('ends a press whose pointerup got lost (a Ctrl+click\'s context menu) when the pointer moves with no button down', () => {
+    render(<Board />);
+    const card = document.querySelector<HTMLElement>('#card')!;
+    fireEvent.pointerDown(card, { clientX: 160, clientY: 220 });
+    fireEvent.pointerMove(document, { clientX: 200, clientY: 240, buttons: 1 });
+    expect(layer()).toHaveAttribute('data-dragging');
+    // The menu took the pointerup; the mouse moves on with no button down.
+    fireEvent.pointerMove(document, { clientX: 260, clientY: 300, buttons: 0 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    // A press that never moved and lost its pointerup: a later move with no button is no drag.
+    fireEvent.pointerDown(card, { clientX: 160, clientY: 220 });
+    fireEvent.pointerMove(document, { clientX: 400, clientY: 400, buttons: 0 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    fireEvent.pointerMove(document, { clientX: 500, clientY: 500, buttons: 1 });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+    // A touch in contact reports its button: it drags as before.
+    fireEvent.pointerDown(card, { clientX: 160, clientY: 220, pointerType: 'touch' });
+    fireEvent.pointerMove(document, { clientX: 200, clientY: 240, buttons: 1, pointerType: 'touch' });
+    expect(layer()).toHaveAttribute('data-dragging');
+    fireEvent.pointerUp(document, { pointerType: 'touch' });
+    expect(layer()).not.toHaveAttribute('data-dragging');
+  });
+
+  it('goes on by a press on the target alone for requireAction without advanceOn, and on the areas too with advanceOn', async () => {
+    const page = (step: OnboardingStep) => <><div id="card">Card</div><div id="column">Done</div><Onboarding steps={[step, { id: 'after', title: 'After' }]} defaultOpen reducedMotion /></>;
+    const { unmount } = render(page({ id: 'drag', target: '#card', areas: ['#column'], title: 'Press the card', requireAction: true }));
+    fireEvent.click(document.querySelector('#column')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('Press the card');
+    fireEvent.click(document.querySelector('#card')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+    unmount();
+
+    render(page({ id: 'drag', target: '#card', areas: ['#column'], title: 'Press the card', advanceOn: 'click', requireAction: true }));
+    fireEvent.click(document.querySelector('#column')!);
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  });
+
+  it('scrolls to the target and moves focus into the pill once the press that changed the step ends', async () => {
+    const scrollIntoView = vi.fn();
+    const saved = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    boxes.slider = { x: 100, y: 200, width: 200, height: 20 };
+    boxes.far = { x: 100, y: 2000, width: 120, height: 40 };
+    const steps: OnboardingStep[] = [
+      { id: 'slide', target: '#slider', title: 'Slide it', advanceOn: { event: 'input', when: (event) => Number((event.target as HTMLInputElement).value) >= 50 } },
+      { id: 'far', target: '#far', title: 'Far away' },
+    ];
+    try {
+      render(<><input id="slider" type="range" defaultValue="0" /><div id="far">Far</div><Onboarding steps={steps} defaultOpen reducedMotion /></>);
+      const slider = document.querySelector<HTMLInputElement>('#slider')!;
+      slider.focus();
+      // The person holds the thumb and slides past the mark: the step changes under the pressed pointer.
+      fireEvent.pointerDown(slider, { clientX: 120, clientY: 210 });
+      fireEvent.input(slider, { target: { value: '60' } });
+      await passed();
+      expect(dialog()).toHaveAccessibleName('Far away');
+      expect(scrollIntoView).not.toHaveBeenCalled();
+      expect(slider).toHaveFocus();
+      fireEvent.pointerUp(document);
+      expect(scrollIntoView).toHaveBeenCalledTimes(1);
+      expect(dialog()).toHaveFocus();
+    } finally {
+      Element.prototype.scrollIntoView = saved;
+    }
+  });
+
+  it('keeps the cutout on the dragged element when the page takes it out mid-drag, and finds the target again once the drag ends', () => {
+    boxes.a = { x: 100, y: 200, width: 120, height: 40 };
+    boxes.b = { x: 400, y: 500, width: 120, height: 40 };
+    const page = (source: boolean) => <>{source ? <div id="a" className="card">A</div> : null}<div id="b" className="card">B</div><Onboarding steps={[{ id: 'drag', target: '.card', title: 'Drag a card' }]} defaultOpen reducedMotion /></>;
+    const { rerender } = render(page(true));
+    expect(ringPath()).toMatch(/^M100 194H220/);
+    fireEvent.pointerDown(document.querySelector('#a')!, { clientX: 160, clientY: 220 });
+    fireEvent.pointerMove(document, { clientX: 200, clientY: 240, buttons: 1 });
+    // A drag library takes the source out while its overlay moves: `.card` now finds the other card.
+    rerender(page(false));
+    frames(3);
+    expect(ringPath()).toMatch(/^M100 194H220/);
+    fireEvent.pointerUp(document);
+    frames(3);
+    expect(ringPath()).toMatch(/^M400 494H520/);
   });
 });
 
@@ -1563,7 +2064,7 @@ describe('Onboarding focus and announcements', () => {
     const steps: readonly OnboardingStep[] = [
       { id: 'create', target: '#create', title: 'Create a project' },
       { id: 'search', target: '#search', title: 'Find anything' },
-      { id: 'wait', target: '#create', title: 'Press it', advanceOn: 'click' },
+      { id: 'wait', target: '#create', title: 'Press it', advanceOn: 'click', requireAction: true },
     ];
     render(<Page><Onboarding steps={steps} defaultOpen reducedMotion /></Page>);
     await screen.findByRole('dialog');
@@ -1692,7 +2193,7 @@ describe('Onboarding focus and announcements', () => {
   });
 
   it('gives a one-step tour that waits for a press on its target only Skip', async () => {
-    render(<Page><Onboarding steps={[{ ...STEPS[0]!, advanceOn: 'click' }]} defaultOpen reducedMotion /></Page>);
+    render(<Page><Onboarding steps={[{ ...STEPS[0]!, requireAction: true }]} defaultOpen reducedMotion /></Page>);
     await screen.findByRole('dialog');
     expect(within(dialog()).getAllByRole('button').map((element) => element.textContent)).toEqual(['Skip']);
     expect(document.querySelector('.onboarding-count')).toBeNull();

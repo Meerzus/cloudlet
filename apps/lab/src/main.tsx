@@ -44,6 +44,15 @@ async function mount() {
     const scenario = (fixture === 'attention' ? createAttentionFixture : createSliderFixture)(params);
     cleanup = () => scenario.controller.dispose();
     root.render(<StrictMode>{scenario.element}</StrictMode>);
+  } else if (fixture === 'center') {
+    // The notification center over the page's own list; the main page has none.
+    await import('./fixture-styles.css');
+    await import('./center-fixture.css');
+    const { createCenterFixture } = await import('./center-fixture.js');
+    if (!active) return;
+    const scenario = createCenterFixture();
+    cleanup = scenario.dispose;
+    root.render(<StrictMode>{scenario.element}</StrictMode>);
   } else if (fixture === 'mobile' || fixture === 'accessibility' || params.has('surface')) {
     await import('./fixture-styles.css');
     if (!active) return;

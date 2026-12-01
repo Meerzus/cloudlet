@@ -10,6 +10,19 @@
   --cloudlet-tail-scale: .9;
   --cloudlet-control-min-size: 44px;
   --cloudlet-viewport-gutter: 16px;
+  /* The notification center's column; it never takes more than the viewport less 12px. */
+  --cloudlet-center-width: 392px;
+  /*
+   * The center's backdrop: the band it covers reaches this far past the column into the page; the
+   * strongest blur radius, at the edge; the tone over the blur and the tone without one, each the
+   * share of the background under the whole column, fading out across the band. The tone over the
+   * blur differs by theme (the light value here, the dark one with the dark theme below). The tones
+   * keep the column's own text at 4.5:1 over a busy page in both themes.
+   */
+  --cloudlet-center-backdrop-reach: 160px;
+  --cloudlet-center-blur: 16px;
+  --cloudlet-center-blur-tint: 38%;
+  --cloudlet-center-tint: 70%;
   --cloudlet-font-family: system-ui, sans-serif;
   --cloudlet-font-size: .875rem;
   /* Light theme; the dark values follow `data-theme` below. Border and neutral controls derive from the foreground. */
@@ -260,17 +273,333 @@
 .cloudlet-host[data-align="left"] .cloudlet-stack { margin-right: auto; }
 .cloudlet-host[data-align="right"] .cloudlet-stack { margin-left: auto; }
 @media (min-width: 48rem) { .cloudlet-host[data-position="auto"] { top: calc(var(--cloudlet-viewport-top, 0px) + var(--cloudlet-top)); bottom: auto; } }
-/* Dark theme: forced, or `system` on a dark page. Border and neutral controls follow the foreground. */
+/*
+ * The notification center: a column of cards at the left or right edge (`data-side`, physical, also
+ * in RTL). Its root carries `.cloudlet-host` for the tokens, the reset, the themes and the card
+ * parts, and `.cloudlet-center` for its own place. The column catches the pointer, gaps between cards
+ * included; the backdrop under it does not.
+ */
+.cloudlet-host.cloudlet-center {
+  top: 0; bottom: 0; left: auto; right: 0; width: min(var(--cloudlet-center-width), 100vw - 12px);
+  max-width: none; max-height: none; margin: 0;
+}
+.cloudlet-host.cloudlet-center[data-side="left"] { left: 0; right: auto; }
+/*
+ * The backdrop (`data-backdrop`): a container at the edge, the column's width and the reach wide,
+ * holding its layers, the tone last. The drawer's position fades each layer, never the container: an
+ * `opacity`, `filter`, `mask`, `clip-path` or `will-change` here or on the root would cut a blur in
+ * it off from the page. The tone is even under the whole column (its share of the background,
+ * `--cloudlet-center-tone-share`: `--cloudlet-center-tint`, or `--cloudlet-center-blur-tint` over
+ * blur layers) and fades out across the reach.
+ */
+.cloudlet-center .cloudlet-center-backdrop {
+  position: absolute; top: 0; bottom: 0; right: 0; width: min(calc(100% + var(--cloudlet-center-backdrop-reach)), 100vw); pointer-events: none;
+  --cloudlet-center-tone-to: left; --cloudlet-center-tone-share: var(--cloudlet-center-tint);
+}
+.cloudlet-center[data-side="left"] .cloudlet-center-backdrop { right: auto; left: 0; --cloudlet-center-tone-to: right; }
+.cloudlet-center .cloudlet-center-backdrop > * { position: absolute; inset: 0; }
+.cloudlet-center .cloudlet-center-tone {
+  --cloudlet-center-column: min(var(--cloudlet-center-width), 100vw - 12px);
+  background: linear-gradient(to var(--cloudlet-center-tone-to), color-mix(in oklab, var(--cloudlet-background) var(--cloudlet-center-tone-share), transparent) var(--cloudlet-center-column),
+    transparent calc(var(--cloudlet-center-column) + var(--cloudlet-center-backdrop-reach)));
+}
+/*
+ * `blur` (`data-backdrop-layers`, 1 to 8): blur layers under the tone, each in a box only as wide as
+ * its band, since a blur costs by its area. The zone, the reach and 90px into the column, splits into
+ * a step per layer; the layer `k` steps from the edge (`data-cloudlet-layer`) starts
+ * `layers - 1 - k` steps from the band's inner side and spans three, its mask rising over the first
+ * and falling over the last, so neighbours overlap and no line shows where one ends; the strongest
+ * (0) reaches the edge. Radii halve from `--cloudlet-center-blur` away from the edge; a single layer
+ * blurs 0.7 of it and fades in over the whole zone. The tone over them is
+ * `--cloudlet-center-blur-tint`. A window narrower than 48rem and a browser without `backdrop-filter`
+ * show no blur layers, only the tone of `tint`.
+ */
+.cloudlet-center .cloudlet-center-blur { display: none; }
+.cloudlet-center[data-backdrop-layers="1"] { --cloudlet-center-layers: 1; }
+.cloudlet-center[data-backdrop-layers="2"] { --cloudlet-center-layers: 2; }
+.cloudlet-center[data-backdrop-layers="3"] { --cloudlet-center-layers: 3; }
+.cloudlet-center[data-backdrop-layers="4"] { --cloudlet-center-layers: 4; }
+.cloudlet-center[data-backdrop-layers="5"] { --cloudlet-center-layers: 5; }
+.cloudlet-center[data-backdrop-layers="6"] { --cloudlet-center-layers: 6; }
+.cloudlet-center[data-backdrop-layers="7"] { --cloudlet-center-layers: 7; }
+.cloudlet-center[data-backdrop-layers="8"] { --cloudlet-center-layers: 8; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="0"] { --cloudlet-center-layer: 0; --cloudlet-center-layer-blur: 1; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="1"] { --cloudlet-center-layer: 1; --cloudlet-center-layer-blur: .5; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="2"] { --cloudlet-center-layer: 2; --cloudlet-center-layer-blur: .25; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="3"] { --cloudlet-center-layer: 3; --cloudlet-center-layer-blur: .125; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="4"] { --cloudlet-center-layer: 4; --cloudlet-center-layer-blur: .0625; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="5"] { --cloudlet-center-layer: 5; --cloudlet-center-layer-blur: .03125; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="6"] { --cloudlet-center-layer: 6; --cloudlet-center-layer-blur: .015625; }
+.cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="7"] { --cloudlet-center-layer: 7; --cloudlet-center-layer-blur: .0078125; }
+.cloudlet-center[data-backdrop-layers="1"] .cloudlet-center-blur { --cloudlet-center-layer-blur: .7; }
+@supports (backdrop-filter: blur(1px)) {
+  @media (min-width: 48rem) {
+    .cloudlet-center .cloudlet-center-blur {
+      --cloudlet-center-step: calc((var(--cloudlet-center-backdrop-reach) + 90px) / var(--cloudlet-center-layers));
+      --cloudlet-center-from: calc((var(--cloudlet-center-layers) - 1 - var(--cloudlet-center-layer)) * var(--cloudlet-center-step));
+      display: block; left: var(--cloudlet-center-from); right: auto;
+      width: min(3 * var(--cloudlet-center-step), 100% - var(--cloudlet-center-from));
+      contain: strict; pointer-events: none;
+      backdrop-filter: blur(calc(var(--cloudlet-center-blur) * var(--cloudlet-center-layer-blur)));
+      mask-image: linear-gradient(to right, transparent, #000 var(--cloudlet-center-step), #000 calc(2 * var(--cloudlet-center-step)), transparent calc(3 * var(--cloudlet-center-step)));
+    }
+    .cloudlet-center .cloudlet-center-blur[data-cloudlet-layer="0"] { right: 0; width: auto; mask-image: linear-gradient(to right, transparent, #000 var(--cloudlet-center-step)); }
+    .cloudlet-center[data-side="left"] .cloudlet-center-blur {
+      left: auto; right: var(--cloudlet-center-from);
+      mask-image: linear-gradient(to left, transparent, #000 var(--cloudlet-center-step), #000 calc(2 * var(--cloudlet-center-step)), transparent calc(3 * var(--cloudlet-center-step)));
+    }
+    .cloudlet-center[data-side="left"] .cloudlet-center-blur[data-cloudlet-layer="0"] { left: 0; mask-image: linear-gradient(to left, transparent, #000 var(--cloudlet-center-step)); }
+    .cloudlet-center[data-backdrop-layers] .cloudlet-center-backdrop { --cloudlet-center-tone-share: var(--cloudlet-center-blur-tint); }
+  }
+}
+.cloudlet-center .cloudlet-center-column {
+  position: absolute; inset: 0; display: flex; flex-direction: column; min-height: 0; pointer-events: auto;
+  padding-top: var(--cloudlet-safe-top); touch-action: pan-y;
+}
+.cloudlet-center[data-side="right"] .cloudlet-center-column { padding-right: var(--cloudlet-safe-right); }
+.cloudlet-center[data-side="left"] .cloudlet-center-column { padding-left: var(--cloudlet-safe-left); }
+.cloudlet-center .cloudlet-center-header { display: flex; align-items: center; gap: 8px; flex: none; padding-block: 16px 8px; padding-inline: 26px 18px; }
+.cloudlet-center .cloudlet-center-heading { flex: 1; min-width: 0; font-size: .9375rem; font-weight: 600; line-height: 1.3; letter-spacing: -.01em; }
+.cloudlet-center .cloudlet-center-heading:focus { outline: none; }
+.cloudlet-center .cloudlet-center-heading:focus-visible { outline: 2px solid var(--cloudlet-focus); outline-offset: 2px; border-radius: 4px; }
+.cloudlet-host.cloudlet-center .cloudlet-close { position: relative; top: auto; inset-inline-end: auto; flex: none; }
+.cloudlet-center .cloudlet-center-scroll {
+  flex: 1; min-height: 0; overflow-y: auto; overflow-x: clip; overscroll-behavior: contain; touch-action: pan-y; scrollbar-width: none;
+  pointer-events: none;
+}
+/*
+ * A card swiped away from the edge, and the copy flying off for it, are not cut at the column's inner
+ * edge: the scroll box reaches a column's width further into the page and lets the pointer through
+ * there; the stack inside it catches the pointer as the column did.
+ */
+.cloudlet-center[data-side="right"] .cloudlet-center-scroll { margin-left: calc(-1 * var(--cloudlet-center-width)); padding-left: var(--cloudlet-center-width); }
+.cloudlet-center[data-side="left"] .cloudlet-center-scroll { margin-right: calc(-1 * var(--cloudlet-center-width)); padding-right: var(--cloudlet-center-width); }
+/* The list's places are measured from this box; copies of cleared cards leave over it, outside the list. */
+.cloudlet-center .cloudlet-center-stack {
+  position: relative; pointer-events: auto;
+  padding-block: 4px calc(12px + var(--cloudlet-safe-bottom)); padding-inline: 12px;
+}
+.cloudlet-center .cloudlet-center-list { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.cloudlet-center .cloudlet-center-exits { position: absolute; inset: 0; pointer-events: none; }
+.cloudlet-center .cloudlet-center-exits > .cloudlet-card { position: absolute; margin: 0; }
+/* An edge's copy keeps the edge's look while it leaves. */
+.cloudlet-center .cloudlet-center-exits > [data-cloudlet-edge] {
+  overflow: hidden; background: color-mix(in oklab, var(--cloudlet-foreground) 5%, var(--cloudlet-background)); box-shadow: 0 4px 12px -8px rgb(0 0 0 / .3);
+}
+.cloudlet-center .cloudlet-center-exits > [data-cloudlet-edge] > * { opacity: 0; }
+.cloudlet-center .cloudlet-center-empty { padding: 28px 16px; text-align: center; color: var(--cloudlet-muted); }
+/*
+ * Text that comes with a group (its heading row, the button under its stack) and the empty line
+ * blur in (`data-cloudlet-reveal`, set once the panel stands); what leaves blurs out as an inert copy
+ * where it stood. Both over `--cloudlet-center-stack-reveal` from a `--cloudlet-center-stack-blur`
+ * blur, written from the motion constants; reduced motion fades them without a blur.
+ */
+@keyframes cloudlet-center-reveal { from { opacity: 0; filter: blur(var(--cloudlet-center-stack-blur, 4px)); } }
+@keyframes cloudlet-center-unreveal { to { opacity: 0; filter: blur(var(--cloudlet-center-stack-blur, 4px)); } }
+@keyframes cloudlet-center-appear { from { opacity: 0; } }
+@keyframes cloudlet-center-disappear { to { opacity: 0; } }
+.cloudlet-center [data-cloudlet-reveal] { animation: cloudlet-center-reveal var(--cloudlet-center-stack-reveal, 160ms) ease-out backwards; }
+/* The empty line waits for the cleared cards to be on their way out, the button under a stack for its cards to gather. */
+.cloudlet-center :is(.cloudlet-center-empty, .cloudlet-center-more)[data-cloudlet-reveal] { animation-delay: var(--cloudlet-center-stack-reveal, 160ms); }
+.cloudlet-center .cloudlet-center-exits > [data-cloudlet-unreveal] {
+  position: absolute; margin: 0; pointer-events: none; animation: cloudlet-center-unreveal var(--cloudlet-center-stack-reveal, 160ms) ease-in forwards;
+}
+.cloudlet-center[data-reduced-motion="true"] [data-cloudlet-reveal] { animation-name: cloudlet-center-appear; animation-duration: var(--cloudlet-center-reduced, 80ms); animation-delay: 0s; }
+.cloudlet-center[data-reduced-motion="true"] .cloudlet-center-exits > [data-cloudlet-unreveal] { animation-name: cloudlet-center-disappear; animation-duration: var(--cloudlet-center-reduced, 80ms); }
+/* A card is the Island's card: the same parts, a CSS surface in place of the morphing SVG. */
+/* The drawer moves a card with `translate` (its trail); arrival, reflow and leaving use `transform` from the top. */
+.cloudlet-center .cloudlet-card {
+  position: relative; display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; transform-origin: 50% 0;
+  border: 1px solid var(--cloudlet-border); border-radius: var(--cloudlet-island-radius);
+  background: var(--cloudlet-background); box-shadow: var(--cloudlet-shadow);
+}
+.cloudlet-center .cloudlet-card-head { display: flex; align-items: flex-start; min-width: 0; }
+.cloudlet-center .cloudlet-card .cloudlet-heading { padding-block: 10px 6px; padding-inline: 14px 8px; }
+.cloudlet-center .cloudlet-card .cloudlet-title {
+  margin: 0; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
+}
+.cloudlet-host.cloudlet-center .cloudlet-body { max-height: none; overflow: visible; touch-action: pan-y; }
+/* A card without an icon starts its text where the icon would stand. */
+.cloudlet-host.cloudlet-center .cloudlet-card[data-icon="none"] .cloudlet-body { padding-inline-start: 14px; }
+/* An unread notification (`read: false`): a dot in the card's start margin, level with the title. */
+.cloudlet-center .cloudlet-center-unread {
+  position: absolute; top: 19px; inset-inline-start: 4px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--cloudlet-info); pointer-events: none;
+}
+/*
+ * The time, and the clear button in its place on hover and while focus is in the card: they swap
+ * with a blur (`--cloudlet-center-swap*`, written from the motion constants), the shown one without
+ * a filter. A leaving copy keeps the side it showed, still.
+ */
+.cloudlet-center .cloudlet-when { position: relative; display: grid; place-items: center; flex: none; min-width: 32px; height: 32px; margin-block-start: 8px; margin-inline-end: 8px; }
+.cloudlet-center .cloudlet-when > * { grid-area: 1 / 1; }
+.cloudlet-center .cloudlet-time { color: var(--cloudlet-muted); font-size: .75rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cloudlet-center .cloudlet-card-clear { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
+.cloudlet-center .cloudlet-card:is(:focus-within, [data-cloudlet-swapped]) .cloudlet-card-clear { opacity: 1; filter: none; }
+.cloudlet-center .cloudlet-card:not([data-cloudlet-place="edge"]):is(:focus-within, [data-cloudlet-swapped]) .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
+@media (hover: hover) {
+  .cloudlet-center .cloudlet-card:hover .cloudlet-card-clear { opacity: 1; filter: none; }
+  .cloudlet-center .cloudlet-card:not([data-cloudlet-place="edge"]):hover .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
+}
+/*
+ * A collapsed stack's clear button, in place of its top card's time: the card's round clear button,
+ * which armed grows into a pill that says what it clears (its label's column from 0fr to 1fr, the
+ * cross blurring out and the label in), in the error tint. Armed it stays without hover or focus.
+ */
+.cloudlet-host.cloudlet-center button.cloudlet-center-stack-clear {
+  display: grid; grid-template-columns: 0fr; justify-content: center; width: auto; min-width: 32px; border-radius: 16px;
+}
+.cloudlet-center .cloudlet-center-stack-clear > svg { position: absolute; inset: 0; margin: auto; }
+.cloudlet-center .cloudlet-center-stack-clear-label { min-width: 0; overflow: hidden; opacity: 0; filter: blur(2px); white-space: nowrap; }
+.cloudlet-center .cloudlet-center-stack-clear-label > span { display: block; padding-inline: 12px; font-size: .75rem; font-weight: 500; line-height: 32px; }
+.cloudlet-host.cloudlet-center button.cloudlet-center-stack-clear[data-armed="true"] {
+  grid-template-columns: 1fr; opacity: 1; filter: none;
+  color: color-mix(in oklab, var(--cloudlet-error) 70%, var(--cloudlet-foreground));
+  background: color-mix(in oklab, var(--cloudlet-error) 14%, transparent);
+}
+.cloudlet-center .cloudlet-center-stack-clear[data-armed="true"] > svg { opacity: 0; filter: blur(2px); }
+.cloudlet-center .cloudlet-center-stack-clear[data-armed="true"] > .cloudlet-center-stack-clear-label { opacity: 1; filter: none; }
+.cloudlet-center .cloudlet-card:has(.cloudlet-center-stack-clear[data-armed="true"]) .cloudlet-time { opacity: 0; filter: blur(var(--cloudlet-center-swap-blur, 4px)); }
+@media (hover: hover) {
+  .cloudlet-host.cloudlet-center button.cloudlet-center-stack-clear[data-armed="true"]:hover { background: color-mix(in oklab, var(--cloudlet-error) 22%, transparent); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .cloudlet-center:not([data-reduced-motion="true"]) .cloudlet-card .cloudlet-center-stack-clear {
+    transition: grid-template-columns .32s cubic-bezier(.32, .72, 0, 1), opacity var(--cloudlet-center-swap, 180ms), filter var(--cloudlet-center-swap, 180ms), background-color .15s, color .15s;
+  }
+  .cloudlet-center:not([data-reduced-motion="true"]) .cloudlet-center-stack-clear > * { transition: opacity .2s, filter .2s; }
+}
+/* Reduced motion: the pill is there at once, its labels fade without a blur. */
+.cloudlet-center[data-reduced-motion="true"] .cloudlet-center-stack-clear > * { filter: none; transition: opacity var(--cloudlet-center-reduced, 80ms); }
+/* The header's Clear all and a group's Clear: the Island's two-step pill (`.cloudlet-clear`), sized to the row. */
+.cloudlet-center .cloudlet-center-clear-all { flex: none; }
+.cloudlet-center .cloudlet-center-group-clear { flex: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .cloudlet-center:not([data-reduced-motion="true"]) :is(.cloudlet-time, .cloudlet-card-clear) {
+    transition: opacity var(--cloudlet-center-swap, 180ms), filter var(--cloudlet-center-swap, 180ms), background-color .15s;
+  }
+}
+/* Reduced motion: the same swap as a short fade, no blur. */
+.cloudlet-center[data-reduced-motion="true"] .cloudlet-card :is(.cloudlet-time, .cloudlet-card-clear) { filter: none; transition: opacity var(--cloudlet-center-reduced, 80ms); }
+.cloudlet-center .cloudlet-center-exits :is(.cloudlet-time, .cloudlet-card-clear) { transition: none; }
+/*
+ * A group of two notifications or more. Collapsed, it is a stack: its top card in the flow and up to
+ * two edges under it, each bottom-aligned with the top card, `--cloudlet-center-stack-step` lower
+ * than the one above and narrower by `--cloudlet-center-stack-shrink` (both written from the motion
+ * constants) and clipped to the top card's height (`--cloudlet-center-stack-top`, measured), a shade
+ * off the card's surface, with nothing to read and no pointer; the rest lie hidden behind the second
+ * edge. Under it a muted button names the rest. Expanded, a heading row (the name with its count,
+ * "Show less") stands over the group's own list. Each card lies over the next, in both states, so
+ * the cards spread out of the stack and gather back into it in order; an edge's content shows over
+ * `--cloudlet-center-stack-reveal` from a `--cloudlet-center-stack-blur` blur.
+ */
+.cloudlet-center .cloudlet-center-group-box { display: flex; flex-direction: column; min-width: 0; }
+.cloudlet-center .cloudlet-center-group-list { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.cloudlet-center .cloudlet-center-group[data-expanded="false"] .cloudlet-center-group-list { gap: 0; }
+.cloudlet-center .cloudlet-center-group[data-peeks="1"] .cloudlet-center-group-list { padding-bottom: var(--cloudlet-center-stack-step, 10px); }
+.cloudlet-center .cloudlet-center-group[data-peeks="2"] .cloudlet-center-group-list { padding-bottom: calc(2 * var(--cloudlet-center-stack-step, 10px)); }
+.cloudlet-center .cloudlet-center-group-list > .cloudlet-card:nth-child(1) { z-index: 3; }
+.cloudlet-center .cloudlet-center-group-list > .cloudlet-card:nth-child(2) { z-index: 2; }
+.cloudlet-center .cloudlet-center-group-list > .cloudlet-card:nth-child(3) { z-index: 1; }
+.cloudlet-center .cloudlet-card:is([data-cloudlet-place="edge"], [data-cloudlet-place="hidden"]) {
+  position: absolute; top: auto; left: 0; right: 0; overflow: hidden; pointer-events: none; transform-origin: 50% 100%;
+  background: color-mix(in oklab, var(--cloudlet-foreground) 5%, var(--cloudlet-background)); box-shadow: 0 4px 12px -8px rgb(0 0 0 / .3);
+  clip-path: inset(max(0px, calc(100% - var(--cloudlet-center-stack-top, 100%))) -48px -48px);
+}
+.cloudlet-center .cloudlet-center-group[data-peeks="1"] .cloudlet-card[data-cloudlet-place="edge"] { bottom: var(--cloudlet-center-stack-step, 10px); }
+.cloudlet-center .cloudlet-center-group[data-peeks="2"] .cloudlet-card:is([data-cloudlet-place="edge"], [data-cloudlet-place="hidden"]) { bottom: calc(2 * var(--cloudlet-center-stack-step, 10px)); }
+.cloudlet-center .cloudlet-card[data-cloudlet-place="edge"]:nth-child(2) {
+  translate: 0 var(--cloudlet-center-stack-step, 10px); scale: calc(1 - var(--cloudlet-center-stack-shrink, .06));
+}
+.cloudlet-center .cloudlet-card:is([data-cloudlet-place="edge"]:nth-child(3), [data-cloudlet-place="hidden"]) {
+  translate: 0 calc(2 * var(--cloudlet-center-stack-step, 10px)); scale: calc(1 - 2 * var(--cloudlet-center-stack-shrink, .06));
+}
+.cloudlet-center .cloudlet-card[data-cloudlet-place="hidden"] { visibility: hidden; }
+.cloudlet-center .cloudlet-card:is([data-cloudlet-place="edge"], [data-cloudlet-place="hidden"]) > * { opacity: 0; filter: blur(var(--cloudlet-center-stack-blur, 4px)); }
+@media (prefers-reduced-motion: no-preference) {
+  .cloudlet-center:not([data-reduced-motion="true"]) .cloudlet-center-group-list > .cloudlet-card {
+    transition: background-color var(--cloudlet-center-stack-reveal, 160ms), box-shadow var(--cloudlet-center-stack-reveal, 160ms);
+  }
+  .cloudlet-center:not([data-reduced-motion="true"]) .cloudlet-center-group-list > .cloudlet-card > * {
+    transition: opacity var(--cloudlet-center-stack-reveal, 160ms), filter var(--cloudlet-center-stack-reveal, 160ms);
+  }
+}
+/* Reduced motion: an edge's content shows and hides with a short fade, no blur. */
+.cloudlet-center[data-reduced-motion="true"] .cloudlet-center-group-list > .cloudlet-card > * { filter: none; transition: opacity var(--cloudlet-center-reduced, 80ms); }
+.cloudlet-center .cloudlet-center-more {
+  position: relative; align-self: center; max-width: 100%; min-width: 0; min-height: 24px; margin-top: 4px; padding: 2px 10px; border-radius: 12px;
+  font-size: .75rem; line-height: 1.4; color: var(--cloudlet-muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
+}
+.cloudlet-center .cloudlet-center-group-header { display: flex; align-items: center; gap: 8px; min-height: 40px; margin-bottom: 2px; padding-inline: 6px 2px; }
+.cloudlet-center .cloudlet-center-group-heading { flex: 1; min-width: 0; margin: 0; font-size: inherit; font-weight: inherit; }
+.cloudlet-center .cloudlet-center-group-title {
+  position: relative; justify-content: flex-start; gap: 6px; max-width: 100%; min-width: 0; min-height: 32px; padding: 4px 8px; border-radius: 10px;
+  font-size: .8125rem; font-weight: 600; line-height: 1.3; text-align: start;
+}
+.cloudlet-center .cloudlet-center-group-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cloudlet-center .cloudlet-center-group-count { flex: none; color: var(--cloudlet-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+/* "Show less" is an action pill the size of the group's Clear beside it: 32 px, the smaller text. */
+.cloudlet-host.cloudlet-center .cloudlet-center-show-less { flex: none; font-size: .75rem; }
+/* The text buttons of a group keep the 44 px hit area the other controls have. */
+.cloudlet-center :is(.cloudlet-center-group-title, .cloudlet-center-more)::before {
+  content: ""; position: absolute; inset-block: -10px; inset-inline: 0;
+}
+/*
+ * Text that stands on a backdrop (`blur`, `tint`) rather than on a card, the empty line, the button
+ * under a stack and a group's count, takes the foreground: the muted grey falls under 4.5:1 over a
+ * busy page through any tone that still shows the page.
+ */
+.cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-empty, .cloudlet-center-more, .cloudlet-center-group-count) { color: var(--cloudlet-foreground); }
+/*
+ * The controls that stand on a backdrop rather than on a card, the header's Clear all and close
+ * button and an expanded group's Show less and Clear, are solid pills: a translucent one let the busy
+ * page through under its label, its armed label and the cross, below 4.5:1 for the text and 3:1 for
+ * the cross. Solid, they read as they do on the Island's card; hover and the armed tint stay solid.
+ */
+.cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-header, .cloudlet-center-group-header) :is(.cloudlet-close, .cloudlet-action, .cloudlet-clear) {
+  background: color-mix(in oklab, var(--cloudlet-foreground) 8%, var(--cloudlet-background));
+}
+.cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-header, .cloudlet-center-group-header) .cloudlet-clear[data-armed="true"] {
+  background: color-mix(in oklab, var(--cloudlet-error) 14%, var(--cloudlet-background));
+}
+@media (hover: hover) {
+  .cloudlet-center :is(.cloudlet-center-group-title, .cloudlet-center-more):hover { background: var(--cloudlet-action-background); }
+  .cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-header, .cloudlet-center-group-header) :is(.cloudlet-close, .cloudlet-action, .cloudlet-clear):hover {
+    background: color-mix(in oklab, var(--cloudlet-foreground) 13%, var(--cloudlet-background));
+  }
+  .cloudlet-center:not([data-backdrop="none"]) :is(.cloudlet-center-header, .cloudlet-center-group-header) .cloudlet-clear[data-armed="true"]:hover {
+    background: color-mix(in oklab, var(--cloudlet-error) 22%, var(--cloudlet-background));
+  }
+  .cloudlet-center .cloudlet-center-more:hover { color: var(--cloudlet-foreground); }
+}
+/* Without hover a tap on the time never hits the hidden button; there cards clear by swipe. */
+@media (hover: none) { .cloudlet-center .cloudlet-card:not(:focus-within) .cloudlet-card-clear { pointer-events: none; } }
+/*
+ * The system's reduced transparency: the tone of `tint` in place of the blur (the app's way, `tint`
+ * and `data-reduced-transparency`, says it in `data-backdrop`). These rules come after the blur's
+ * and outrank or match them.
+ */
+@media (prefers-reduced-transparency: reduce) {
+  .cloudlet-center .cloudlet-center-backdrop > .cloudlet-center-blur { display: none; }
+  .cloudlet-center[data-backdrop-layers] .cloudlet-center-backdrop { --cloudlet-center-tone-share: var(--cloudlet-center-tint); }
+}
+/*
+ * Dark theme: forced, or `system` on a dark page. Border and neutral controls follow the foreground.
+ * The center's tone over the blur is deeper: a dark column needs more of its background to keep its
+ * text readable over a busy page.
+ */
 .cloudlet-host[data-theme="dark"] {
   --cloudlet-background: #1c1c1e; --cloudlet-foreground: #f5f5f7; --cloudlet-muted: #a1a1aa; --cloudlet-focus: #93b4ff;
   --cloudlet-shadow: 0 12px 32px -12px rgb(0 0 0 / .6); color-scheme: dark;
   --cloudlet-tail-background: color-mix(in oklab, var(--cloudlet-foreground) 14%, var(--cloudlet-background)); --cloudlet-tail-border: color-mix(in oklab, var(--cloudlet-foreground) 18%, transparent);
+  --cloudlet-center-blur-tint: 58%;
 }
 @media (prefers-color-scheme: dark) {
   .cloudlet-host[data-theme="system"] {
     --cloudlet-background: #1c1c1e; --cloudlet-foreground: #f5f5f7; --cloudlet-muted: #a1a1aa; --cloudlet-focus: #93b4ff;
     --cloudlet-shadow: 0 12px 32px -12px rgb(0 0 0 / .6); color-scheme: dark;
     --cloudlet-tail-background: color-mix(in oklab, var(--cloudlet-foreground) 14%, var(--cloudlet-background)); --cloudlet-tail-border: color-mix(in oklab, var(--cloudlet-foreground) 18%, transparent);
+    --cloudlet-center-blur-tint: 58%;
   }
 }
 @keyframes cloudlet-spin { to { transform: rotate(360deg); } }
@@ -297,8 +626,15 @@
   .cloudlet-host .cloudlet-dot { background: Canvas; outline: 1px solid CanvasText; }
   .cloudlet-host .cloudlet-indicator [aria-current="true"] .cloudlet-dot { background: CanvasText; }
   .cloudlet-host :is(.cloudlet-close, .cloudlet-action, .cloudlet-clear, .cloudlet-overflow button) { border: 1px solid ButtonText; }
-  .cloudlet-host .cloudlet-clear[data-armed="true"] { border-width: 2px; }
+  .cloudlet-host :is(.cloudlet-clear, .cloudlet-center-stack-clear)[data-armed="true"] { border-width: 2px; }
   .cloudlet-host .cloudlet-field { color: FieldText; background: Field; border-color: CanvasText; }
   .cloudlet-host .cloudlet-field[aria-invalid="true"] { border-width: 2px; }
   .cloudlet-host .cloudlet-action.cloudlet-submit { forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: Highlight; }
+  /* No backdrop: under a center that has one (`blur`, `tint`) the column is solid. */
+  .cloudlet-center .cloudlet-center-backdrop { display: none; }
+  .cloudlet-center:not([data-backdrop="none"]) .cloudlet-center-column { background: Canvas; }
+  .cloudlet-center .cloudlet-card { border-color: CanvasText; box-shadow: none; }
+  .cloudlet-center .cloudlet-center-unread { forced-color-adjust: none; background: Highlight; }
+  /* The edges of a stack are their frames. */
+  .cloudlet-center .cloudlet-card[data-cloudlet-place="edge"] { background: Canvas; }
 }

@@ -4,10 +4,10 @@ import { Check, Copy } from 'lucide-react';
 import { useState } from 'react';
 import { useCopied } from '@/components/site/use-copied';
 import { DOCS_UI } from '@/lib/docs-ui-strings';
-import { codeText, type CodeToken } from '@/lib/toaster-settings';
+import { codeText, DEMO_FOLD_LINES, type CodeToken } from '@/lib/code-table';
 import { EXAMPLES } from './examples';
 import { CodeLines } from './preview-shell';
-import { DEMO_FOLD_LINES, useHeightGlide } from './use-height-glide';
+import { useHeightGlide } from './use-height-glide';
 
 /**
  * A live example of the docs, after shadcn's ComponentPreview: the component of an example file on

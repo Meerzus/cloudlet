@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { tableCode } from '../../apps/site/src/lib/code-table';
+import { codeText, tableCode } from '../../apps/site/src/lib/code-table';
 import { codeTable, codeTokens } from '../../apps/site/src/lib/code-tokens';
 import {
   inFormat,
@@ -18,7 +18,6 @@ import {
   rewriteColors,
   type ColorOrigins,
 } from '../../apps/site/src/lib/picker-settings';
-import { codeText } from '../../apps/site/src/lib/toaster-settings';
 
 /**
  * The code of the color picker's and the color palette's Preview: what each combination of the

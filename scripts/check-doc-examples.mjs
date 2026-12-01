@@ -127,8 +127,10 @@ try {
       paths: {
         '@cloudlet/toast': [resolve(root, 'packages/toast/src/index.ts')],
         '@cloudlet/toast/agent': [resolve(root, 'packages/toast/src/agent.ts')],
+        '@cloudlet/toast/center': [resolve(root, 'packages/toast/src/center.ts')],
         '@cloudlet/agent': [resolve(root, 'packages/agent/src/index.ts')],
         '@/components/ui/toaster': [resolve(root, 'registry/cloudlet/toaster.tsx')],
+        '@/components/ui/notification-center': [resolve(root, 'apps/site/src/components/ui/notification-center.tsx')],
         // The color picker registry item installs the site's own files at these paths.
         '@/components/ui/color-picker/color-picker': [resolve(root, 'apps/site/src/components/ui/color-picker/color-picker.tsx')],
         '@/components/ui/color-palette/color-palette': [resolve(root, 'apps/site/src/components/ui/color-palette/color-palette.tsx')],

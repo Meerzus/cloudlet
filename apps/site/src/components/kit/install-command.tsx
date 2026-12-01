@@ -1,9 +1,10 @@
 'use client';
 
 import { Check, Copy } from 'lucide-react';
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { useCopy } from '@/components/site/notifications';
 import { SEGMENT_STYLE, useSegmentIndicator } from '@/components/site/use-segment-indicator';
+import { pageStill } from '@/lib/reduced-motion';
 import { COMPONENTS, REGISTRY_NAMESPACE, registryCommand, type RegistryItem } from '@/lib/site';
 import { cn } from '@/lib/utils';
 
@@ -27,15 +28,19 @@ export interface InstallCommandProps {
 /**
  * The kit's install command, `npx shadcn@latest add @cloudlet/<item>`, with a switch of its
  * components. The switch follows COMPONENTS, so a new component is one more segment and nothing
- * else. A press copies the command and the page's Toaster confirms; the item's name and the copy
- * icon change by blur. On a phone the command wraps at its spaces instead of being cut.
+ * else; where the row is wider than its column it scrolls sideways, fading at the edge that hides a
+ * segment, and a chosen segment comes to its middle. A press copies the command and the page's
+ * Toaster confirms; the item's name and the copy icon change by blur. On a phone the command wraps
+ * at its spaces instead of being cut.
  */
 export function InstallCommand({ initial = 'toaster', item: held, onItemChange, switcher = true, align = 'start', className }: InstallCommandProps) {
   const [own, setOwn] = useState<RegistryItem>(initial);
   const item = held ?? own;
   // The item's name comes in by blur only after a switch, not on the first render.
   const [switched, setSwitched] = useState(false);
-  const segments = useSegmentIndicator(COMPONENTS.findIndex((component) => component.id === item));
+  const active = COMPONENTS.findIndex((component) => component.id === item);
+  const segments = useSegmentIndicator(active);
+  useSegmentScroll(segments.group, active);
   const command = registryCommand(item);
   const prefix = command.slice(0, command.length - `${REGISTRY_NAMESPACE}/${item}`.length);
 
@@ -67,6 +72,39 @@ export function InstallCommand({ initial = 'toaster', item: held, onItemChange, 
       </CommandButton>
     </div>
   );
+}
+
+/**
+ * A switch wider than its column scrolls: the edges that hide a segment fade (`data-more-start`,
+ * `data-more-end`), and the active segment is brought to the middle, smoothly unless motion is
+ * reduced. Only the switch scrolls, never the page.
+ */
+function useSegmentScroll(group: RefObject<HTMLDivElement | null>, active: number) {
+  useEffect(() => {
+    const root = group.current;
+    if (!root) return;
+    const edges = () => {
+      root.toggleAttribute('data-more-start', root.scrollLeft > 1);
+      root.toggleAttribute('data-more-end', root.scrollLeft + root.clientWidth < root.scrollWidth - 1);
+    };
+    edges();
+    root.addEventListener('scroll', edges, { passive: true });
+    // The row's own size stops at its column; the segments' (fonts landing) change what overflows.
+    const observer = new ResizeObserver(edges);
+    observer.observe(root);
+    for (const segment of root.querySelectorAll('[data-segment]')) observer.observe(segment);
+    return () => {
+      root.removeEventListener('scroll', edges);
+      observer.disconnect();
+    };
+  }, [group]);
+
+  useEffect(() => {
+    const root = group.current;
+    const target = root?.querySelectorAll<HTMLElement>('[data-segment]')[active];
+    if (!root || !target || root.scrollWidth <= root.clientWidth) return;
+    root.scrollTo({ left: target.offsetLeft + target.offsetWidth / 2 - root.clientWidth / 2, behavior: pageStill() ? 'auto' : 'smooth' });
+  }, [group, active]);
 }
 
 /**

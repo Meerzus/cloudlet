@@ -84,6 +84,17 @@ export const DOCS_UI = {
     finish: 'onFinish',
     codeTitle: 'Onboarding',
   },
+  /** The Preview of the notification center's page: the bell, three ways to fill its list, the panel's side and backdrop. */
+  notificationCenterPreview: {
+    settings: 'Notification center settings',
+    side: 'Side',
+    backdrop: 'Backdrop',
+    sendOne: 'Send a notification',
+    sendGroup: 'Send a group',
+    fromServer: 'Load from the server',
+    loading: 'Loading…',
+    codeTitle: 'NotificationCenter',
+  },
   styleEditor: {
     stage: 'Live preview',
     region: 'Style editor notifications',

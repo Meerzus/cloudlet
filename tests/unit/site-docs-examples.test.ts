@@ -24,13 +24,25 @@ describe('site docs live examples', () => {
   it('keeps every example a file a reader can copy: one exported component, the kit by the paths the CLI installs', () => {
     for (const name of files) {
       const { code, file } = exampleSource(name);
+      const center = name.startsWith('notification-center/');
       expect(file, name).toBe(`${name.split('/')[1]}.tsx`);
       expect(code, name).toBe(readFileSync(new URL(`${name}.tsx`, DIR), 'utf8').trimEnd());
-      expect(code.match(/^export /gmu), name).toHaveLength(1);
-      expect(code, name).toMatch(/^export function [A-Z]\w*\(\) \{$/mu);
+      expect(code.match(/^export function [A-Z]/gmu), name).toHaveLength(1);
+      if (center) {
+        // The center's examples take what the app's owner created as props; a helper the owner imports may be exported too.
+        expect(code, name).toMatch(/^export function [A-Z]\w*\(\{ [\w, ]+ \}: (Props|\{ [^}]+ \})\) \{$/mu);
+        expect(code.match(/^export /gmu)?.length, name).toBeLessThanOrEqual(2);
+        for (const line of code.match(/^export .*$/gmu) ?? []) expect(line, name).toMatch(/^export function \w+\(/u);
+      } else {
+        expect(code.match(/^export /gmu), name).toHaveLength(1);
+        expect(code, name).toMatch(/^export function [A-Z]\w*\(\) \{$/mu);
+      }
       const imports = [...code.matchAll(/from "([^"]+)"/gu)].map((match) => match[1]!);
       expect(imports.length, name).toBeGreaterThan(0);
-      for (const path of imports) expect(path, name).toMatch(/^(react|@\/components\/ui\/(color-picker\/color-picker|color-palette\/color-palette|onboarding\/onboarding|onboarding\/checklist))$/u);
+      const kit = center
+        ? /^(react|@cloudlet\/toast|@cloudlet\/toast\/center|@\/components\/ui\/notification-center)$/u
+        : /^(react|@\/components\/ui\/(color-picker\/color-picker|color-palette\/color-palette|onboarding\/onboarding|onboarding\/checklist))$/u;
+      for (const path of imports) expect(path, name).toMatch(kit);
       expect(code, name).not.toContain("'");
     }
   });

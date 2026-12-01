@@ -9,7 +9,7 @@ import { verbsOf } from '../../packages/agent/src/verbs.js';
 const STEPS: readonly OnboardingStep[] = [
   { id: 'create', target: '#create', title: 'Create a project', body: 'Start here.' },
   { id: 'search', target: '#search', title: 'Find anything', body: 'Search across projects.' },
-  { id: 'invite', target: '#invite', title: 'Invite your team', advanceOn: 'click' },
+  { id: 'invite', target: '#invite', title: 'Invite your team', advanceOn: 'click', requireAction: true },
   { id: 'done', title: 'You are all set' },
 ];
 
@@ -131,7 +131,7 @@ describe('useOnboardingAgent', () => {
     const agent = createAgent();
     const onFinish = vi.fn();
     const onOpenChange = vi.fn();
-    render(<Tour agent={agent} steps={STEPS.filter((item) => !item.advanceOn)} onFinish={onFinish} onOpenChange={onOpenChange} storageKey="tour" />);
+    render(<Tour agent={agent} steps={STEPS.filter((item) => !item.requireAction)} onFinish={onFinish} onOpenChange={onOpenChange} storageKey="tour" />);
     expect((await run(agent, 'start', ['done'])).ok).toBe(true);
     expect(onOpenChange).toHaveBeenCalledWith(true);
     expect(await screen.findByRole('dialog', { name: 'You are all set' })).toBeInTheDocument();
@@ -143,7 +143,7 @@ describe('useOnboardingAgent', () => {
   });
 
   it('leaves the way Done and Skip do: a completed tour opens past the screen, a closed one folds', async () => {
-    const steps = STEPS.filter((item) => !item.advanceOn);
+    const steps = STEPS.filter((item) => !item.requireAction);
     const dim = () => document.querySelector('.onboarding-dim')?.getAttribute('d') ?? '';
     const closing = () => document.querySelector<HTMLElement>('.onboarding')?.dataset.state;
     // The person's Done, for comparison.
@@ -194,9 +194,33 @@ describe('useOnboardingAgent', () => {
     expect((await run(agent, 'next')).ok).toBe(true);
   });
 
+  it('lets an agent past a step with advanceOn alone, which also goes on by Next', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'press', target: '#search', title: 'Press Search', advanceOn: 'click' }, STEPS[3]!];
+    render(<Tour agent={agent} steps={steps} />);
+    expect((entry(agent)?.steps as unknown[] | undefined)?.[1]).toMatchObject({ id: 'press', waitsForPerson: false });
+    expect((await run(agent, 'start', ['done'])).ok).toBe(true);
+    expect((await run(agent, 'go', ['press'])).ok).toBe(true);
+    expect(entry(agent)?.actions).toContain('next');
+    expect((await run(agent, 'next')).ok).toBe(true);
+    expect(entry(agent)?.step).toBe('done');
+  });
+
+  it('counts a step that requires the action, by a press without advanceOn, as waiting for the person', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'press', target: '#search', title: 'Press Search', requireAction: true }, STEPS[3]!];
+    render(<Tour agent={agent} steps={steps} />);
+    expect((entry(agent)?.steps as unknown[] | undefined)?.[1]).toMatchObject({ id: 'press', waitsForPerson: true });
+    expect((await run(agent, 'start', ['press'])).ok).toBe(true);
+    expect(await errorOf(agent, 'next')).toMatch(/waits for the person/);
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+    await passed();
+    expect(entry(agent)?.step).toBe('done');
+  });
+
   it('counts a step that goes on by an event on its target as waiting for the person', async () => {
     const agent = createAgent();
-    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'typed', target: '#search', title: 'Type a query', advanceOn: { event: 'input', when: () => true } }, STEPS[3]!];
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'typed', target: '#search', title: 'Type a query', advanceOn: { event: 'input', when: () => true }, requireAction: true }, STEPS[3]!];
     render(<Tour agent={agent} steps={steps} />);
     expect((entry(agent)?.steps as unknown[] | undefined)?.[1]).toMatchObject({ id: 'typed', waitsForPerson: true });
     expect((await run(agent, 'start', ['typed'])).ok).toBe(true);
@@ -489,7 +513,7 @@ describe('useOnboardingAgent with remind', () => {
 
   it('marks a completion by the agent\'s next on the last step, so the next show offers Don\'t show again', async () => {
     const agent = createAgent();
-    render(<RemindTour agent={agent} steps={STEPS.filter((item) => !item.advanceOn)} />);
+    render(<RemindTour agent={agent} steps={STEPS.filter((item) => !item.requireAction)} />);
     await screen.findByRole('dialog');
     expect(optOut()).toBeNull();
     expect((await run(agent, 'go', ['done'])).ok).toBe(true);
@@ -603,6 +627,18 @@ describe('useOnboardingAgent with steps that wait', () => {
     vi.useRealTimers();
   });
 
+  it('names an { id } or { testId } target it waits for, with the tour\'s testIdAttribute', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'by-id', target: { id: 'later' }, title: 'By id' }, { id: 'by-test-id', target: { testId: 'later' }, title: 'By test id' }];
+    render(<LaterPage agent={agent} steps={steps} testIdAttribute="data-cy" />);
+    expect((await run(agent, 'start', ['by-id'])).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toEqual({ step: 'by-id', for: 'target', target: 'id "later"' });
+    expect((await run(agent, 'go', ['by-test-id'])).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toEqual({ step: 'by-test-id', for: 'target', target: 'test id "later" ([data-cy])' });
+  });
+
   it('says the current step is waiting for its target until it appears, and refuses next meanwhile', async () => {
     const agent = createAgent();
     const changes = recorder(agent);
@@ -679,7 +715,7 @@ describe('useOnboardingAgent with steps that wait', () => {
 
   it('does not step past a step that waits for the person on another page; after its timeout it has next', async () => {
     const agent = createAgent();
-    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click', timeout: 1000 }, STEPS[3]!];
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click', requireAction: true, timeout: 1000 }, STEPS[3]!];
     render(<LaterPage agent={agent} steps={steps} />);
     expect(stepsOf(agent)?.[1]).toMatchObject({ id: 'gone', waitsForPerson: true });
     expect(await errorOf(agent, 'start', ['done'])).toMatch(/would move past step "gone"/);
@@ -709,7 +745,7 @@ describe('useOnboardingAgent with steps that wait', () => {
 
   it('forgets a missed target once the step is left: back on it with the target there, it waits for the person', async () => {
     const agent = createAgent();
-    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'late', target: '#later', title: 'Late', advanceOn: 'click', timeout: 1000 }, STEPS[3]!];
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'late', target: '#later', title: 'Late', advanceOn: 'click', requireAction: true, timeout: 1000 }, STEPS[3]!];
     const { rerender } = render(<LaterPage agent={agent} steps={steps} />);
     expect((await run(agent, 'start', ['late'])).ok).toBe(true);
     await settle(1000);
@@ -726,9 +762,9 @@ describe('useOnboardingAgent with steps that wait', () => {
     expect(entry(agent)?.step).toBe('done');
   });
 
-  it('lets an agent past the current step with advanceOn whose target is missing and timeout 0, as the tour keeps Next', async () => {
+  it('lets an agent past the current step with requireAction whose target is missing and timeout 0, as the tour keeps Next', async () => {
     const agent = createAgent();
-    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click', timeout: 0 }, STEPS[3]!];
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click', requireAction: true, timeout: 0 }, STEPS[3]!];
     render(<LaterPage agent={agent} steps={steps} />);
     expect(stepsOf(agent)?.[1]?.waitsForPerson).toBe(true);
     expect((await run(agent, 'start', ['gone'])).ok).toBe(true);

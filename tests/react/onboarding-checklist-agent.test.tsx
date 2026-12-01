@@ -139,10 +139,13 @@ describe('useOnboardingChecklistAgent', () => {
     expect(entry(agent)).toMatchObject({ active: 'create', actions: ['expand', 'show', 'hide'] });
     // The same task again changes nothing; another one moves the show.
     expect(await run(agent, 'show', ['create'])).toMatchObject({ ok: true, steps: [{ result: { active: 'create' } }] });
-    expect(await run(agent, 'hide')).toMatchObject({ ok: true, steps: [{ result: { expanded: false, active: null, done: 0 } }] });
+    // The show started from the open list: ending it opens the list again, and that is the agent's change too.
+    const changes = recorder(agent);
+    expect(await run(agent, 'hide')).toMatchObject({ ok: true, steps: [{ result: { expanded: true, active: null, done: 0 } }] });
+    expect(changes).toEqual([change('active', null, 'create', 'agent'), change('expanded', true, false, 'agent')]);
     expect(onActiveChange).toHaveBeenLastCalledWith(null);
     expect(onDoneChange).not.toHaveBeenCalled();
-    expect(entry(agent)).toMatchObject({ active: null, done: 0, actions: ['expand', 'show'] });
+    expect(entry(agent)).toMatchObject({ active: null, done: 0, actions: ['collapse', 'show'] });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(await errorOf(agent, 'hide')).toBe('"Checklist" shows no task now.');
   });
@@ -228,11 +231,13 @@ describe('useOnboardingChecklistAgent', () => {
     // The person's Close ends the show.
     changes.length = 0;
     fireEvent.click(within(await screen.findByRole('dialog', { name: 'Invite your team' })).getByRole('button', { name: 'Close' }));
-    expect(changes).toEqual([change('active', null, 'invite', 'user')]);
+    // The list it was shown from opens again: the person's change as well.
+    expect(changes).toEqual([change('active', null, 'invite', 'user'), change('expanded', true, false, 'user')]);
     // The app closes the checklist.
     changes.length = 0;
     fireEvent.click(screen.getByRole('button', { name: 'App closes' }));
-    expect(changes).toEqual([change('open', false, true, 'app')]);
+    // A closed checklist is not expanded either.
+    expect(changes).toEqual([change('open', false, true, 'app'), change('expanded', false, true, 'app')]);
     expect(entry(agent)).toMatchObject({ open: false, actions: [] });
   });
 

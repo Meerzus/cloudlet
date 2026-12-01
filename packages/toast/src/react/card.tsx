@@ -73,7 +73,7 @@ function control(name: string, children: ReactNode, onClick: () => void, props?:
   return <button type="button" data-cloudlet-control={name} {...props} onClick={onClick}>{children}</button>;
 }
 
-function glyph(path: string) {
+export function glyph(path: string) {
   return <svg aria-hidden="true" viewBox="0 0 16 16"><path d={path} /></svg>;
 }
 
@@ -87,7 +87,7 @@ export function partClasses(classNames: ToasterProps['classNames']): PartClass {
 }
 
 /** 16 px stroke glyphs drawn in the status colour. */
-const glyphs: Record<Exclude<NotificationKind, 'loading'>, string> = {
+export const glyphs: Record<Exclude<NotificationKind, 'loading'>, string> = {
   success: 'M4.5 8.5 7 11l4.5-5.5',
   error: 'm5.5 5.5 5 5m0-5-5 5',
   info: 'M8 7.5V11M8 5h.01',
@@ -174,7 +174,7 @@ export function SlidePreview({ notification, labels, part }: { notification: Not
         {content.action?.kind === 'command' && lookalike(content.action.label, true)}
         {content.action?.kind === 'link' && <a className={`${action} cloudlet-primary`}>{content.action.label}</a>}
         {retryable(operation) && lookalike(labels.retry)}
-        {operation?.canCancel && lookalike(operation.cancelRequested ? labels.cancellationRequested : labels.cancel)}
+        {operation?.canCancel && lookalike(labels.cancel)}
       </div>
       {notification.action.status === 'failed' && <p className="cloudlet-action-error">{notification.action.message}</p>}
     </div>
@@ -213,9 +213,8 @@ export function Body({ notification, form, bridge, lease, labels, navigate, slot
         onClick={event => activateLink(event.nativeEvent)}
         onAuxClick={event => { if (event.button === 1) activateLink(event.nativeEvent); }}>{command.label}</a>}
       {retryable(operation) && control('retry', labels.retry, () => bridge.retryOperation(lease, handle, operation.token), { className: neutral })}
-      {operation?.canCancel && control('cancel', operation.cancelRequested ? labels.cancellationRequested : labels.cancel, () => {
-        if (!operation.cancelRequested) bridge.cancelOperation(lease, handle, operation.token);
-      }, { className: neutral, 'aria-disabled': operation.cancelRequested })}
+      {/* `canCancel` turns false once cancellation is requested: the button leaves and the title says so. */}
+      {operation?.canCancel && control('cancel', labels.cancel, () => bridge.cancelOperation(lease, handle, operation.token), { className: neutral })}
     </div>
     {action.status === 'failed' && <p id={`${id}-action-error`} className="cloudlet-action-error">{action.message}</p>}
   </div>;

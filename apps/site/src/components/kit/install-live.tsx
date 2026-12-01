@@ -3,8 +3,10 @@
 import { Check, Copy, Play } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { useCopy, usePageNotifications } from '@/components/site/notifications';
+import { useTheme } from '@/components/site/theme';
 import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { ColorPicker } from '@/components/ui/color-picker/color-picker';
+import { NotificationCenter, NotificationCenterButton, useNotificationCenter, type NotificationItem } from '@/components/ui/notification-center';
 import { Onboarding, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
 import { highlight } from '@/lib/highlight';
 import { pageStill } from '@/lib/reduced-motion';
@@ -25,6 +27,15 @@ import { flyToast } from './toast-flight';
 
 /** How long the code's Copy shows its check. */
 const COPIED_FOR = 1600;
+
+/** What a screen reader hears after the center's Run: the bell's badge says it only to the eye. */
+function addedMessage(unread: number): string {
+  return unread > 0 ? `Added to the notification center, ${unread} unread` : 'Added to the notification center';
+}
+
+/** A notification the snippet's Run adds: an id of its own, now, unread. */
+let nextNote = 0;
+const note = (title: string): NotificationItem => ({ id: `snippet-${++nextNote}`, title, time: Date.now(), read: false });
 
 /** Code as the site's code blocks highlight it. */
 function Src({ children }: { children: string }) {
@@ -58,7 +69,9 @@ function Line({ children, live, lineRef }: { children: ReactNode; live?: ReactNo
  * title is editable and Run (or Enter in the title) sends the notification out of the `<Toaster />`
  * line into the page's Island; after `<ColorPicker />` is the real picker, after `<ColorPalette />` the
  * real palette, and the code's values follow them; after `<Onboarding />`, Start tour runs the tour the
- * code describes over this very block. Nothing runs by itself.
+ * code describes over this very block. In the notification center's code the bell after
+ * `<NotificationCenterButton />` opens the center over the snippet's own list, and Run (or Enter in
+ * the title) adds the line's notification to that list, as the code does. Nothing runs by itself.
  */
 export function InstallLive() {
   const [item, setItem] = useState<RegistryItem>('toaster');
@@ -77,6 +90,18 @@ export function InstallLive() {
   );
   const set = (change: Partial<SnippetValues>) => setValues((current) => ({ ...current, ...change }));
   const name = COMPONENTS.find((component) => component.id === item)?.name ?? item;
+  const { resolved } = useTheme();
+  // The snippet's center: its own list, as the code keeps it; the page's Toaster never sees it.
+  const center = useNotificationCenter();
+  const [notes, setNotes] = useState<NotificationItem[]>([]);
+  const unread = notes.filter((entry) => entry.read === false).length;
+  const [added, setAdded] = useState('');
+  const { setOpen } = center;
+
+  // Leaving the segment closes its center: the bell that would take focus back is out of reach.
+  useEffect(() => {
+    if (item !== 'notification-center') setOpen(false);
+  }, [item, setOpen]);
 
   useEffect(() => {
     if (!copied) return;
@@ -95,6 +120,11 @@ export function InstallLive() {
       return;
     }
     flyToast(line.getBoundingClientRect(), spec.title, spec.kind, () => controller.show(spec));
+  };
+
+  const add = () => {
+    setNotes((list) => [note(values.note.trim() || SNIPPET_START.note), ...list]);
+    setAdded(addedMessage(unread + 1));
   };
 
   const imports = (of: RegistryItem) =>
@@ -206,6 +236,59 @@ export function InstallLive() {
         </>
       );
     })(),
+    'notification-center': (() => {
+      const [hook, state, count, bell, panel] = usageLines('notification-center', values);
+      return (
+        <>
+          {imports('notification-center')}
+          <span className="ki-gap" />
+          <Line>
+            <Src>{hook!}</Src>
+          </Line>
+          <Line>
+            <Src>{state!}</Src>
+          </Line>
+          <Line>
+            <Src>{count!}</Src>
+          </Line>
+          <Line live={<NotificationCenterButton center={center} count={unread} className="ki-bell" />}>
+            <Src>{bell!}</Src>
+          </Line>
+          <Line>
+            <Src>{panel!}</Src>
+          </Line>
+          <Line
+            live={
+              <button type="button" className="ki-run" onClick={add}>
+                <Play className="ki-run-icon" aria-hidden="true" />
+                Run
+              </button>
+            }
+          >
+            <Src>{'setItems((list) => [{ id: crypto.randomUUID(), title: '}</Src>
+            <span className="tok-string">
+              &quot;
+              <input
+                className="ki-edit"
+                value={values.note}
+                size={Math.max(1, values.note.length)}
+                maxLength={40}
+                spellCheck={false}
+                autoComplete="off"
+                enterKeyHint="send"
+                aria-label="Title of the notification for the center. Enter runs the code"
+                onChange={(event) => set({ note: event.target.value })}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') add();
+                }}
+              />
+              &quot;
+            </span>
+            <Src>{', time: Date.now(), read: false }, ...list]);'}</Src>
+          </Line>
+        </>
+      );
+    })(),
   };
 
   return (
@@ -242,6 +325,17 @@ export function InstallLive() {
         </div>
       </figure>
       <Onboarding steps={tourSteps} open={touring} onOpenChange={setTouring} />
+      <NotificationCenter
+        center={center}
+        notifications={notes}
+        theme={resolved}
+        onDismiss={(id) => setNotes((list) => list.filter((entry) => entry.id !== id))}
+        onClear={(ids) => setNotes((list) => list.filter((entry) => !ids.includes(entry.id)))}
+        onRead={(ids) => setNotes((list) => list.map((entry) => (ids.includes(entry.id) ? { ...entry, read: true } : entry)))}
+      />
+      <span role="status" className="ki-status">
+        {added}
+      </span>
     </div>
   );
 }

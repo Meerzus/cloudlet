@@ -3,6 +3,8 @@ import {
   centerOf,
   chooseSide,
   closedHole,
+  cssEscape,
+  describeTarget,
   fullHole,
   inflate,
   overlayPath,
@@ -10,7 +12,10 @@ import {
   placePill,
   resolveTarget,
   roundedRectPath,
+  targetProblem,
   targetShown,
+  testIdSelector,
+  type OnboardingTarget,
   type Rect,
 } from '@/components/ui/onboarding/geometry';
 import { SpringChannel } from '@/components/ui/onboarding/spring-channel';
@@ -133,14 +138,93 @@ describe('placing the pill', () => {
 });
 
 describe('resolving a target', () => {
-  const element = (connected = true) => ({ isConnected: connected }) as unknown as Element;
+  const element = (connected = true, attributes: Record<string, string> = {}, id = '') =>
+    ({ isConnected: connected, nodeType: 1, id, tagName: 'BUTTON', getBoundingClientRect: () => ({}), getAttribute: (name: string) => attributes[name] ?? null }) as unknown as Element;
   const root = (found: Element | null) => ({ querySelector: () => found }) as unknown as Pick<Document, 'querySelector'>;
+  /** A root that records the selectors it was asked for and finds `found` for them. */
+  const asked = (found: Element | null) => {
+    const selectors: string[] = [];
+    return { selectors, root: { querySelector: (selector: string) => (selectors.push(selector), found) } as unknown as Pick<Document, 'querySelector'> };
+  };
 
   it('takes a selector, a ref or a function', () => {
     const node = element();
     expect(resolveTarget('#new', root(node))).toBe(node);
     expect(resolveTarget({ current: node }, root(null))).toBe(node);
     expect(resolveTarget(() => node, root(null))).toBe(node);
+  });
+
+  it('takes an element itself', () => {
+    const node = element();
+    expect(resolveTarget(node, root(null))).toBe(node);
+    expect(resolveTarget(element(false), root(null))).toBeNull();
+  });
+
+  it('takes { id } by getElementById, or an escaped id selector without one', () => {
+    const node = element();
+    const byId = { querySelector: () => null, getElementById: (id: string) => (id === 'new project' ? node : null) } as unknown as Document;
+    expect(resolveTarget({ id: 'new project' }, byId)).toBe(node);
+    const { root: plain, selectors } = asked(node);
+    expect(resolveTarget({ id: '1st:step' }, plain)).toBe(node);
+    expect(selectors).toEqual(['#\\31 st\\:step']);
+    expect(resolveTarget({ id: '' }, plain)).toBeNull();
+  });
+
+  it('takes { testId } by data-testid, or the attribute given, with the value escaped', () => {
+    const node = element();
+    const { root: plain, selectors } = asked(node);
+    expect(resolveTarget({ testId: 'create' }, plain)).toBe(node);
+    expect(resolveTarget({ testId: 'say "hi"\\' }, plain, { testIdAttribute: 'data-cy' })).toBe(node);
+    expect(selectors).toEqual(['[data-testid="create"]', '[data-cy="say\\ \\"hi\\"\\\\"]']);
+    expect(resolveTarget({ testId: '' }, plain)).toBeNull();
+    expect(selectors).toHaveLength(2);
+  });
+
+  it('escapes as CSS.escape does where the environment has none', () => {
+    const cases: Record<string, string> = {
+      create: 'create',
+      '1st': '\\31 st',
+      '-2x': '-\\32 x',
+      'a b': 'a\\ b',
+      'say "hi"': 'say\\ \\"hi\\"',
+      'a\\b': 'a\\\\b',
+      '#id': '\\#id',
+      '-': '\\-',
+      'ünï': 'ünï',
+      'tab\there': 'tab\\9 here',
+    };
+    for (const [value, escaped] of Object.entries(cases)) expect(cssEscape(value)).toBe(escaped);
+    expect(testIdSelector('x"y', 'data-qa')).toBe('[data-qa="x\\"y"]');
+  });
+
+  it('gives null for a value of no known form', () => {
+    expect(resolveTarget(42 as unknown as OnboardingTarget, root(element()))).toBeNull();
+    expect(resolveTarget({ name: 'x' } as unknown as OnboardingTarget, root(element()))).toBeNull();
+    expect(resolveTarget('   ', root(element()))).toBeNull();
+  });
+
+  it('names every form for warnings and the agent', () => {
+    expect(describeTarget('#billing')).toBe('selector "#billing"');
+    expect(describeTarget({ id: 'billing' })).toBe('id "billing"');
+    expect(describeTarget({ testId: 'billing' })).toBe('test id "billing" ([data-testid])');
+    expect(describeTarget({ testId: 'billing' }, { testIdAttribute: 'data-cy' })).toBe('test id "billing" ([data-cy])');
+    expect(describeTarget(element(true, {}, 'create'))).toBe('element <button#create>');
+    expect(describeTarget(element(true, { 'data-testid': 'go' }))).toBe('element <button data-testid="go">');
+    expect(describeTarget(element())).toBe('element <button>');
+    expect(describeTarget({ current: null })).toBe('a ref target');
+    expect(describeTarget(() => null)).toBe('a function target');
+  });
+
+  it('tells why a target can never point at anything', () => {
+    const throwing = { querySelector: () => { throw new SyntaxError('bad selector'); } } as unknown as Pick<Document, 'querySelector'>;
+    expect(targetProblem('#ok', root(null))).toBeNull();
+    expect(targetProblem('##', throwing)).toBe('selector "##", which does not parse');
+    expect(targetProblem('', root(null))).toBe('an empty selector');
+    expect(targetProblem({ id: '' }, null)).toBe('an { id } without a value');
+    expect(targetProblem({ testId: 3 }, null)).toBe('a { testId } without a value');
+    expect(targetProblem(42, null)).toMatch(/^number, which is not a selector/);
+    expect(targetProblem(null, null)).toMatch(/^null, which is not/);
+    for (const fine of [undefined, { id: 'a' }, { testId: 'a' }, { current: null }, () => null, element()]) expect(targetProblem(fine, null)).toBeNull();
   });
 
   it('gives null for no target, nothing found, an empty ref or a detached element', () => {

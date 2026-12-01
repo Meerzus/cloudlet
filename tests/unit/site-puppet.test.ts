@@ -42,7 +42,9 @@ describe('site puppets: fidelity to the package', () => {
 
   it('copies the dark theme values', () => {
     const own = tokens(puppet, ':is(.dark .puppet');
-    const source = tokens(pkg, '.cloudlet-host[data-theme="dark"] {');
+    // The puppets draw the Toaster: the notification center's dark values are not theirs to copy.
+    const source = Object.fromEntries(Object.entries(tokens(pkg, '.cloudlet-host[data-theme="dark"] {')).filter(([name]) => !name.startsWith('--cloudlet-center-')));
+    expect(Object.keys(source).length).toBeGreaterThan(5);
     expect(own).toEqual(source);
   });
 

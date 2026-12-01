@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { codeToTokens } from 'shiki';
 import { describe, expect, it } from 'vitest';
 import { SHIKI_THEME } from '../../apps/site/src/lib/shiki-theme';
+import { codeText } from '../../apps/site/src/lib/code-table';
 import {
-  codeText,
   DIRECTIONS,
   EDGES,
   POSITIONS,

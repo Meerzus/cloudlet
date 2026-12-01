@@ -9,6 +9,8 @@ import {
   parseChecklistRecord,
   readChecklistRecord,
   withDone,
+  withExpanded,
+  withoutChecklistOutcome,
   writeChecklistRecord,
   isFinished,
   isRemindDue,
@@ -362,6 +364,26 @@ describe('onboarding checklist memory', () => {
       outcome: 'dismissed',
       finishedAt: 5,
     });
+  });
+
+  it('keeps whether the person left the panel open, through every change of the record', () => {
+    expect(parseChecklistRecord('{"version":1,"done":["a"],"expanded":true}')).toEqual({ version: 1, done: ['a'], expanded: true });
+    expect(parseChecklistRecord('{"version":1,"done":[],"expanded":false,"outcome":"completed","finishedAt":5}')).toEqual({
+      version: 1,
+      done: [],
+      expanded: false,
+      outcome: 'completed',
+      finishedAt: 5,
+    });
+    // A value of another kind is left out; what was done still reads.
+    expect(parseChecklistRecord('{"version":1,"done":["a"],"expanded":"yes"}')).toEqual({ version: 1, done: ['a'] });
+    const open = withExpanded(null, true);
+    expect(open).toEqual({ version: 1, done: [], expanded: true });
+    expect(withDone(open, ['a'])).toMatchObject({ expanded: true });
+    expect(markTaskDone(open, 'a')).toMatchObject({ expanded: true });
+    const finished = markChecklistFinished(open, 'completed', 5);
+    expect(withoutChecklistOutcome(finished)).toEqual({ version: 1, done: [], expanded: true });
+    expect(withExpanded(finished, false)).toMatchObject({ outcome: 'completed', expanded: false });
   });
 
   it('reads nothing, broken JSON, a tour record and other shapes as no record', () => {

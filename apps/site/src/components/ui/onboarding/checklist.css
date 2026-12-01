@@ -13,6 +13,8 @@
   /* The ring's and the checks' empty track, and what fills them. */
   --onboarding-checklist-track: rgb(245 245 247 / 0.24);
   --onboarding-checklist-accent: var(--onboarding-foreground);
+  /* The row of the task to go on with. */
+  --onboarding-checklist-next: rgb(255 255 255 / 0.07);
   --onboarding-checklist-offset: 12px;
   --onboarding-checklist-width: 15rem;
   --onboarding-checklist-radius: 18px;
@@ -176,6 +178,9 @@
 .onboarding-checklist-task-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .onboarding-checklist-go { flex: none; margin-inline-start: auto; color: var(--onboarding-muted); opacity: 0; transition: opacity 150ms; }
 .onboarding-checklist-task:focus-visible .onboarding-checklist-go { opacity: 1; }
+/* The next task not done: a quiet row with its arrow showing, where focus lands after a show. */
+.onboarding-checklist-task[data-next] { background: var(--onboarding-checklist-next); }
+.onboarding-checklist-task[data-next] .onboarding-checklist-go { opacity: 1; color: var(--onboarding-foreground); }
 .onboarding-checklist-go:dir(rtl) { transform: scaleX(-1); }
 @media (hover: hover) {
   .onboarding-checklist-task:not([data-done]):hover { background: var(--onboarding-button); }
@@ -263,9 +268,10 @@
   .onboarding-checklist-ring-fill,
   .onboarding-checklist-task[data-done] .onboarding-checklist-check circle,
   .onboarding-checklist-check path { stroke: Highlight; }
+  .onboarding-checklist-task[data-next] { outline: 1px solid CanvasText; outline-offset: -1px; }
   .onboarding-checklist-button { color: ButtonText; }
   :is(.onboarding-checklist-pill, .onboarding-checklist-task, .onboarding-checklist-button):focus-visible { outline: 2px solid Highlight; outline-offset: -2px; box-shadow: none; }
 }
 
-/* A task's show is the tour's layer (checklist.tsx). A task with a target is marked by acting on it, so its pill has no Done — nor where the target was not found: Close alone. */
-.onboarding.onboarding-checklist-show-aimed .onboarding-primary { display: none; }
+/* A task's show is the tour's layer (checklist.tsx). A task whose target was not found is not marked, so its pill has no Done: Close alone. (A task with a target has no Done anyway unless its step says requireAction: false.) */
+.onboarding.onboarding-checklist-show-lost .onboarding-primary { display: none; }

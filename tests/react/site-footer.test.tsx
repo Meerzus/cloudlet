@@ -12,6 +12,9 @@ describe('footer links', () => {
     expect(href('Toaster')).toBe('/toaster');
     expect(href('Color picker')).toBe('/color-picker');
     expect(href('Color palette')).toBe('/color-picker#palette');
+    // A component without a landing leads to its docs.
+    expect(href('Onboarding')).toBe('/docs/components/onboarding');
+    expect(href('Notification center')).toBe('/docs/components/notification-center');
     expect(href('Docs')).toBe('/docs');
     expect(href('GitHub')).toBe(GITHUB_URL);
     expect(href('MIT License')).toBe(LICENSE_URL);

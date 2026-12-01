@@ -6,8 +6,15 @@
 import type { RefObject } from 'react';
 
 export type OnboardingPlacement = 'auto' | 'top' | 'bottom' | 'left' | 'right';
-/** A CSS selector, a ref, or a function that returns the element at the moment the step shows. */
-export type OnboardingTarget = string | RefObject<Element | null> | (() => Element | null);
+/**
+ * What a step points at: a CSS selector, `{ id }` (an element's `id`), `{ testId }` (the value of the
+ * test-id attribute, `data-testid` unless the component's `testIdAttribute` names another), an
+ * element, a ref, or a function that returns the element at the moment the step shows.
+ */
+export type OnboardingTarget = string | { readonly id: string } | { readonly testId: string } | Element | RefObject<Element | null> | (() => Element | null);
+
+/** The attribute `{ testId }` targets are found by unless the component's `testIdAttribute` names another. */
+export const TEST_ID_ATTRIBUTE = 'data-testid';
 
 export interface Rect {
   readonly x: number;
@@ -181,22 +188,95 @@ export function placePill(target: Rect | null, pill: Size, viewport: Size, place
   return { ...pillAt(target, pill, viewport, side, layout), side };
 }
 
+/** An element of any document (an iframe's too, where `instanceof Element` would say no). */
+function isElement(value: unknown): value is Element {
+  return typeof value === 'object' && value !== null && (value as Node).nodeType === 1 && typeof (value as Element).getBoundingClientRect === 'function';
+}
+
+/** A string as a CSS identifier, also safe inside a quoted string: `CSS.escape`, or the same rules where it is missing. */
+export function cssEscape(value: string): string {
+  if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') return CSS.escape(value);
+  let out = '';
+  for (let index = 0; index < value.length; index += 1) {
+    const char = value.charAt(index);
+    const code = value.charCodeAt(index);
+    if (code === 0) out += '�';
+    else if ((code >= 1 && code <= 31) || code === 127 || (code >= 48 && code <= 57 && (index === 0 || (index === 1 && value.charAt(0) === '-')))) out += `\\${code.toString(16)} `;
+    else if (index === 0 && value === '-') out += '\\-';
+    else if (code >= 128 || /[A-Za-z0-9_-]/.test(char)) out += char;
+    else out += `\\${char}`;
+  }
+  return out;
+}
+
+/** The selector a `{ testId }` target is found by: `[data-testid="…"]`, or the attribute given. */
+export function testIdSelector(testId: string, attribute: string = TEST_ID_ATTRIBUTE): string {
+  return `[${cssEscape(attribute)}="${cssEscape(testId)}"]`;
+}
+
+/** Where targets are looked for: a document, or anything with `querySelector` (and `getElementById` when it has one). */
+export type TargetRoot = Pick<Document, 'querySelector'> & Partial<Pick<Document, 'getElementById'>>;
+
+/** How targets are found. */
+export interface ResolveOptions {
+  /** The attribute `{ testId }` targets are found by; `data-testid` by default. */
+  readonly testIdAttribute?: string | undefined;
+}
+
 /**
  * The element a step points at, or `null` when there is none to point at: no target, a selector
- * that matches nothing or does not parse, an empty ref, a function that returns nothing or throws,
- * or an element no longer in the document.
+ * that matches nothing or does not parse, an `{ id }` or `{ testId }` no element has, an empty ref, a
+ * function that returns nothing or throws, a value of none of these forms, or an element no longer in
+ * the document.
  */
-export function resolveTarget(target: OnboardingTarget | undefined, root: Pick<Document, 'querySelector'>): Element | null {
-  if (target === undefined) return null;
-  let element: Element | null = null;
+export function resolveTarget(target: OnboardingTarget | undefined, root: TargetRoot, options: ResolveOptions = {}): Element | null {
+  if (target === undefined || target === null) return null;
+  let element: unknown = null;
   try {
-    if (typeof target === 'string') element = root.querySelector(target);
+    if (typeof target === 'string') element = target.trim() === '' ? null : root.querySelector(target);
     else if (typeof target === 'function') element = target();
-    else element = target.current;
+    else if (isElement(target)) element = target;
+    else if (typeof target !== 'object') element = null;
+    else if ('current' in target) element = target.current;
+    else if ('testId' in target) {
+      const testId: unknown = target.testId;
+      if (typeof testId === 'string' && testId !== '') element = root.querySelector(testIdSelector(testId, options.testIdAttribute || TEST_ID_ATTRIBUTE));
+    } else if ('id' in target) {
+      const id: unknown = target.id;
+      if (typeof id === 'string' && id !== '') element = typeof root.getElementById === 'function' ? root.getElementById(id) : root.querySelector(`#${cssEscape(id)}`);
+    }
   } catch {
     return null;
   }
-  return element && element.isConnected ? element : null;
+  return isElement(element) && element.isConnected ? element : null;
+}
+
+/**
+ * Why a target can never point at anything, for a development warning; `null` for one that can (it
+ * may still be missing from the page, which the tour waits for). Catches an empty selector, a
+ * selector that does not parse, an `{ id }` or `{ testId }` without a value, and a value of no known
+ * form.
+ */
+export function targetProblem(target: unknown, root: Pick<Document, 'querySelector'> | null): string | null {
+  if (target === undefined) return null;
+  if (typeof target === 'string') {
+    if (target.trim() === '') return 'an empty selector';
+    if (root) {
+      try {
+        root.querySelector(target);
+      } catch {
+        return `selector "${target}", which does not parse`;
+      }
+    }
+    return null;
+  }
+  if (typeof target === 'function' || isElement(target)) return null;
+  if (typeof target === 'object' && target !== null) {
+    if ('current' in target) return null;
+    if ('testId' in target) return typeof target.testId === 'string' && target.testId !== '' ? null : 'a { testId } without a value';
+    if ('id' in target) return typeof target.id === 'string' && target.id !== '' ? null : 'an { id } without a value';
+  }
+  return `${target === null ? 'null' : typeof target}, which is not a selector, { id }, { testId }, an element, a ref or a function`;
 }
 
 /**
@@ -212,8 +292,28 @@ export function targetShown(element: Element): boolean {
   return typeof check === 'function' ? check.call(element, { visibilityProperty: true }) : true;
 }
 
-/** How a target reads in a development warning: the selector, or what kind of reference it was. */
-export function describeTarget(target: OnboardingTarget): string {
+/** An element as it reads in a message: its tag, with its id or test id when it has one (`<button#create>`). */
+function describeElement(element: Element, attribute: string): string {
+  const tag = element.tagName.toLowerCase();
+  if (element.id) return `<${tag}#${element.id}>`;
+  const testId = element.getAttribute(attribute);
+  return testId ? `<${tag} ${attribute}="${testId}">` : `<${tag}>`;
+}
+
+/**
+ * How a target reads in a development warning and in the agent's snapshot: `selector "#billing"`,
+ * `id "billing"`, `test id "billing" ([data-testid])`, `element <button#create>`, or what kind of
+ * reference it was.
+ */
+export function describeTarget(target: OnboardingTarget, options: ResolveOptions = {}): string {
+  const attribute = options.testIdAttribute || TEST_ID_ATTRIBUTE;
   if (typeof target === 'string') return `selector "${target}"`;
-  return typeof target === 'function' ? 'a function target' : 'a ref target';
+  if (typeof target === 'function') return 'a function target';
+  if (isElement(target)) return `element ${describeElement(target, attribute)}`;
+  if (typeof target === 'object' && target !== null) {
+    if ('current' in target) return 'a ref target';
+    if ('testId' in target) return `test id "${String(target.testId)}" ([${attribute}])`;
+    if ('id' in target) return `id "${String(target.id)}"`;
+  }
+  return 'an unknown target';
 }

@@ -119,7 +119,7 @@ describe('Tested, not promised', () => {
     expect(read('apps/site/scripts/audit-color-picker.mjs')).toContain("import AxeBuilder from '@axe-core/playwright'");
     const voiceover = read('scripts/voiceover-safari-run.mjs');
     expect(voiceover).toContain('VoiceOver');
-    for (const scenario of ['picker', 'palette']) expect(voiceover).toContain(`${scenario}: async`);
+    for (const scenario of ['picker', 'palette', 'center']) expect(voiceover).toContain(`${scenario}: async`);
   });
 
   it('says nothing about size', () => {

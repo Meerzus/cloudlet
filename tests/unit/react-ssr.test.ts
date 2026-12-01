@@ -29,3 +29,22 @@ describe('React entry without a DOM', () => {
     controller.dispose();
   });
 });
+
+describe('notification center without a DOM', () => {
+  it('server-renders the button and nothing of the panel, open or closed, controlled or not', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const centers = await import('@cloudlet/toast/center');
+    const notifications = [{ id: 'a', title: 'Added on the server', time: 0, read: false }];
+    function App({ open }: { open?: boolean }) {
+      const center = centers.useNotificationCenter(open === undefined ? undefined : { open, onOpenChange: () => {} });
+      return createElement('div', null,
+        createElement('button', { type: 'button', ...center.triggerProps }, 'Bell 1'),
+        createElement(centers.NotificationCenter, { center, notifications }));
+    }
+    expect(renderToString(createElement(App))).toBe('<div><button type="button" aria-expanded="false" aria-haspopup="dialog">Bell 1</button></div>');
+    expect(renderToString(createElement(App, { open: true })))
+      .toMatch(/^<div><button type="button" aria-expanded="true" aria-controls="cloudlet-center-[\w-]+" aria-haspopup="dialog">Bell 1<\/button><\/div>$/u);
+    expect(renderToString(createElement(centers.NotificationCenter, { notifications, defaultOpen: true }))).toBe('');
+    expect(error).not.toHaveBeenCalled();
+  });
+});

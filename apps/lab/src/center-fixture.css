@@ -1,0 +1,159 @@
+/* ?fixture=center only, on top of fixture-styles.css. */
+:root[data-center-page] {
+  --page-bg: #fafafa; --page-ink: #171717; --page-muted: #505050; --page-line: #d5d5d5; --page-soft: #e0e0e0;
+  --control-bg: #fff; --control-hover: #f0f0f0; --control-line: #9a9a9a; --page-focus: #2755c4;
+  --page-accent: #2755c4; --page-accent-ink: #fff;
+  background: var(--page-bg); color: var(--page-ink);
+}
+/* The page follows the Theme switch, so a dark drawer is judged on a dark page. */
+:root[data-center-page="dark"] {
+  color-scheme: dark;
+  --page-bg: #0e0e10; --page-ink: #f5f5f7; --page-muted: #a1a1a6; --page-line: #3a3a3c; --page-soft: #2c2c2e;
+  --control-bg: #1c1c1e; --control-hover: #2c2c2e; --control-line: #636366; --page-focus: #6e9bff;
+  --page-accent: #6e9bff; --page-accent-ink: #0e0e10;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-center-page="system"] {
+    color-scheme: dark;
+    --page-bg: #0e0e10; --page-ink: #f5f5f7; --page-muted: #a1a1a6; --page-line: #3a3a3c; --page-soft: #2c2c2e;
+    --control-bg: #1c1c1e; --control-hover: #2c2c2e; --control-line: #636366; --page-focus: #6e9bff;
+    --page-accent: #6e9bff; --page-accent-ink: #0e0e10;
+  }
+}
+main.center-fixture section { border-color: var(--page-line); }
+main.center-fixture .eyebrow, main.center-fixture .note { color: var(--page-muted); }
+main.center-fixture button, main.center-fixture input[type="number"] { border: 1px solid var(--control-line); color: inherit; background: var(--control-bg); }
+main.center-fixture button:hover { background: var(--control-hover); }
+main.center-fixture button:disabled { color: var(--page-muted); }
+main.center-fixture :focus-visible { outline-color: var(--page-focus); }
+main.center-fixture ol.fixture-log { color: var(--page-muted); }
+
+/* A wide window keeps the page clear of the open drawer: centered in the room beside it. */
+@media (min-width: 76rem) {
+  main.center-fixture[data-side="right"] { margin-left: max(1rem, (100vw - 48rem - var(--cloudlet-center-width, 392px) - 12px) / 2); }
+  main.center-fixture[data-side="left"] { margin-left: max(1rem, var(--cloudlet-center-width, 392px) + 12px + (100vw - 48rem - var(--cloudlet-center-width, 392px) - 12px) / 2); }
+}
+
+main.center-fixture .lab-choice { margin: 0 0 0.75rem; padding: 0; border: 0; }
+main.center-fixture .lab-choice > div { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+main.center-fixture .lab-choice label { display: flex; align-items: center; gap: 0.35rem; }
+main.center-fixture .center-toggle { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+main.center-fixture output { margin-block: 0.5rem; }
+main.center-fixture .center-entries { display: grid; gap: 0.25rem; padding: 0; list-style: none; font-size: 0.9375rem; }
+main.center-fixture .center-entries > li { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.35rem 0; border-block-end: 1px solid var(--page-soft); }
+main.center-fixture .center-entries > li[data-place="toast"] { color: var(--page-muted); }
+main.center-fixture .center-entry-actions { display: flex; gap: 0.5rem; }
+main.center-fixture .center-entry-actions button { min-height: 36px; padding: 0.3rem 0.7rem; }
+main.center-fixture .center-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* The bell: icon, label and the unseen count on a badge whose digits do not jitter. */
+main.center-fixture .center-bell { display: inline-flex; align-items: center; gap: 0.5rem; border-radius: 999px; padding-inline: 0.85rem 1rem; }
+main.center-fixture .center-bell[data-open="true"] { border-color: var(--page-accent); }
+main.center-fixture .center-bell-icon { flex: none; }
+main.center-fixture .center-bell-count { min-width: 1.5rem; padding: 0 0.4rem; border-radius: 999px; background: #d70015; color: #fff; font-size: 0.8125rem; line-height: 1.5rem; font-variant-numeric: tabular-nums; text-align: center; }
+/* The second button of the center, after the panels: its count is plain text. */
+main.center-fixture .center-second { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+main.center-fixture .center-inbox { font-variant-numeric: tabular-nums; }
+main.center-fixture .center-inbox[data-open="true"] { border-color: var(--page-accent); }
+
+main.center-fixture .center-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0 1.5rem; }
+main.center-fixture .center-choices .lab-choice legend { font-weight: 600; font-size: 0.875rem; }
+main.center-fixture .center-checks { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
+main.center-fixture .center-checks label { display: flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+
+/* "Center motion". */
+main.center-fixture .center-motion-presets { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: 0.75rem; }
+main.center-fixture .center-motion-presets button { display: grid; gap: 0.15rem; padding: 0.75rem 1rem; text-align: start; }
+main.center-fixture .center-motion-presets small { color: var(--page-muted); font-size: 0.8125rem; line-height: 1.35; }
+main.center-fixture .center-motion-presets button[aria-pressed="true"],
+main.center-fixture .center-motion-speed button[aria-pressed="true"] { border-color: var(--page-accent); background: var(--page-accent); color: var(--page-accent-ink); }
+main.center-fixture .center-motion-presets button[aria-pressed="true"] small { color: inherit; }
+main.center-fixture .center-motion-speed { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-block: 1rem; }
+main.center-fixture .center-motion-speed > span { margin-inline-end: 0.25rem; font: 600 0.8125rem ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--page-muted); }
+main.center-fixture .center-motion-speed button { min-height: 36px; padding: 0.3rem 0.75rem; font: 0.8125rem ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+main.center-fixture .center-motion-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0.75rem; }
+main.center-fixture .center-motion-group { min-width: 0; margin: 0; padding: 0.75rem 1rem; border: 1px solid var(--page-line); border-radius: 0.75rem; }
+main.center-fixture .center-motion-group legend { padding-inline: 0.25rem; font-size: 0.875rem; font-weight: 600; }
+main.center-fixture .center-motion-group > .note { margin: 0 0 0.35rem; font-size: 0.8125rem; line-height: 1.4; }
+main.center-fixture .center-motion-field { display: grid; grid-template-columns: minmax(0, 1fr) 6rem; align-items: center; gap: 0 0.75rem; padding-block: 0.15rem; font-size: 0.875rem; }
+main.center-fixture .center-motion-field small { color: var(--page-muted); }
+main.center-fixture .center-motion-field[data-changed="true"] > span { font-weight: 650; color: var(--page-accent); }
+main.center-fixture .center-motion-field input { box-sizing: border-box; width: 6rem; min-height: 36px; padding: 0.25rem 0.5rem; border-radius: 0.5rem; font: 0.8125rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+main.center-fixture .center-motion-check { display: flex; align-items: center; gap: 0.5rem; min-height: 36px; font-size: 0.875rem; }
+main.center-fixture .center-motion-derived { margin: 0; padding-block: 0.2rem; color: var(--page-muted); font: 0.8125rem ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; }
+main.center-fixture .center-motion h3 { margin: 1.25rem 0 0.25rem; font-size: 1rem; }
+main.center-fixture .center-motion-summary { margin: 0; padding: 0.75rem 1rem; border-radius: 0.75rem; background: var(--page-soft); white-space: pre-wrap; font: 0.8125rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; user-select: all; }
+main.center-fixture .center-motion-json pre { overflow: auto; margin: 0.5rem 0 0; font: 0.75rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+main.center-fixture .center-motion-json summary { cursor: pointer; margin-block-start: 0.75rem; }
+
+/* "Backdrop": the presets reuse "Center motion"'s look; a knob is a slider with its value. */
+main.center-fixture .center-backdrop-knobs { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0.25rem 1.5rem; margin-block: 1rem; }
+main.center-fixture .center-backdrop-knob { display: grid; grid-template-columns: minmax(0, 1fr) 4.5rem; align-items: center; gap: 0 0.75rem; font-size: 0.875rem; }
+main.center-fixture .center-backdrop-knob > span { grid-column: 1 / -1; }
+main.center-fixture .center-backdrop-knob small { color: var(--page-muted); font: 0.75rem ui-monospace, SFMono-Regular, Menlo, monospace; }
+main.center-fixture .center-backdrop-knob[data-changed="true"] > span { font-weight: 650; color: var(--page-accent); }
+main.center-fixture .center-backdrop-knob input { width: 100%; min-height: 36px; margin: 0; accent-color: var(--page-accent); }
+main.center-fixture .center-backdrop-knob output { margin: 0; font: 0.8125rem ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; text-align: end; }
+main.center-fixture .center-backdrop .controls { align-items: center; margin-block-start: 0.75rem; }
+main.center-fixture .center-backdrop .controls .note { margin: 0; }
+
+/*
+ * `page=busy`: the contrast of the center's text was measured over these colours (stripes #0a84ff,
+ * #ff9f0a and #5e5ce6, diagonals #af52de / #bf5af2, spots #ff3b30, #ffcc00 and #34c759, lines of text,
+ * 64 px headings on #fff / #0b0b0d); keep the page at least as loud. Text and spots reach both edges,
+ * under a center on either side. It lies under the whole document, four screens or more, and scrolls
+ * with it; the laboratory's own column stays on a plain background.
+ */
+:root[data-center-page] { --busy-bg: #ffffff; --busy-ink: #111113; --busy-soft: #55555c; --busy-violet: #af52de; }
+:root[data-center-page="dark"] { --busy-bg: #0b0b0d; --busy-ink: #f5f5f7; --busy-soft: #a1a1aa; --busy-violet: #bf5af2; }
+@media (prefers-color-scheme: dark) {
+  :root[data-center-page="system"] { --busy-bg: #0b0b0d; --busy-ink: #f5f5f7; --busy-soft: #a1a1aa; --busy-violet: #bf5af2; }
+}
+:root[data-center-busy] body { display: flow-root; position: relative; min-height: 400vh; margin: 0; }
+.center-busy {
+  position: absolute; inset: 0; z-index: -1; overflow: hidden; pointer-events: none;
+  background-color: var(--busy-bg);
+  background-image:
+    radial-gradient(circle at 74% 140px, #ff3b30 0 70px, transparent 71px),
+    radial-gradient(circle at 93% 300px, #ffcc00 0 110px, transparent 111px),
+    radial-gradient(circle at 84% 520px, #34c759 0 90px, transparent 91px),
+    radial-gradient(circle at 18% 660px, #ff3b30 0 80px, transparent 81px),
+    radial-gradient(circle at 7% 380px, #ffcc00 0 110px, transparent 111px),
+    radial-gradient(circle at 24% 160px, #34c759 0 90px, transparent 91px),
+    repeating-linear-gradient(135deg, transparent 0 40px, var(--busy-violet) 40px 52px, transparent 52px 90px),
+    repeating-linear-gradient(0deg, transparent 0 0, #0a84ff 0 26px, transparent 26px 60px, #ff9f0a 60px 84px, transparent 84px 120px, #5e5ce6 120px 140px, transparent 140px 170px);
+  background-size: 100% 760px, 100% 760px, 100% 760px, 100% 760px, 100% 760px, 100% 760px, auto, auto;
+  background-repeat: repeat-y, repeat-y, repeat-y, repeat-y, repeat-y, repeat-y, repeat, repeat;
+}
+.center-busy-lines, .center-busy-headings { position: absolute; inset: 0; }
+.center-busy p { margin: 0; white-space: nowrap; }
+.center-busy-lines p { box-sizing: border-box; height: 31px; padding: 8px 0 0 1rem; font: 400 16px/1.4 system-ui, sans-serif; color: var(--busy-soft); }
+.center-busy-lines p:nth-child(3n) { color: var(--busy-ink); font-weight: 600; }
+.center-busy-headings p { box-sizing: border-box; height: 200px; padding: 30px 0 0 5%; font: 800 64px/1 system-ui, sans-serif; letter-spacing: -0.02em; color: var(--busy-ink); }
+main.center-fixture[data-page="busy"] { border-radius: 1rem; background: var(--page-bg); }
+
+/* "Frame meter": the last motion's frames in the corner away from the center. */
+.center-frame-meter {
+  position: fixed; bottom: 12px; z-index: 2147483000; display: grid; gap: 2px; max-width: calc(100vw - 24px);
+  padding: 8px 12px; border: 1px solid var(--page-line); border-radius: 10px; background: var(--page-bg); color: var(--page-muted);
+  font: 400 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; font-variant-numeric: tabular-nums; pointer-events: none;
+}
+.center-frame-meter[data-side="left"] { left: 12px; }
+.center-frame-meter[data-side="right"] { right: 12px; }
+.center-frame-meter strong { color: var(--page-ink); font-weight: 600; }
+.center-frame-meter[data-state="slow"] strong { color: #d70015; }
+:root[data-center-page="dark"] .center-frame-meter[data-state="slow"] strong { color: #ff6961; }
+@media (prefers-color-scheme: dark) { :root[data-center-page="system"] .center-frame-meter[data-state="slow"] strong { color: #ff6961; } }
+/* "Measure": the table of medians, a look's drawn backdrop under its name. */
+main.center-fixture .center-measure h3 { margin-block: 1.5rem 0.25rem; }
+main.center-fixture .center-measure table { margin-block: 0.75rem; font-variant-numeric: tabular-nums; }
+main.center-fixture .center-measure th, main.center-fixture .center-measure td { border-color: var(--page-soft); }
+main.center-fixture .center-measure th small { display: block; color: var(--page-muted); font-weight: 400; }
+main.center-fixture .center-measure td[data-budget="slow"] { color: #d70015; font-weight: 600; }
+:root[data-center-page="dark"] main.center-fixture .center-measure td[data-budget="slow"] { color: #ff6961; }
+@media (prefers-color-scheme: dark) { :root[data-center-page="system"] main.center-fixture .center-measure td[data-budget="slow"] { color: #ff6961; } }
+main.center-fixture .center-measure-json { max-height: 18rem; overflow: auto; white-space: pre; }
+
+main.center-fixture .lab-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+main.center-fixture .lab-hint { font-size: 0.8125rem; color: var(--page-muted); }
+main.center-fixture button.lab-primary { border-color: var(--page-accent); background: var(--page-accent); color: var(--page-accent-ink); }

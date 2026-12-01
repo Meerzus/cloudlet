@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
  * Walks the kit's docs in headless Chromium against the static export — the Introduction and
- * Installation of the kit, the Toaster's pages, the color picker's and the color palette's: every
+ * Installation of the kit, the Toaster's pages, the color picker's, the color palette's and the
+ * notification center's: every
  * page of the sidebar opens with a clean console, the drawer and the table of contents work, Copy copies
  * the example, and axe finds no violations with the drawer closed and open. The component page:
  * the tabs of its Installation switch from the keyboard and copy their example, its Preview shows
@@ -13,8 +14,8 @@
  * toast; in a group the pressed button selects the snippet under the stage; a long snippet unfolds
  * under Show code.
  * The kit's Introduction and Installation: every command and code block copies, every link into
- * the docs lands on a page and a heading, each of the three components is linked, axe is clean.
- * The sidebar lists three components. The color picker's and the color palette's pages: their
+ * the docs lands on a page and a heading, the Toaster, the color picker, the color palette and the
+ * notification center are linked, axe is clean. The sidebar lists those four in the kit's order. The color picker's and the color palette's pages: their
  * sections go Preview, Installation, Usage, Examples, API Reference; every live example answers
  * the keyboard in place and copies the code under it, every code block copies, every link into
  * the docs lands on a page and a heading, axe is clean and the page never scrolls sideways. Their
@@ -23,6 +24,18 @@
  * the Format control, the open panel is not clipped); Max, Format and Opacity change the live
  * palette, its array and the code, and a smaller Max drops the last colors; both from the mouse
  * and the keyboard, with Copy, reduced motion and axe.
+ * The notification center's page: its sections go Preview, Installation, Usage with a section per
+ * feature, each with its live example, API Reference (no Agent); every code block copies, every link into the docs lands, axe is clean, no
+ * sideways scroll (375 px on phones, the open center too). Its Preview keeps its own list: Send a
+ * notification, Send a group and Load from the server (mouse, Enter, Space) are counted as unread
+ * on the bell and never reach the page's Toaster, the bell opens the panel with the focus on its
+ * heading, `aria-expanded` and `aria-controls`, and marks what it shows read; the group's stack
+ * expands, a card's clear button takes it out of the list, Escape closes and the focus is back on
+ * the bell, Enter on the bell opens it too; Side and Backdrop change the code and the panel's
+ * `data-side` and `data-backdrop`, Copy gives the code; axe with the center closed, open and its
+ * group expanded. Its six examples (REST, WebSocket, groups, own cards, read state, controlled
+ * open) each do what their code says on their own bell and panel and copy their code. Every step
+ * on the center waits for its springs to rest, not for a time.
  * Styling and the advanced pages (Positioning, SSR, CSP, Accessibility) pass axe, the page never scrolls sideways, and every table wider
  * than the column scrolls inside itself. Style editor: the stage frame shows a
  * pinned pill and an open Island that stays open while the controls are pressed, the radius control
@@ -38,8 +51,10 @@
  * button, ⌘K / Ctrl K and `/` (not on the landings, `/` stays a character in the
  * field), a word from Accessibility finds the page and Enter opens it, arrows move, there is an
  * empty and a no-result state, Escape closes and gives the focus back, axe is clean with it open;
- * the drawer opens and closes from the keyboard; `/llms.txt`, `/llms-full.txt` and the `.md` of a
- * page are served. Agents: the demo runs, waits at the press that needs a person, goes on once
+ * the drawer opens and closes from the keyboard; "notification center", `NotificationItem` and
+ * `useNotificationCenter` find the center's page; `/llms.txt`, `/llms-full.txt`, the `.md` of a page
+ * and the registry items (the center's too) are served, and the lists for agents, the sitemap and
+ * the search index know the component pages. Agents: the demo runs, waits at the press that needs a person, goes on once
  * "Send to client" is pressed in the Island, and finishes; axe, no sideways scroll at 375 px, and the
  * search finds the page by "agent".
  *
@@ -570,12 +585,13 @@ async function docsLinks(page, base) {
 
 /** The kit's own pages and the component pages each of them must lead to. */
 const KIT_PAGES = { '/docs': 'Introduction', '/docs/installation': 'Installation' };
-const COMPONENT_PAGES = ['/docs/components/toaster', '/docs/components/color-picker', '/docs/components/color-palette'];
+const COMPONENT_PAGES = ['/docs/components/toaster', '/docs/components/color-picker', '/docs/components/color-palette', '/docs/components/notification-center'];
 
 /**
  * The kit's Introduction and Installation: the page opens under its title, every command and code
- * block copies, every link into the docs lands on a page and a heading, each of the three
- * components is linked, axe is clean and the page never scrolls sideways.
+ * block copies, every link into the docs lands on a page and a heading, the Toaster, the color
+ * picker, the color palette and the notification center are linked, axe is clean and the page never
+ * scrolls sideways.
  */
 async function kitPages(page, base, still, failures) {
   const result = {};
@@ -646,6 +662,373 @@ async function colorPage(page, base, name, phone, still, failures) {
   for (const link of result.links) if (!link.ok) failures.push(`${name} page: link ${link.href} leads nowhere`);
   result.sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
   if (result.sideways > 0) failures.push(`${name} page scrolls sideways by ${result.sideways}px`);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  result.axe = await axe(page);
+  return result;
+}
+
+/** The notification center's page, its sections and its live examples. */
+const CENTER_PAGE = '/docs/components/notification-center';
+/** Usage runs through the features, each with its live example right under its description. */
+const CENTER_SECTIONS = ['preview', 'installation', 'usage', 'from-a-rest-api', 'from-a-websocket', 'groups', 'read-state-and-badge', 'custom-cards', 'controlled-open', 'api-reference'];
+const CENTER_EXAMPLES = ['rest', 'socket', 'groups', 'read', 'render', 'controlled'].map((name) => `notification-center/${name}`);
+/** The open panel: a closed one is removed once its spring settles, a closing one is `aria-hidden`. */
+const OPEN_CENTER = '[data-cloudlet-center]:not([aria-hidden="true"])';
+const PREVIEW_BELL = '.docs-center-preview [data-slot="notification-center-button"]';
+/** How long the Preview's simulated server takes (SERVER_DELAY_MS), with room to render. */
+const CENTER_SERVER_WAIT = 900;
+
+/** The code the center's Preview shows: `<NotificationCenter />` over its list, with the props off their defaults. */
+const centerCode = (side, backdrop) => {
+  const props = ['center={center}', 'notifications={notifications}', 'onDismiss={dismiss}', 'onClear={clear}', 'onRead={markRead}'];
+  if (side !== 'right') props.push(`side="${side}"`);
+  if (backdrop !== 'blur') props.push(`backdrop="${backdrop}"`);
+  return `<NotificationCenter\n${props.map((prop) => `  ${prop}\n`).join('')}/>`;
+};
+
+/**
+ * The center's page, freshly loaded: every Preview and example starts with its own list, which
+ * lives in the page's memory only. Resolves once the Preview's bell is there and the page hydrated.
+ */
+async function freshCenterPage(page, base, hash = '') {
+  await page.goto(`${base}${CENTER_PAGE}${hash}`);
+  await page.locator(PREVIEW_BELL).waitFor({ timeout: 10000 }).catch(() => {});
+  await wait(page, 600);
+}
+
+/** The open panel, if any: id, side, backdrop, the titles of its cards, its groups and where the focus is. */
+async function centerState(page) {
+  return page.evaluate((selector) => {
+    const root = document.querySelector(selector);
+    if (!root) return null;
+    const active = document.activeElement;
+    return {
+      id: root.id,
+      side: root.dataset.side ?? null,
+      backdrop: root.dataset.backdrop ?? null,
+      titles: [...root.querySelectorAll('.cloudlet-center-list .cloudlet-card .cloudlet-title')].map((title) => title.textContent?.trim() ?? ''),
+      groups: [...root.querySelectorAll('.cloudlet-center-group')].map((group) => ({ name: group.querySelector('[role="group"]')?.getAttribute('aria-label') ?? null, expanded: group.dataset.expanded ?? null })),
+      focus: active && root.contains(active) ? (active.matches('.cloudlet-center-heading') ? 'heading' : (active.getAttribute('data-cloudlet-control') ?? active.tagName.toLowerCase())) : null,
+    };
+  }, OPEN_CENTER);
+}
+
+/**
+ * Waits for the panel to open (the focus is in it) and come to rest: its column inside the window,
+ * and the column, every card and every layer of the backdrop where they were on the last polls;
+ * the drawer, its trailing cards and the blur move on springs, so this waits for motion, not time.
+ */
+async function centerOpened(page) {
+  await page.waitForFunction((selector) => document.querySelector(selector)?.contains(document.activeElement) === true, OPEN_CENTER, { timeout: 5000 }).catch(() => {});
+  await centerRest(page);
+  return centerState(page);
+}
+
+/**
+ * The open panel at rest (see centerOpened); also after a group expands or folds. Each poll, 100 ms
+ * apart, compares the frame with the previous poll's; two equal in a row are rest.
+ */
+async function centerRest(page) {
+  await page.evaluate(() => {
+    window.__centerRest = { key: null, same: 0 };
+  });
+  await page.waitForFunction((selector) => {
+    const root = document.querySelector(selector);
+    const column = root?.querySelector('.cloudlet-center-column');
+    if (!column) return false;
+    const box = (element) => {
+      const rect = element.getBoundingClientRect();
+      return `${Math.round(rect.left)},${Math.round(rect.top)},${Math.round(rect.width)},${Math.round(rect.height)}`;
+    };
+    const opacity = (element) => Number(getComputedStyle(element).opacity).toFixed(2);
+    const rect = column.getBoundingClientRect();
+    const key = [box(column), ...[...root.querySelectorAll('.cloudlet-card, .cloudlet-center-empty')].map(box), ...[...root.querySelectorAll('.cloudlet-center-backdrop > *')].map(opacity)].join('|');
+    const state = window.__centerRest;
+    state.same = key === state.key ? state.same + 1 : 0;
+    state.key = key;
+    return state.same >= 2 && rect.left >= -1 && rect.right <= window.innerWidth + 1;
+  }, OPEN_CENTER, { timeout: 8000, polling: 100 }).catch(() => {});
+}
+
+/** Waits for the panel to close: once its spring settles it leaves the document. */
+async function centerClosed(page) {
+  await page.waitForFunction(() => document.querySelector('[data-cloudlet-center]') === null, null, { timeout: 5000 }).catch(() => {});
+  return page.evaluate(() => document.querySelectorAll('[data-cloudlet-center]').length);
+}
+
+/** Titles on the page's own Toaster (not the center's panel, which shares its host class). */
+async function pageToasts(page) {
+  return page.evaluate(() => {
+    const host = [...document.querySelectorAll('.cloudlet-host:not([data-cloudlet-center])')].find((element) => !element.closest('article'));
+    return [...(host?.querySelectorAll('.cloudlet-title') ?? [])].map((title) => title.textContent?.trim() ?? '');
+  });
+}
+
+/** The bell's name and state, and whether it holds the focus. */
+async function bellState(bell) {
+  return bell.evaluate((element) => ({
+    label: element.getAttribute('aria-label'),
+    expanded: element.getAttribute('aria-expanded'),
+    controls: element.getAttribute('aria-controls'),
+    focused: document.activeElement === element,
+  }));
+}
+
+/**
+ * Preview of the notification center over its own list: Send a notification (mouse), Send a group
+ * (Enter) and Load from the server (Space) change the list, and the bell counts the unread ones;
+ * nothing goes to the page's Toaster. The bell opens the panel over the page with the focus on its
+ * heading, `aria-expanded` and `aria-controls` naming the panel, and the unread ones are marked read
+ * (the badge goes); the group's stack opens into three; a card's clear button takes it out of the
+ * list; Escape closes and gives the focus back to the bell; Enter on the bell opens it too; Side
+ * and Backdrop change the code and the panel's `data-side` and `data-backdrop`, from the mouse and
+ * the arrows; Copy gives the code; axe with the center closed, open and its group expanded; no
+ * sideways scroll.
+ */
+async function centerPreview(page, base, still, failures) {
+  const fail = (step, value) => failures.push(`center preview ${step}: ${JSON.stringify(value)}`);
+  await freshCenterPage(page, base, '#preview');
+  const preview = colorPreview(page, '.docs-center-preview');
+  const { figure } = preview;
+  const bell = page.locator(PREVIEW_BELL);
+  const press = async (locator) => {
+    await locator.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await locator.click();
+  };
+  const result = { axe: {}, steps: [] };
+  await figure.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+  result.initial = { bell: await bellState(bell), code: await preview.code(), panels: await page.locator('[data-cloudlet-center]').count() };
+  if (result.initial.bell.label !== 'Notifications' || result.initial.bell.expanded !== 'false' || result.initial.code !== centerCode('right', 'blur') || result.initial.panels !== 0) fail('defaults', result.initial);
+  await still('center-preview');
+  result.axe.closed = await axe(page);
+
+  // The mouse adds one; the keyboard adds a group (Enter) and a page from the server (Space).
+  await press(figure.locator('[data-preview="one"]'));
+  await wait(page, 300);
+  result.one = { bell: await bellState(bell), toasts: await pageToasts(page) };
+  if (result.one.bell.label !== 'Notifications, 1 unread' || result.one.toasts.length !== 0) fail('send a notification', result.one);
+  await figure.locator('[data-preview="group"]').focus();
+  await page.keyboard.press('Enter');
+  await wait(page, 300);
+  await figure.locator('[data-preview="server"]').focus();
+  await page.keyboard.press('Space');
+  await wait(page, CENTER_SERVER_WAIT);
+  result.keyboard = await bellState(bell);
+  if (result.keyboard.label !== 'Notifications, 4 unread') fail('add from the keyboard', result.keyboard);
+
+  // The bell opens the center: everything added is there, the group as one stack, and seen is read.
+  await press(bell);
+  result.open = { ...(await centerOpened(page)), bell: await bellState(bell) };
+  const added = ['Rain on the way', 'Storm warning lifted', 'Weekly outlook', 'sunrise.jpg is in the cloud'];
+  if (result.open.side !== 'right' || result.open.backdrop !== 'blur' || result.open.focus !== 'heading' || result.open.bell.expanded !== 'true' || result.open.bell.controls !== result.open.id || added.some((title) => !result.open.titles?.includes(title))) fail('open', result.open);
+  if (result.open.bell.label !== 'Notifications') fail('read on opening', result.open.bell);
+  if (result.open.groups?.length !== 1 || result.open.groups[0].name !== 'Summer skies, 3 notifications' || result.open.groups[0].expanded !== 'false') fail('stack', result.open.groups);
+  await still('center-open');
+  result.axe.open = await axe(page);
+
+  // The stack opens into three; the focus moves to the group's title.
+  await page.locator(`${OPEN_CENTER} [data-cloudlet-control="more"]`).click();
+  await page.waitForFunction((selector) => document.querySelector(`${selector} .cloudlet-center-group`)?.getAttribute('data-expanded') === 'true', OPEN_CENTER, { timeout: 3000 }).catch(() => {});
+  await centerRest(page);
+  result.group = { ...(await centerState(page)), title: await page.locator(`${OPEN_CENTER} [data-cloudlet-control="group-title"]`).getAttribute('aria-expanded').catch(() => null) };
+  if (result.group.groups?.[0]?.expanded !== 'true' || result.group.title !== 'true' || result.group.focus !== 'group-title') fail('expand', result.group);
+  await still('center-group');
+  result.axe.group = await axe(page);
+
+  // A card's clear button asks the Preview to take it out of its list.
+  const card = page.locator(`${OPEN_CENTER} .cloudlet-center-list > .cloudlet-card`).filter({ hasText: 'Weekly outlook' });
+  // From the keyboard: focus shows the button in the time's place in every scenario, while a phone has no
+  // hover and the time stays over it (a finger clears a card with a swipe).
+  await card.locator('[data-cloudlet-control="clear"]').focus();
+  await page.keyboard.press('Enter');
+  await centerRest(page);
+  result.cleared = await centerState(page);
+  if (result.cleared?.titles.includes('Weekly outlook')) fail('clear a card', result.cleared);
+
+  // Escape closes; the focus is back on the bell.
+  await page.keyboard.press('Escape');
+  result.closed = { panels: await centerClosed(page), bell: await bellState(bell) };
+  if (result.closed.panels !== 0 || !result.closed.bell.focused || result.closed.bell.expanded !== 'false' || result.closed.bell.label !== 'Notifications') fail('Escape', result.closed);
+
+  // The keyboard alone: Enter on the bell opens the center, Escape closes it.
+  await bell.focus();
+  await page.keyboard.press('Enter');
+  result.enter = await centerOpened(page);
+  await page.keyboard.press('Escape');
+  result.enter = { ...result.enter, panels: await centerClosed(page), back: (await bellState(bell)).focused };
+  if (result.enter.focus !== 'heading' || result.enter.panels !== 0 || !result.enter.back) fail('Enter on the bell', result.enter);
+
+  // Side and Backdrop: the code follows at once, the panel opens where they say.
+  const steps = [
+    ['Side', 'Left', 'left', 'blur'],
+    ['Backdrop', 'Tint', 'left', 'tint'],
+    ['Backdrop', 'None', 'left', 'none'],
+    ['Side', 'Right', 'right', 'none'],
+    ['Backdrop', 'Blur', 'right', 'blur'],
+  ];
+  for (const [group, option, side, backdrop] of steps) {
+    await preview.pick(group, option);
+    const code = await preview.code();
+    await press(bell);
+    const open = await centerOpened(page);
+    if (option === 'Tint') await still('center-left-tint');
+    await page.keyboard.press('Escape');
+    const panels = await centerClosed(page);
+    const ok = code === centerCode(side, backdrop) && open?.side === side && open?.backdrop === backdrop && panels === 0;
+    result.steps.push({ group, option, ok, code, side: open?.side, backdrop: open?.backdrop });
+    if (!ok) fail(`${group} ${option}`, result.steps.at(-1));
+  }
+  // Arrows inside a group change the code too.
+  await figure.locator('.docs-preview-controls input[value="right"]').focus();
+  await page.keyboard.press('ArrowRight');
+  await wait(page, 250);
+  result.arrow = { checked: await preview.checked('Side'), code: await preview.code() };
+  await page.keyboard.press('ArrowLeft');
+  await wait(page, 250);
+  if (result.arrow.checked !== 'left' || result.arrow.code !== centerCode('left', 'blur') || (await preview.code()) !== centerCode('right', 'blur')) fail('arrows', result.arrow);
+
+  result.copy = await copyBlock(page, figure);
+  if (!result.copy.ok) fail('copy', result.copy);
+  result.sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (result.sideways > 0) fail('sideways scroll', result.sideways);
+  return result;
+}
+
+/**
+ * The live examples of the center's page, each over its own list with its own bell and panel: a
+ * press does what its code says, its bell opens the center on its list, Escape closes it; Show code
+ * unfolds the file and Copy gives it.
+ */
+async function centerExamples(page, base, still, failures) {
+  await freshCenterPage(page, base, '#from-a-rest-api');
+  const result = [];
+  const button = (figure, name) => figure.locator('.docs-demo-stage').getByRole('button', { name, exact: true });
+  const bellOf = (figure) => figure.locator('.docs-demo-stage [data-slot="notification-center-button"]');
+  const openFrom = async (figure) => {
+    await bellOf(figure).click();
+    return centerOpened(page);
+  };
+  const close = async () => {
+    await page.keyboard.press('Escape');
+    return centerClosed(page);
+  };
+  for (const name of CENTER_EXAMPLES) {
+    const short = name.split('/')[1];
+    const figure = page.locator(`[data-example="${name}"]`);
+    const entry = { name, shown: (await figure.count()) === 1 };
+    result.push(entry);
+    const fail = (step, value) => failures.push(`center example ${short} ${step}: ${JSON.stringify(value)}`);
+    if (!entry.shown) {
+      fail('not on the page', entry);
+      continue;
+    }
+    await figure.evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    if (short === 'rest') {
+      // The list loaded with the page; Load again fetches it once more.
+      await button(figure, 'Load again').waitFor({ timeout: 5000 }).catch(() => {});
+      entry.bell = await bellState(bellOf(figure));
+      entry.open = await openFrom(figure);
+      if (entry.bell.label !== 'Notifications, 1 unread' || entry.open?.titles.join() !== 'Rain on the way,Storm warning lifted,Weekly outlook') fail('loaded', entry);
+    } else if (short === 'socket') {
+      await button(figure, 'Connect').click();
+      await wait(page, 4500);
+      entry.bell = await bellState(bellOf(figure));
+      await button(figure, 'Disconnect').click();
+      entry.open = await openFrom(figure);
+      if (!/^Notifications, [2-9] unread$/u.test(entry.bell.label ?? '') || (entry.open?.titles.length ?? 0) < 2) fail('messages', entry);
+    } else if (short === 'groups') {
+      entry.open = await openFrom(figure);
+      const names = entry.open?.groups.map((group) => group.name) ?? [];
+      if (!names.includes('Deploys, 3 notifications') || !names.includes('Mail, 2 notifications')) fail('stacks', entry.open);
+      await still('center-example-groups');
+    } else if (short === 'render') {
+      entry.open = await openFrom(figure);
+      entry.avatar = await page.locator(`${OPEN_CENTER} .cloudlet-card .rounded-full`).first().textContent().catch(() => null);
+      await page.locator(OPEN_CENTER).getByRole('button', { name: 'Reply', exact: true }).click();
+      entry.closedByAction = await centerClosed(page);
+      entry.status = await figure.locator('[aria-live="polite"]').textContent();
+      if (entry.open?.titles.join() !== 'Anna,Oleg' || entry.avatar !== 'A' || entry.closedByAction !== 0 || entry.status !== 'Replying to Anna') fail('own cards', entry);
+      await still('center-example-render');
+    } else if (short === 'read') {
+      entry.before = await bellState(bellOf(figure));
+      entry.open = await openFrom(figure);
+      entry.after = await bellState(bellOf(figure));
+      if (entry.before.label !== 'Notifications, 2 unread' || entry.after.label !== 'Notifications') fail('read', entry);
+    } else if (short === 'controlled') {
+      await button(figure, 'Show the alert').click();
+      entry.open = await centerOpened(page);
+      await page.locator(OPEN_CENTER).getByRole('button', { name: 'Done', exact: true }).click();
+      entry.closedByAction = await centerClosed(page);
+      entry.status = await figure.locator('[aria-live="polite"]').textContent();
+      if (entry.open?.titles.join() !== 'Frost tonight' || entry.closedByAction !== 0 || entry.status !== 'Closed') fail('controlled', entry);
+    }
+    if (short !== 'render' && short !== 'controlled') {
+      entry.closed = await close();
+      entry.back = await bellState(bellOf(figure));
+      if (entry.closed !== 0) fail('Escape', entry.closed);
+      if (!entry.back.focused) fail('focus back', entry.back);
+    }
+    // Long code starts folded: Show code unfolds it; Copy gives the whole file either way.
+    const fold = figure.locator('.docs-demo-fold');
+    if ((await fold.count()) > 0) {
+      await fold.click();
+      await wait(page, 500);
+      entry.fold = await fold.getAttribute('aria-expanded');
+      if (entry.fold !== 'true') fail('Show code', entry.fold);
+    }
+    entry.copy = await copyBlock(page, figure);
+    if (!entry.copy.ok) fail('copy', entry.copy);
+  }
+  return result;
+}
+
+/**
+ * The center's page as a whole: its sections are in the table of contents in the order Preview,
+ * Installation, Usage, then each feature with its example (REST, WebSocket, groups, read state,
+ * custom cards, controlled open), API Reference; its examples are the six, in that order; every code block
+ * copies; every link into the docs lands on a page and a heading; axe; no sideways scroll, at 375
+ * px on phones too, with the open center as well.
+ */
+async function centerPage(page, base, phone, still, failures) {
+  const fail = (step, value) => failures.push(`center page ${step}: ${JSON.stringify(value)}`);
+  await freshCenterPage(page, base);
+  const result = {};
+  result.h1 = (await page.locator('article h1').textContent())?.trim();
+  result.toc = await page.locator(phone ? '.docs-toc-mobile .docs-toc-item' : '.docs-toc .docs-toc-item').evaluateAll((items) => items.map((item) => item.getAttribute('href')));
+  const order = CENTER_SECTIONS.map((entry) => result.toc.indexOf(`#${entry}`));
+  if (result.h1 !== 'Notification center' || order.includes(-1) || order.some((place, index) => index > 0 && place < order[index - 1]) || result.toc.includes('#agent')) fail('sections', { h1: result.h1, toc: result.toc });
+  result.examples = await page.locator('[data-example]').evaluateAll((figures) => figures.map((figure) => figure.getAttribute('data-example')));
+  if (result.examples.join() !== CENTER_EXAMPLES.join()) fail('examples', result.examples);
+  result.blocks = [];
+  for (const figure of await page.locator('.docs-code').all()) {
+    const copied = await copyBlock(page, figure);
+    result.blocks.push(copied);
+    if (!copied.ok) fail(`Copy of "${copied.label}"`, copied.length);
+  }
+  result.links = await docsLinks(page, base);
+  for (const link of result.links) if (!link.ok) fail(`link ${link.href} leads nowhere`, link);
+  result.sideways = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  if (result.sideways > 0) fail('sideways scroll', result.sideways);
+  if (phone) {
+    const size = page.viewportSize();
+    await page.setViewportSize({ width: 375, height: size.height });
+    await wait(page, 300);
+    result.sideways375 = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    if (result.sideways375 > 0) fail('sideways at 375 px', result.sideways375);
+    // The open center fits the narrow screen as well.
+    await page.locator(PREVIEW_BELL).evaluate((element) => element.scrollIntoView({ block: 'center' }));
+    await page.locator(PREVIEW_BELL).click();
+    await centerOpened(page);
+    result.open375 = await page.evaluate((selector) => {
+      const column = document.querySelector(`${selector} .cloudlet-center-column`)?.getBoundingClientRect();
+      return { left: Math.round(column?.left ?? -1), right: Math.round(column?.right ?? -1), width: window.innerWidth, sideways: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+    }, OPEN_CENTER);
+    await still('center-375');
+    await page.keyboard.press('Escape');
+    await centerClosed(page);
+    await page.setViewportSize(size);
+    if (result.open375.left < 0 || result.open375.right > result.open375.width || result.open375.sideways > 0) fail('open at 375 px', result.open375);
+  }
   await page.evaluate(() => window.scrollTo(0, 0));
   result.axe = await axe(page);
   return result;
@@ -1013,7 +1396,7 @@ async function searchState(page) {
   });
 }
 
-/** Search: button and shortcuts, a word from Accessibility → Enter opens the page; states, Escape, axe. */
+/** Search: button and shortcuts, a word from Accessibility → Enter opens the page; states, Escape, axe; the center's page by its name and exports. */
 async function search(page, base, phone, still, failures) {
   const result = {};
   const fail = (step, state) => failures.push(`search ${step}: ${JSON.stringify(state)}`);
@@ -1098,6 +1481,20 @@ async function search(page, base, phone, still, failures) {
     const closed = !(await searchState(page)).open;
     result.shortcuts[key] = { opened, closed };
     if (!opened || !closed) fail(`shortcut ${key}`, result.shortcuts[key]);
+  }
+
+  // The notification center's page by its name and by the names of its exports.
+  result.center = {};
+  for (const query of ['notification center', 'NotificationItem', 'useNotificationCenter']) {
+    await page.locator('article h1').click();
+    await page.keyboard.press('/');
+    await wait(page, 400);
+    await page.keyboard.type(query);
+    await wait(page, 1200);
+    result.center[query] = (await searchState(page)).pages;
+    await page.keyboard.press('Escape');
+    await wait(page, 300);
+    if (!result.center[query].includes('Notification center')) fail(`center by "${query}"`, result.center[query]);
   }
 
   // No search outside the documentation (the landing; /color-picker's paint would fill the console with WebGL notes).
@@ -1185,7 +1582,7 @@ async function agentsPage(page, base, phone, still, failures) {
 
 /** The output for agents is served next to the pages, as text and Markdown. */
 async function agents(page, base, failures) {
-  const files = { '/llms.txt': '# Cloudlet', '/llms-full.txt': '# Introduction', '/docs/components/toaster.md': '# Toaster', '/docs/components/color-picker.md': '# Color picker', '/docs/components/color-palette.md': '# Color palette', '/r/color-palette.json': '{', '/docs/components/toaster/accessibility.md': '# Accessibility', '/docs/components/toaster/api/toaster.md': '# Toaster props', '/r/toaster.json': '{', '/docs/agents.md': '# Agents', '/docs/agents/models.md': '# Connect a model', '/docs/agents/api/agent.md': '# createAgent', '/docs/agents/api/toast.md': '# toasterAgent' };
+  const files = { '/llms.txt': '# Cloudlet', '/llms-full.txt': '# Introduction', '/docs/components/toaster.md': '# Toaster', '/docs/components/color-picker.md': '# Color picker', '/docs/components/color-palette.md': '# Color palette', '/r/color-palette.json': '{', '/docs/components/toaster/accessibility.md': '# Accessibility', '/docs/components/toaster/api/toaster.md': '# Toaster props', '/r/toaster.json': '{', '/docs/agents.md': '# Agents', '/docs/agents/models.md': '# Connect a model', '/docs/agents/api/agent.md': '# createAgent', '/docs/agents/api/toast.md': '# toasterAgent', [`${CENTER_PAGE}.md`]: '# Notification center', '/r/notification-center.json': '{' };
   const result = {};
   for (const [path, start] of Object.entries(files)) {
     result[path] = await page.evaluate(async (url) => {
@@ -1194,10 +1591,10 @@ async function agents(page, base, failures) {
     }, `${base}${path}`);
     if (result[path].status !== 200 || result[path].start !== start) failures.push(`agents ${path}: ${JSON.stringify(result[path])}`);
   }
-  // The lists for agents, the sitemap and the search index know the color picker's, the color palette's and the agents' pages.
+  // The lists for agents, the sitemap and the search index know the color picker's, the color palette's, the notification center's and the agents' pages.
   for (const [file, mark] of [['/llms.txt', (url) => `](${url}.md)`], ['/llms-full.txt', (url) => `Source: ${url}\n`], ['/sitemap.xml', (url) => `<loc>${url}</loc>`], ['/api/search', (url) => `"${new URL(url).pathname}#`]]) {
     const text = await page.evaluate(async (url) => (await fetch(url)).text(), `${base}${file}`);
-    for (const path of [PICKER_PAGE, PALETTE_PAGE, '/docs/agents', '/docs/agents/models']) if (!text.includes(mark(`https://cloudlet.dev${path}`))) failures.push(`agents ${file}: no ${path}`);
+    for (const path of [PICKER_PAGE, PALETTE_PAGE, CENTER_PAGE, '/docs/agents', '/docs/agents/models']) if (!text.includes(mark(`https://cloudlet.dev${path}`))) failures.push(`agents ${file}: no ${path}`);
   }
   return result;
 }
@@ -1244,7 +1641,7 @@ async function run(name, scenario, base, out) {
 
   await page.goto(`${base}/docs/components/toaster`);
   await wait(page, 800);
-  const report = { name, pages: [], axe: {}, quiet: null, toc: null, copy: null, drawer: null, installation: null, preview: null, guides: null, kit: null, picker: null, palette: null, pickerPreview: null, palettePreview: null, integration: null, reference: null, search: null, agents: null };
+  const report = { name, pages: [], axe: {}, quiet: null, toc: null, copy: null, drawer: null, installation: null, preview: null, guides: null, kit: null, picker: null, palette: null, pickerPreview: null, palettePreview: null, center: null, centerPreview: null, centerExamples: null, integration: null, reference: null, search: null, agents: null };
 
   // Quiet mode: no sky, no Lenis, a flat page colour.
   report.quiet = await page.evaluate(() => ({
@@ -1258,9 +1655,9 @@ async function run(name, scenario, base, out) {
 
   // Every sidebar page opens, with the right title and a clean console.
   const links = await sidebarLinks(page);
-  // Components in the sidebar: the Toaster, the color picker and the color palette, in the kit's order.
-  report.components = links.filter((link) => ['/docs/components/toaster', PICKER_PAGE, PALETTE_PAGE].includes(link.href)).map((link) => `${link.name} ${link.href}`);
-  if (report.components.join() !== `Toaster /docs/components/toaster,Color picker ${PICKER_PAGE},Color palette ${PALETTE_PAGE}`) failures.push(`sidebar components: ${report.components.join(', ')}`);
+  // Components in the sidebar: the Toaster, the color picker, the color palette and the notification center, in the kit's order.
+  report.components = links.filter((link) => ['/docs/components/toaster', PICKER_PAGE, PALETTE_PAGE, CENTER_PAGE].includes(link.href)).map((link) => `${link.name} ${link.href}`);
+  if (report.components.join() !== `Toaster /docs/components/toaster,Color picker ${PICKER_PAGE},Color palette ${PALETTE_PAGE},Notification center ${CENTER_PAGE}`) failures.push(`sidebar components: ${report.components.join(', ')}`);
   for (const link of links.filter((item) => item.href === '/docs' || item.href.startsWith('/docs/'))) {
     await page.goto(`${base}${link.href}`);
     await wait(page, 500);
@@ -1325,6 +1722,11 @@ async function run(name, scenario, base, out) {
   report.palettePreview = await palettePreview(page, base, `${PALETTE_PAGE}#preview`, still, failures);
   report.axe.palettePreview = report.palettePreview.axe.page;
   report.axe.palettePreviewOpen = report.palettePreview.axe.open;
+  report.center = await centerPage(page, base, phone, still, failures);
+  report.axe.center = report.center.axe;
+  report.centerPreview = await centerPreview(page, base, still, failures);
+  for (const [step, violations] of Object.entries(report.centerPreview.axe)) report.axe[`centerPreview ${step}`] = violations;
+  report.centerExamples = await centerExamples(page, base, still, failures);
   report.integration = await integration(page, base, still, failures);
   for (const [slug, entry] of Object.entries(report.integration)) report.axe[slug] = entry.axe;
   report.reference = await reference(page, base, phone, still, failures);

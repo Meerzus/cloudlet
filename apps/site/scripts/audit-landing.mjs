@@ -91,6 +91,11 @@ const KIT_LIVE = [
   { label: 'palette compare open', click: '#color-picker .color-palette .color-picker-swatch' },
   { label: 'install code run', click: '#install .ki-run', wait: 1600 },
   { label: 'install picker open', click: ['#install button[aria-pressed] >> text=Color picker', '#install .color-picker-swatch[aria-label="Change accent"]'] },
+  {
+    label: 'install center open',
+    click: ['#install button[aria-pressed] >> text=Notification center', '#install .ki-snippet[data-active] .ki-run', '#install .ki-snippet[data-active] .notification-center-button'],
+    wait: 1200,
+  },
   { label: 'principles motion open', click: '#principles .color-picker-swatch[aria-label^="Open the picker to catch"]' },
   { label: 'principles theme paper', click: '#principles label:has(input[type="radio"]) >> nth=1' },
   { label: 'principles theme picker open', click: '#principles .color-picker-swatch[aria-label="Pick the themed accent"]' },

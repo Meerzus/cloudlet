@@ -28,6 +28,8 @@ export interface SnippetValues {
   readonly kind: SnippetKind;
   readonly accent: string;
   readonly colors: readonly string[];
+  /** The title of the notification the center's line adds. */
+  readonly note: string;
 }
 
 export const SNIPPET_START: SnippetValues = {
@@ -35,6 +37,7 @@ export const SNIPPET_START: SnippetValues = {
   kind: 'success',
   accent: '#4c94db',
   colors: ['#4c94db', '#f5b83d', '#e5484d'],
+  note: 'Synced to the cloud',
 };
 
 export const INSTALL_SNIPPETS: Readonly<Record<RegistryItem, InstallSnippet>> = {
@@ -64,6 +67,13 @@ export const INSTALL_SNIPPETS: Readonly<Record<RegistryItem, InstallSnippet>> = 
     imports: [
       { names: ['useState'], from: 'react' },
       { names: ['Onboarding'], from: '@/components/ui/onboarding/onboarding' },
+    ],
+  },
+  'notification-center': {
+    adds: 'A panel wrapper and a bell you own over your own list of notifications, and @cloudlet/toast from npm as their dependency.',
+    imports: [
+      { names: ['useState'], from: 'react' },
+      { names: ['NotificationCenter', 'NotificationCenterButton', 'useNotificationCenter', 'type NotificationItem'], from: '@/components/ui/notification-center' },
     ],
   },
 };
@@ -104,6 +114,15 @@ export function usageLines(item: RegistryItem, values: SnippetValues): string[] 
         'const [open, setOpen] = useState(false);',
         `const steps = [${SNIPPET_STEPS.map((step) => `{ id: ${quoted(step.id)}${'target' in step ? `, target: ${quoted(step.target)}` : ''}, title: ${quoted(step.title)} }`).join(', ')}];`,
         '<Onboarding steps={steps} open={open} onOpenChange={setOpen} />',
+      ];
+    case 'notification-center':
+      return [
+        'const center = useNotificationCenter();',
+        'const [items, setItems] = useState<NotificationItem[]>([]);',
+        'const unread = items.filter((item) => item.read === false).length;',
+        '<NotificationCenterButton center={center} count={unread} />',
+        '<NotificationCenter center={center} notifications={items} onDismiss={(id) => setItems((list) => list.filter((item) => item.id !== id))} onRead={(ids) => setItems((list) => list.map((item) => (ids.includes(item.id) ? { ...item, read: true } : item)))} />',
+        `setItems((list) => [{ id: crypto.randomUUID(), title: ${quoted(values.note)}, time: Date.now(), read: false }, ...list]);`,
       ];
   }
 }

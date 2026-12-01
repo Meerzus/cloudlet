@@ -4,10 +4,11 @@ import { Check, Copy } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { usePageNotifications } from '@/components/site/notifications';
 import { useCopied } from '@/components/site/use-copied';
+import { DEMO_FOLD_LINES } from '@/lib/code-table';
 import { findDemo, isCodeLabel, type Demo } from '@/lib/demos';
 import { DOCS_UI } from '@/lib/docs-ui-strings';
 import { cn } from '@/lib/utils';
-import { DEMO_FOLD_LINES, useHeightGlide } from './use-height-glide';
+import { useHeightGlide } from './use-height-glide';
 
 /** One runnable fence of a demo block: the catalog id and its highlighted code. */
 export interface DemoItem {
