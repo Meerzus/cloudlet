@@ -2,6 +2,19 @@
 .color-picker { position: relative; flex: none; width: 2rem; height: 2rem; }
 /* shadcn's --muted where the theme has one; otherwise a step of the foreground over the background, as shadcn's own muted is. */
 .color-picker, .color-picker-inline { --color-picker-muted: var(--muted, color-mix(in oklab, var(--foreground) 9%, var(--background))); }
+/* Corners follow shadcn's --radius as its own components do: the panel a step above it (rounded-xl), the field and the
+   format track at it (rounded-lg), the area, the segments and the tools a step below (rounded-md). Without a --radius,
+   1rem: the picker's own look. The swatch, the sliders and the thumbs stay round, like shadcn's avatar and slider. */
+.color-picker, .color-picker-inline {
+  --color-picker-radius-xl: calc(var(--radius, 1rem) + 0.25rem);
+  --color-picker-radius-lg: var(--radius, 1rem);
+  --color-picker-radius-md: max(0px, calc(var(--radius, 1rem) - 0.125rem));
+  /* shadcn's --primary marks the checked format, with --primary-foreground on it as on a primary button, and the copy
+     check. Without a --primary, the picker's own neutral look: a background pill and the foreground. */
+  --color-picker-selected: var(--primary, var(--background));
+  --color-picker-selected-text: var(--primary-foreground, var(--foreground));
+  --color-picker-accent: var(--primary, var(--foreground));
+}
 /* The picker's buttons draw themselves: no user-agent border, padding or background (Tailwind's preflight is not assumed). */
 .color-picker-swatch,
 .color-picker-icon {
@@ -30,20 +43,27 @@
   position: absolute;
   z-index: 30;
   top: -0.5rem;
-  left: -0.5rem;
+  left: calc(-0.5rem + var(--color-picker-shift, 0px));
   filter: drop-shadow(0 12px 28px rgb(0 0 0 / 0.22)) drop-shadow(0 1px 2px rgb(0 0 0 / 0.1));
 }
 /* Flipped away from the viewport's edge (color-picker.tsx `place`): the panel keeps the trigger's corner and
    the head moves to that corner, so the panel's swatch still lands on the trigger and the clip grows out of it. */
 .color-picker-shadow[data-flip~='up'] { top: auto; bottom: -0.5rem; }
-.color-picker-shadow[data-flip~='left'] { left: auto; right: -0.5rem; }
+.color-picker-shadow[data-flip~='left'] { left: auto; right: calc(-0.5rem - var(--color-picker-shift, 0px)); }
+/* Still crossing an edge (a swatch mid-way across a narrow screen): the panel moves along it by --color-picker-shift
+   (color-picker.tsx `place`) and its swatch moves back by as much, so it still lands on the trigger. */
+.color-picker-shadow .color-picker-head > .color-picker-swatch {
+  flex: none;
+  margin-left: max(0px, calc(-1 * var(--color-picker-shift, 0px)));
+  margin-right: max(0px, var(--color-picker-shift, 0px));
+}
 .color-picker-shadow[data-flip~='up'] > .color-picker-panel { display: flex; flex-direction: column; }
 .color-picker-shadow[data-flip~='up'] .color-picker-head { order: 1; margin: 0.5rem 0 0; }
 .color-picker-shadow[data-flip~='left'] .color-picker-head { flex-direction: row-reverse; }
 .color-picker-panel {
   width: 16rem;
   padding: 0.5rem;
-  border-radius: 1.25rem;
+  border-radius: var(--color-picker-radius-xl);
   background: var(--background);
   box-shadow: inset 0 0 0 1px var(--border);
 }
@@ -68,7 +88,7 @@
   height: 2rem;
   padding: 0 0.625rem;
   border: 0;
-  border-radius: 9999px;
+  border-radius: var(--color-picker-radius-lg);
   background: color-mix(in oklab, var(--color-picker-muted) 60%, transparent);
   font: 400 0.8125rem/1 var(--font-geist-mono, ui-monospace), ui-monospace, monospace;
   color: var(--foreground);
@@ -95,7 +115,7 @@
   position: relative;
   display: flex;
   padding: 0.125rem;
-  border-radius: 9999px;
+  border-radius: var(--color-picker-radius-lg);
   background: color-mix(in oklab, var(--color-picker-muted) 60%, transparent);
 }
 .color-picker-segment-indicator {
@@ -104,8 +124,8 @@
   bottom: 0.125rem;
   left: 0;
   width: 0;
-  border-radius: 9999px;
-  background: var(--background);
+  border-radius: var(--color-picker-radius-md);
+  background: var(--color-picker-selected);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
   pointer-events: none;
 }
@@ -117,7 +137,7 @@
   flex: 1;
   min-width: 0;
   padding: 0.25rem 0.25rem;
-  border-radius: 9999px;
+  border-radius: var(--color-picker-radius-md);
   text-align: center;
   white-space: nowrap;
   font: 400 0.6875rem/1 var(--font-geist-mono, ui-monospace), ui-monospace, monospace;
@@ -127,8 +147,12 @@
 }
 /* The segments are 20 px tall to look at; the pressable band reaches 32 px (WCAG 2.5.8 asks 24). */
 .color-picker-segment::before { content: ''; position: absolute; inset: -0.375rem 0; }
-.color-picker-segment:hover,
-.color-picker-segment:has(:checked) { color: var(--foreground); }
+.color-picker-segment:hover { color: var(--foreground); }
+/* The checked format arrives with the highlight: its color changes over the highlight's own spring. */
+.color-picker-segment:has(:checked) {
+  color: var(--color-picker-selected-text);
+  transition: color var(--color-picker-segment-duration, 160ms) var(--color-picker-segment-ease, ease);
+}
 .color-picker-segment:has(:focus-visible) { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 60%, transparent); }
 .color-picker-tools { display: flex; gap: 0.125rem; }
 .color-picker-icon {
@@ -137,7 +161,7 @@
   place-items: center;
   width: 1.75rem;
   height: 1.75rem;
-  border-radius: 9999px;
+  border-radius: var(--color-picker-radius-md);
   color: color-mix(in oklab, var(--foreground) 70%, transparent);
   cursor: pointer;
   outline: none;
@@ -146,7 +170,7 @@
 .color-picker-icon::before { content: ''; position: absolute; inset: -0.5rem; }
 .color-picker-icon:hover { color: var(--foreground); background: color-mix(in oklab, var(--foreground) 8%, transparent); }
 .color-picker-icon:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 60%, transparent); }
-.color-picker-icon[data-copied] { color: var(--foreground); }
+.color-picker-icon[data-copied] { color: var(--color-picker-accent); }
 .color-picker-icon[data-copied] svg { animation: color-picker-pop 240ms cubic-bezier(0.2, 0.9, 0.3, 1.3); }
 @keyframes color-picker-pop { from { transform: scale(0.6); opacity: 0; } to { transform: none; opacity: 1; } }
 
@@ -162,7 +186,7 @@
 }
 .color-picker-area {
   height: 9rem;
-  border-radius: 0.875rem;
+  border-radius: var(--color-picker-radius-md);
   background:
     linear-gradient(to top, #000, transparent),
     linear-gradient(to right, #fff, hsl(var(--color-picker-hue) 100% 50%));
@@ -172,8 +196,14 @@
   border-radius: 9999px;
   cursor: ew-resize;
 }
-/* The pills are thin to look at; the pressable band is 44 px tall. */
-.color-picker-slider::before { content: ''; position: absolute; inset: -0.95rem 0; }
+/* The pills are thin to look at; their pressable bands fill the gaps around them and never overlap a neighbour
+   (the body's gap is 0.5rem). Up to the area's edge, so its darkest row stays the area's; between two sliders, split
+   at the middle of the gap; down to the footer, over the bands of the format switch and the tools. Hue alone: 30 px;
+   hue and opacity: 26 px each (WCAG 2.5.8 asks 24). */
+.color-picker-slider { z-index: 1; }
+.color-picker-slider::before { content: ''; position: absolute; inset: -0.5rem 0; }
+.color-picker-slider:has(+ .color-picker-slider)::before { bottom: -0.25rem; }
+.color-picker-slider + .color-picker-slider::before { top: -0.25rem; }
 .color-picker-hue {
   background: linear-gradient(to right, #f00 0%, #ff0 17%, #0f0 33%, #0ff 50%, #00f 67%, #f0f 83%, #f00 100%);
 }

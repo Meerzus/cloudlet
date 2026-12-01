@@ -26,7 +26,7 @@ It adds six files under your `ui` and `lib` aliases and nothing to `package.json
 | `components/ui/color-picker/color-picker-agent.ts` | `useColorPickerAgent`, which connects the picker to the Cloudlet agent bridge; nothing runs until you import it |
 | `lib/spring.ts` | The spring easing both use |
 
-The stylesheet reads the shadcn tokens `--background`, `--foreground`, `--border`, `--ring` and, if your theme has it, `--muted`. It resets its own buttons, so it does not rely on Tailwind's preflight.
+The stylesheet reads the shadcn tokens `--background`, `--foreground`, `--border`, `--ring`, `--primary` with `--primary-foreground`, `--radius` and, if your theme has it, `--muted`. It resets its own buttons, so it does not rely on Tailwind's preflight.
 
 ## Usage
 
@@ -61,6 +61,8 @@ export function ThemeForm({ action }: { action: (data: FormData) => void }) {
 
 ### Styling
 
+The corners follow your `--radius` the way shadcn's own components do: the panel a step above it, the value field and the format switch at it, the area and the buttons a step below; the swatch, the sliders and their handles stay round. The checked format is a `--primary` pill with `--primary-foreground` text, like a primary button, and the copy check turns `--primary`. A theme without these tokens gets the picker's own look: 1rem corners, a background pill and the foreground.
+
 Everything is plain CSS in `color-picker.css`; change it there, or override a class in your own stylesheet:
 
 ```css title="globals.css"
@@ -72,7 +74,7 @@ Everything is plain CSS in `color-picker.css`; change it there, or override a cl
 
 ### Placement and limits
 
-The panel opens down and to the right of the swatch and flips up and/or left when it would cross the edge of the viewport. It is not portalled, so it inherits the theme of its subtree and works inside an iframe — and an ancestor with `overflow: hidden` clips it. Give that container `overflow: visible`, or place the picker outside it.
+The panel opens down and to the right of the swatch and flips up and/or left when it would cross the edge of the viewport. A swatch in the middle of a narrow screen has room on neither side: there the panel also moves along the edge until it is inside, 8 px from it, and its own swatch moves back by as much, so the panel still grows out of the swatch you pressed. It is not portalled, so it inherits the theme of its subtree and works inside an iframe — and an ancestor with `overflow: hidden` clips it. Give that container `overflow: visible`, or place the picker outside it.
 
 <Callout type="warning" title="Not inside a paragraph">
 The picker's root is a `<div>`, so it cannot sit inside a `<p>`: the browser would move it out and React reports a hydration error. Put it in a `<div>` instead.
@@ -210,6 +212,8 @@ The eyedropper button appears only where the browser has the EyeDropper API, Chr
 | Format switch | radio group | arrows move between formats |
 
 Tab moves through the swatch that closes the panel, the value field, the area, the sliders, the format switch, the eyedropper and copy, in that order; past copy, focus leaves the picker and the panel closes, so it never covers what Tab reaches next. `ColorPickerPanel` has no closing swatch and starts at the value field. In forced-colors mode the handles, the area and the switch draw borders in system colors, so every part stays findable without gradients.
+
+The sliders are thin to look at but take a press anywhere in the gaps around them: up to the area's edge, down to the row of the format switch and the tools, and halfway to the other slider when there are two, so each is at least 24 px tall to press and a press meant for one never moves its neighbour or the area.
 
 ### Labels
 

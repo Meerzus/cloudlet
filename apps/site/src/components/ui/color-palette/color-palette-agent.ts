@@ -6,7 +6,7 @@ import {
   type AgentRunOutcomeShape, type AgentStepCallShape, type AgentStepCheckShape, type AgentVerbsShape,
 } from '@/components/ui/color-picker/color-picker-agent';
 import { COLOR_FORMATS, detectFormat, formatColor, parseColor, type ColorFormat } from '@/components/ui/color-picker/color';
-import type { ColorPaletteProps } from './color-palette';
+import type { ColorPaletteChange, ColorPaletteProps } from './color-palette';
 
 // The Color palette's side of the agent bridge (@cloudlet/agent). The palette never imports this
 // file, so a page that does not call the hook ships none of it. The protocol and the connection
@@ -16,7 +16,7 @@ import type { ColorPaletteProps } from './color-palette';
 export type ColorPaletteAction = 'set' | 'add' | 'remove';
 
 /**
- * The palette's record in the agent snapshot: the whole palette, since `onChange` names no color.
+ * The palette's record in the agent snapshot: the whole palette, one record for all its colors.
  *
  * @experimental The protocol may change before the bridge reaches 1.0.
  */
@@ -94,8 +94,8 @@ const isIndex = (value: unknown): value is number => typeof value === 'number' &
 interface Committed {
   readonly entry: ColorPaletteEntry;
   readonly entries: readonly ColorPaletteEntry[];
-  /** Hands a new array to whoever owns it, as the committed render's props say. */
-  readonly write: (colors: string[]) => void;
+  /** Hands a new array to whoever owns it, as the committed render's props say, with the change that made it. */
+  readonly write: (colors: string[], change: ColorPaletteChange) => void;
 }
 
 /**
@@ -140,15 +140,18 @@ export function useColorPaletteAgent<Props extends ColorPaletteProps>(
   const shownFormat = format ?? ownFormat;
   const name = options.name ?? 'color-palette';
   const label = options.label ?? labels?.group ?? 'Palette';
-  const write = (next: string[]): void => {
+  const write = (next: string[], change: ColorPaletteChange): void => {
     if (colors === undefined) setOwnColors(next);
-    onChange?.(next);
+    onChange?.(next, change);
   };
 
   const [methods] = useState((): AgentPortMethods => {
     type Plan =
       | { readonly ok: false; readonly message?: string }
-      | { readonly ok: true; readonly state: Committed; readonly next: readonly string[] | null; readonly fail: (now: ColorPaletteEntry) => string };
+      | {
+        readonly ok: true; readonly state: Committed; readonly next: readonly string[] | null; readonly change: ColorPaletteChange;
+        readonly fail: (now: ColorPaletteEntry) => string;
+      };
     const plan = (step: AgentStepCallShape): Plan => {
       const state = committed.current;
       if (!state || step.ref !== state.entry.ref) return { ok: false };
@@ -167,7 +170,7 @@ export function useColorPaletteAgent<Props extends ColorPaletteProps>(
         // The same color, even written otherwise: nothing to hand the app.
         const same = value === current || writeColor(current, format, alpha) === value;
         return {
-          ok: true, state, next: same ? null : list.map((item, at) => (at === index ? value : item)),
+          ok: true, state, next: same ? null : list.map((item, at) => (at === index ? value : item)), change: { type: 'set', index },
           fail: (now) => texts.notSet(value, index, now.label, now.colors[index] ?? ''),
         };
       }
@@ -177,7 +180,7 @@ export function useColorPaletteAgent<Props extends ColorPaletteProps>(
         if (list.length >= max) return { ok: false, message: texts.full(label, list.length) };
         const value = color(input);
         if (typeof value !== 'string') return value;
-        return { ok: true, state, next: [...list, value], fail: (now) => texts.notAdded(value, now.label, now.colors.length) };
+        return { ok: true, state, next: [...list, value], change: { type: 'add', index: list.length }, fail: (now) => texts.notAdded(value, now.label, now.colors.length) };
       }
       if (action === 'remove') {
         const [index] = args;
@@ -185,7 +188,10 @@ export function useColorPaletteAgent<Props extends ColorPaletteProps>(
         const missing = place(index);
         if (missing) return missing;
         if (list.length <= 1) return { ok: false, message: texts.last(label) };
-        return { ok: true, state, next: list.filter((_, at) => at !== index), fail: (now) => texts.notRemoved(index, now.label, now.colors.length) };
+        return {
+          ok: true, state, next: list.filter((_, at) => at !== index), change: { type: 'remove', index },
+          fail: (now) => texts.notRemoved(index, now.label, now.colors.length),
+        };
       }
       return { ok: false };
     };
@@ -206,7 +212,7 @@ export function useColorPaletteAgent<Props extends ColorPaletteProps>(
         const next = [...verdict.next];
         commitNow(() => {
           author.mark('agent');
-          verdict.state.write(next);
+          verdict.state.write(next, verdict.change);
         });
         const now = committed.current;
         // The app unmounted the palette in answer to the change.
@@ -254,9 +260,9 @@ export function useColorPaletteAgent<Props extends ColorPaletteProps>(
 
   if (!agent) return props;
 
-  const handleChange = (next: string[]): void => {
+  const handleChange = (next: string[], change: ColorPaletteChange): void => {
     author.mark('user');
-    write(next);
+    write(next, change);
   };
   const handleFormatChange = (next: ColorFormat): void => {
     if (format === undefined) setOwnFormat(next);

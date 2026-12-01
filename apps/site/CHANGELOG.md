@@ -15,6 +15,34 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 - The Toaster docs' Preview inherits the package's flight to a new edge: changing Position or Side
   moves the stack there on a spring instead of jumping.
 
+### Color picker and Color palette
+
+- The picker reads shadcn's `--radius`: the panel's corners are a step above it, the value field
+  and the format switch at it, the area and the buttons a step below, as shadcn's own components
+  take theirs; the swatch, the sliders and their handles stay round. A theme with another radius
+  reaches the picker without editing its CSS, and one without `--radius` keeps the old corners.
+- The checked format is a `--primary` pill with `--primary-foreground` text, like a primary button,
+  and the copy check turns `--primary`; a theme without them keeps the neutral background pill. The
+  theme presets on `/` now set a primary and a radius too, so switching them reaches the picker's
+  corners and its checked format.
+- The sliders' pressable bands no longer overlap: hue takes presses from the area's edge down to
+  the middle of the gap above opacity, opacity from there down to the format switch, each at least
+  24 px tall. A press on the lower half of the hue slider no longer changes the opacity, and the
+  bottom rows of the area, the darkest colors, belong to the area instead of the hue.
+- A panel that crosses the viewport's edge on both sides, from a swatch in the middle of a narrow
+  screen, moves along the edge until it is inside instead of hanging past it and scrolling the page
+  sideways; its swatch moves back by as much, so the panel still grows out of the swatch pressed.
+  The palette's fourth color opens fully on a phone.
+- The palette's `onChange` gets a second argument, a `ColorPaletteChange`: which color was set,
+  added or removed, by its index, or `format` when all of them were rewritten; the agent adapter
+  passes it on for steps too. The palette docs' Preview uses it, so after two colors that read the
+  same in the current format, removing the first and switching the format back no longer gives the
+  remaining one the removed color's digits.
+- Swatches keep their identity when the app shortens or reorders the list itself: an agent's
+  `remove` (or any removal from outside) takes the removed color's swatch with it, so a picker a
+  person has open stays on the color it was opened for, instead of the last swatch being dropped
+  and the open picker landing on the next color.
+
 ## 2026-12-01
 
 ### Website

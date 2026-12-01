@@ -1,3 +1,4 @@
+import type { ColorPaletteChange } from '@/components/ui/color-palette/color-palette';
 import { COLOR_FORMATS, detectFormat, formatColor, parseColor, type ColorFormat } from '@/components/ui/color-picker/color';
 
 /**
@@ -50,26 +51,25 @@ export type ColorOrigins = (readonly [written: string, origin: string])[];
 /**
  * `colors` rewritten in `format` by the Format control of a Preview. A format keeps fewer digits
  * than a color has (hsl, whole percents), so a color rewritten from its own string would shift a
- * little with every switch. `origins` remembers what each rewritten color came from: until the
- * reader changes a color, every format is written from that one. Each color keeps an entry of its
- * own, since two colors can round to one string (`#ff0000` and `#fe0000` in hsl).
+ * little with every switch. `origins` remembers what each rewritten color came from, one entry per
+ * place: until the reader changes a color, every format is written from that one. Each color keeps
+ * an entry of its own, since two colors can round to one string (`#ff0000` and `#fe0000` in hsl);
+ * `followChange` keeps the entries in step when the palette removes a color.
  */
 export function rewriteColors(colors: readonly string[], format: ColorFormat, alpha: boolean, origins: ColorOrigins): string[] {
-  const entries: (ColorOrigins[number] | undefined)[] = [...origins];
-  const take = (at: number) => {
-    const origin = entries[at]?.[1];
-    if (origin !== undefined) entries[at] = undefined;
-    return origin;
-  };
-  // A color takes the entry at its own place; one that moved (a color before it was removed) then
-  // takes the first free entry with its string. A color the reader changed finds none.
-  const own = colors.map((color, index) => (entries[index]?.[0] === color ? take(index) : undefined));
+  // A color the reader changed no longer matches what was written for its place: it has no origin.
   const rewritten = colors.map((color, index) => {
-    const origin = own[index] ?? take(entries.findIndex((entry) => entry?.[0] === color)) ?? color;
+    const entry = origins[index];
+    const origin = entry && entry[0] === color ? entry[1] : color;
     return [inFormat(origin, format, alpha), origin] as const;
   });
   origins.splice(0, origins.length, ...rewritten);
   return rewritten.map(([value]) => value);
+}
+
+/** Moves the origins with the palette's own change: a removed color takes its entry with it. */
+export function followChange(origins: ColorOrigins, change: ColorPaletteChange): void {
+  if (change.type === 'remove') origins.splice(change.index, 1);
 }
 
 export interface PickerSettings {

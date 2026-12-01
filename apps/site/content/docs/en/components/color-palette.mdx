@@ -23,7 +23,7 @@ The palette is its own registry item. It lists the color picker as a registry de
 
 ## Usage
 
-Pass `colors` and `onChange` to control it. `onChange` receives every color in the current format, in the reader's order, after any change, addition or removal; switching the format in one picker switches it for the whole palette and re-emits all of them. With `name`, the palette renders one hidden input per color, so `FormData.getAll()` gives back the array:
+Pass `colors` and `onChange` to control it. `onChange` receives every color in the current format, in the reader's order, after any change, addition or removal; switching the format in one picker switches it for the whole palette and re-emits all of them. Its second argument, a `ColorPaletteChange`, says which color it was: `{ type: "set" | "add" | "remove", index }`, or `{ type: "format" }` when every color was rewritten; a plain setter can ignore it. With `name`, the palette renders one hidden input per color, so `FormData.getAll()` gives back the array:
 
 ```tsx title="brand-palette.tsx"
 "use client";
@@ -41,6 +41,8 @@ export function BrandPalette() {
   );
 }
 ```
+
+Each swatch belongs to its color, not to its place. When your code removes or inserts a color itself, the other swatches keep theirs: a picker the reader has open stays on the color it was opened for, and the picker of a removed color closes with it. The palette tells colors apart by their strings, so of two identical colors it cannot know which one your code removed; either way the row shows the same colors.
 
 A new color starts from the last one, turned around the OKLCH hue wheel by a full turn divided by `max` (a square of four at the default), and its picker opens at once. A grey has no hue to turn, so the new color steps in lightness instead.
 
@@ -87,7 +89,7 @@ export function BrandAgent() {
 }
 ```
 
-The palette is one `ColorPaletteEntry`: `label`, `colors` as it shows them, `max`, `format`, `formats` and `alpha`. Its verbs, a `ColorPaletteAction`, are `set [index, color]`, `add [color]` while there are fewer than `max`, and `remove [index]` while more than one is left; indexes count from 0, and each answers with the colors after it. `ColorPaletteAgentOptions` are `name` (default `color-palette`) and `label` (default `labels.group`); `COLOR_PALETTE_VERBS` is the verbs' text for a model. Each change reaches `agent.subscribe` under the key `colors`. Refusals name the palette: `There is no color 5 in "Brand palette": it has colors 0–1.`, `… already holds 4 colors, its most.`, `… holds only one color, its least. Set it instead.` The answer, the author of a change and the format follow the same rules as the [picker's adapter](/docs/components/color-picker#agent), with whom the palette shares one author on the same agent.
+The palette is one `ColorPaletteEntry`: `label`, `colors` as it shows them, `max`, `format`, `formats` and `alpha`. Its verbs, a `ColorPaletteAction`, are `set [index, color]`, `add [color]` while there are fewer than `max`, and `remove [index]` while more than one is left; indexes count from 0, and each answers with the colors after it. `ColorPaletteAgentOptions` are `name` (default `color-palette`) and `label` (default `labels.group`); `COLOR_PALETTE_VERBS` is the verbs' text for a model. Each change reaches `agent.subscribe` under the key `colors`, and a step hands your `onChange` the same `ColorPaletteChange` as the reader's edits. Refusals name the palette: `There is no color 5 in "Brand palette": it has colors 0–1.`, `… already holds 4 colors, its most.`, `… holds only one color, its least. Set it instead.` The answer, the author of a change and the format follow the same rules as the [picker's adapter](/docs/components/color-picker#agent), with whom the palette shares one author on the same agent.
 
 ## API Reference
 
@@ -99,7 +101,7 @@ The palette is one `ColorPaletteEntry`: `label`, `colors` as it shows them, `max
 | --- | --- | --- | --- |
 | `colors` | `readonly string[]` | — | The colors (controlled): one to `max` strings in hex, `rgb()`, `hsl()` or `oklch()`. An empty array shows one default color. |
 | `defaultColors` | `readonly string[]` | — | The initial colors when the palette owns them. |
-| `onChange` | `(colors: string[]) => void` | — | Called with every color in `format` on any change, addition or removal. |
+| `onChange` | `(colors: string[], change: ColorPaletteChange) => void` | — | Called with every color in `format` on any change, addition or removal; `change` names the color, see [Usage](#usage). |
 | `max` | `number` | `4` | The most colors the palette holds; the add button is gone at this count. |
 | `format` | `ColorFormat` | — | The output format of every color (controlled); pair it with `onFormatChange`. |
 | `defaultFormat` | `ColorFormat` | the first of `formats` | The initial format when the palette owns it. |

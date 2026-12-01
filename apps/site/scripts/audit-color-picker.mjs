@@ -22,14 +22,15 @@
  *    at a time; its text is the gate, the header over it a note (its contrast on `/` is not a
  *    gate). There `flat` is the still frame of the paint drawn without WebGL 2. The color comes from
  *    `?c=`, which the page reads but never writes.
- * 2. Every picker on /color-picker and on the color picker's docs page (its Preview and live examples),
+ * 2. Every picker on /color-picker and on the color picker's and the color palette's docs pages (their Previews and live examples),
  *    desktop 1440×900 and phone 390×844, light
  *    and dark: Enter on the swatch opens a named dialog with focus in the area; axe on the open panel;
  *    the panel inside the viewport; arrows, Shift and Home/End against the promised values
  *    ("Saturation 40%, Brightness 80%", "Hue 48°", "Opacity 50%"); the Tab order inside the panel;
  *    Tab out of the panel closes it; the format radios re-emit the value; copy announces itself;
  *    Escape (twice from an edited field) returns focus to the swatch; a press outside closes without
- *    moving focus there; target sizes; reduced motion opens without animations; forced colors draw
+ *    moving focus there; target sizes; where a press lands at the edges of the sliders' bands; the palette's fourth
+ *    color opening inside a phone's screen; reduced motion opens without animations; forced colors draw
  *    the thumb and the frames (Chromium only). A picker is checked in its own words: the example with
  *    translated labels in its translation (read from its file), one with a single format without the
  *    format switch.
@@ -602,6 +603,39 @@ const hitExtent = (locator) =>
     return { width, height, centre: `${describe(hit)} in ${describe(hit?.parentElement)} at ${Math.round(cx)},${Math.round(cy)} of ${window.innerWidth}×${window.innerHeight}` };
   });
 
+/**
+ * Where a press lands at the edges of the sliders' bands: the area's last row is the area's, the gap
+ * under it the hue's, the middle of the gap between hue and opacity splits them, and the last
+ * slider's band ends where the footer begins. Returns what landed elsewhere.
+ */
+const bandEdges = (dialog) =>
+  dialog.evaluate((panel) => {
+    const area = panel.querySelector('.color-picker-area');
+    const sliders = [...panel.querySelectorAll('.color-picker-slider')];
+    const footer = panel.querySelector('.color-picker-footer');
+    const name = (element) => (element ? element.className.split(/\s+/u).find((token) => /^color-picker-(area|hue|alpha|footer|segment|icon)/u.test(token)) ?? element.tagName.toLowerCase() : 'nothing');
+    const misses = [];
+    const expect = (label, y, element) => {
+      const x = area.getBoundingClientRect().left + area.getBoundingClientRect().width / 2;
+      const hit = document.elementFromPoint(x, y);
+      const ok = element === footer ? footer.contains(hit) : hit === element;
+      if (!ok) misses.push(`${label} at y=${y.toFixed(1)} hits ${name(hit?.closest('[class*="color-picker-"]'))}`);
+    };
+    const box = (element) => element.getBoundingClientRect();
+    // Whole pixels off each edge: Chromium's elementFromPoint rounds a fractional point up.
+    expect('area, last row', box(area).bottom - 1, area);
+    expect('hue, just under the area', box(area).bottom + 1, sliders[0]);
+    for (let index = 0; index + 1 < sliders.length; index += 1) {
+      const middle = (box(sliders[index]).bottom + box(sliders[index + 1]).top) / 2;
+      expect(`slider ${index + 1}, just above the middle of the gap`, middle - 1, sliders[index]);
+      expect(`slider ${index + 2}, just under the middle of the gap`, middle + 1, sliders[index + 1]);
+    }
+    const last = sliders.at(-1);
+    expect('last slider, just above the footer', box(footer).top - 1, last);
+    expect('footer, its first row', box(footer).top + box(footer).height / 2, footer);
+    return misses;
+  });
+
 async function checkPopover(page, trigger, where, { reduced, forced, browserName }) {
   const entry = { where, checks: {} };
   report.pickers.push(entry);
@@ -751,7 +785,7 @@ async function checkPopover(page, trigger, where, { reduced, forced, browserName
       animations: animations.length ? animations.join('; ') : 'none',
     };
   });
-  const targets = { value: dialog.locator('.color-picker-value'), hue, copy, segment: dialog.locator('.color-picker-segment').first() };
+  const targets = { value: dialog.locator('.color-picker-value'), hue, alpha: dialog.locator('.color-picker-alpha'), copy, segment: dialog.locator('.color-picker-segment').first() };
   entry.targets = {};
   for (const [label, locator] of [['swatch', null], ...Object.entries(targets)]) {
     if (locator && !(await locator.count())) continue;
@@ -760,6 +794,10 @@ async function checkPopover(page, trigger, where, { reduced, forced, browserName
     // A press at the centre must land on the control too, not only the span around it.
     check(`target ${label} ≥ ${TARGET_MIN} px`, !extent.centre && extent.width >= TARGET_MIN && extent.height >= TARGET_MIN, `${extent.width}×${extent.height}${extent.centre ? `, the centre hits ${extent.centre}${locator ? `; panel clip ${rest.clip} (inline ${rest.vars}), ${rest.running} running; animations: ${rest.animations}` : ''}` : ''}`);
   }
+
+  // The sliders' bands meet at the gaps and never take a neighbour's press.
+  const misses = await bandEdges(dialog);
+  check('slider bands split the gaps', misses.length === 0, misses.join('; '));
 
   // Escape from the area: closed, focus back on the swatch.
   await area.focus();
@@ -800,6 +838,35 @@ async function checkInline(page, panel, where) {
   console.log(`  ${where}: inline panel — axe ${entry.checks.axe}`);
 }
 
+/**
+ * The palette's Preview grown to four colors: the new color's picker opens at once, mid-row, which on
+ * a phone has room on neither side; the panel moves along the edge and the page never scrolls sideways.
+ */
+async function checkFourthColor(page, where) {
+  const entry = { where, checks: {} };
+  report.pickers.push(entry);
+  const check = (name, ok, detail) => {
+    entry.checks[name] = ok ? 'passed' : `failed: ${detail}`;
+    if (!ok) fail(where, `${name} — ${detail}`);
+  };
+  const preview = page.getByRole('group', { name: 'Preview palette' });
+  await preview.evaluate((element) => element.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await preview.getByRole('button', { name: 'Add color' }).click();
+  await settle(page);
+  const dialog = page.getByRole('dialog');
+  const box = await dialog.boundingBox();
+  const viewport = page.viewportSize();
+  check('panel of the fourth color inside the viewport', box && box.x >= -1 && box.x + box.width <= viewport.width + 1, JSON.stringify(box));
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+  check('no sideways scroll while it is open', overflow <= 0, `${overflow} px`);
+  // Its own swatch still lies on the swatch it grew out of.
+  const [own, trigger] = await Promise.all([dialog.locator('.color-picker-head .color-picker-swatch').boundingBox(), preview.locator('.color-picker > [aria-expanded="true"]').boundingBox()]);
+  check('its swatch lands on the trigger', own && trigger && Math.abs(own.x - trigger.x) <= 1 && Math.abs(own.y - trigger.y) <= 1, `${JSON.stringify(own)} over ${JSON.stringify(trigger)}`);
+  await page.keyboard.press('Escape');
+  await settle(page);
+  console.log(`  ${where}: ${Object.values(entry.checks).filter((value) => value === 'passed').length}/${Object.keys(entry.checks).length}`);
+}
+
 async function pickers(browser) {
   const scenarios = {};
   for (const [device, options] of Object.entries({ desktop: DESKTOP, phone: PHONE })) for (const colorScheme of ['light', 'dark']) scenarios[`${device}-${colorScheme}`] = { ...options, colorScheme };
@@ -814,7 +881,7 @@ async function pickers(browser) {
     const page = await context.newPage();
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
-    for (const path of ['/color-picker?c=ff6a3d', '/docs/components/color-picker']) {
+    for (const path of ['/color-picker?c=ff6a3d', '/docs/components/color-picker', '/docs/components/color-palette']) {
       await page.goto(`${base}${path}`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(600);
       const triggers = page.locator('main .color-picker > .color-picker-swatch');
@@ -823,6 +890,7 @@ async function pickers(browser) {
       }
       const inline = page.locator('main .color-picker-inline');
       for (let index = 0; index < (await inline.count()); index += 1) await checkInline(page, inline.nth(index), `${scenario} ${path} inline #${index + 1}`);
+      if (path === '/docs/components/color-palette') await checkFourthColor(page, `${scenario} ${path} fourth color`);
     }
     if (errors.length) fail(scenario, `page errors: ${errors.join(' | ')}`);
     await context.close();

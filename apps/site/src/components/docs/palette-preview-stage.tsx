@@ -2,11 +2,11 @@
 
 import { useRef, useState } from 'react';
 import { Segmented } from '@/components/site/segmented';
-import { ColorPalette } from '@/components/ui/color-palette/color-palette';
+import { ColorPalette, type ColorPaletteChange } from '@/components/ui/color-palette/color-palette';
 import type { ColorFormat } from '@/components/ui/color-picker/color-picker';
 import { tableCode, type CodeTable } from '@/lib/code-table';
 import { DOCS_UI } from '@/lib/docs-ui-strings';
-import { DEFAULT_MAX, FORMATS, inFormat, OPACITIES, PALETTE_MAXES, paletteKey, PREVIEW_COLORS, rewriteColors, type ColorOrigins, type PaletteMax } from '@/lib/picker-settings';
+import { DEFAULT_MAX, FORMATS, followChange, inFormat, OPACITIES, PALETTE_MAXES, paletteKey, PREVIEW_COLORS, rewriteColors, type ColorOrigins, type PaletteMax } from '@/lib/picker-settings';
 import { PreviewShell } from './preview-shell';
 
 const STRINGS = DOCS_UI.palettePreview;
@@ -34,12 +34,17 @@ export function PalettePreviewStage({ codes }: { codes: CodeTable }) {
     setAlpha(next);
     setColors(colors.map((color) => inFormat(color, format, next)));
   };
+  // The palette says which color it changed: a removed one takes its origin with it.
+  const change = (next: string[], what: ColorPaletteChange) => {
+    followChange(origins.current, what);
+    setColors(next);
+  };
   return (
     <PreviewShell
       className="docs-demo-open docs-palette-preview"
       stage={
         <>
-          <ColorPalette colors={colors} onChange={setColors} max={Number(max)} format={format} onFormatChange={setFormat} alpha={alpha} labels={{ group: STRINGS.group }} />
+          <ColorPalette colors={colors} onChange={change} max={Number(max)} format={format} onFormatChange={setFormat} alpha={alpha} labels={{ group: STRINGS.group }} />
           {/* Not a live region: the palette announces its own changes. */}
           <output className="docs-preview-value" aria-label={STRINGS.value} aria-live="off">
             {`[${colors.map((color) => `"${color}"`).join(', ')}]`}
