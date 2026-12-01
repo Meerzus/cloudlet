@@ -4,7 +4,7 @@ import { KIT_CHAPTERS } from '@/components/kit/kit-shell';
 import { KIT_FAQ } from '@/lib/kit-faq';
 import { repoUrl, TESTED } from '@/lib/kit-principles';
 import { COMPONENTS, GITHUB_URL } from '@/lib/site';
-import { presetCss, presetStyle, THEME_PRESETS, THEME_TOKENS } from '@/lib/theme-presets';
+import { ACCENT_TOKENS, presetCss, presetStyle, THEME_PRESETS, THEME_TOKENS } from '@/lib/theme-presets';
 
 const root = new URL('../../', import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
@@ -29,7 +29,7 @@ function over(top: string, alpha: number, bottom: string): string {
 
 describe('the theme presets of the kit landing', () => {
   it('start with the page’s own tokens and have unique ids', () => {
-    expect(THEME_PRESETS[0]).toMatchObject({ tokens: null, font: null });
+    expect(THEME_PRESETS[0]).toMatchObject({ tokens: null, accent: null, radius: null, font: null });
     expect(new Set(THEME_PRESETS.map((preset) => preset.id)).size).toBe(THEME_PRESETS.length);
     expect(THEME_PRESETS.length).toBeGreaterThanOrEqual(2);
     expect(THEME_PRESETS.length).toBeLessThanOrEqual(3);
@@ -53,6 +53,23 @@ describe('the theme presets of the kit landing', () => {
     }
   });
 
+  it('give a primary pair that reads in both themes, and a radius', () => {
+    for (const preset of THEME_PRESETS) {
+      if (!preset.tokens) continue;
+      expect(preset.radius, preset.id).toMatch(/^\d+(\.\d+)?rem$/);
+      for (const theme of ['light', 'dark'] as const) {
+        const accent = preset.accent![theme];
+        const values = preset.tokens[theme];
+        expect(Object.keys(accent).sort()).toEqual([...ACCENT_TOKENS].sort());
+        for (const token of ACCENT_TOKENS) expect(accent[token], `${preset.id} ${theme} ${token}`).toMatch(/^#[0-9a-f]{6}$/);
+        // The checked format: its label on the primary pill, and the pill on the switch's track; the copy check on the panel.
+        expect(contrast(accent['primary-foreground'], accent.primary), `${preset.id} ${theme} checked format`).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(accent.primary, over(values.muted, 0.6, values.background)), `${preset.id} ${theme} highlight on the track`).toBeGreaterThanOrEqual(3);
+        expect(contrast(accent.primary, values.background), `${preset.id} ${theme} copy check`).toBeGreaterThanOrEqual(3);
+      }
+    }
+  });
+
   it('name a real font stack with a generic family last', () => {
     for (const preset of THEME_PRESETS) {
       if (preset.font === null) continue;
@@ -68,6 +85,12 @@ describe('the theme presets of the kit landing', () => {
       expect(style[`--tp-dark-${token}`]).toBe(paper.tokens!.dark[token]);
     }
     expect(style['--tp-font']).toBe(paper.font);
+    // The accent pair is the token itself, resolved by the sheet's color-scheme; the radius is one for both themes.
+    expect(style['--primary']).toBe(`light-dark(${paper.accent!.light.primary}, ${paper.accent!.dark.primary})`);
+    expect(style['--primary-foreground']).toBe(`light-dark(${paper.accent!.light['primary-foreground']}, ${paper.accent!.dark['primary-foreground']})`);
+    expect(style['--radius']).toBe(paper.radius);
+    expect(presetCss(paper, 'dark')).toContainEqual(['--primary', paper.accent!.dark.primary]);
+    expect(presetCss(paper, 'light')).toContainEqual(['--radius', paper.radius]);
     expect(presetStyle(THEME_PRESETS[0]!)).toEqual({});
     expect(presetCss(paper, 'dark')).toContainEqual(['--background', paper.tokens!.dark.background]);
     expect(presetCss(paper, 'light').at(-1)).toEqual(['--font-sans', paper.font]);
@@ -80,6 +103,8 @@ describe('the theme presets of the kit landing', () => {
       expect(css).toContain(`var(--${token}`);
       expect(THEME_TOKENS).toContain(token);
     }
+    // The accent pair and the radius go on the wrapper as the tokens themselves (presetStyle).
+    for (const token of [...ACCENT_TOKENS, 'radius']) expect(css).toContain(`var(--${token}`);
     const kit = read('apps/site/src/components/kit/kit.css');
     for (const token of THEME_TOKENS) {
       expect(kit).toContain(`--${token}: var(--tp-light-${token});`);

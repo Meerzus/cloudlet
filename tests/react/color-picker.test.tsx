@@ -239,6 +239,7 @@ function layout({ x, y, width, height }: { x: number; y: number; width: number; 
   });
 }
 const flip = (dialog: HTMLElement) => dialog.parentElement?.getAttribute('data-flip');
+const shift = (dialog: HTMLElement) => dialog.parentElement?.style.getPropertyValue('--color-picker-shift');
 
 describe('ColorPicker motion', () => {
   afterEach(() => {
@@ -282,7 +283,34 @@ describe('ColorPicker placement', () => {
   it('opens down and to the right when there is room', () => {
     layout({ x: 100, y: 100, width: 1024, height: 768 });
     render(<Owner />);
-    expect(flip(open())).toBe('');
+    const dialog = open();
+    expect(flip(dialog)).toBe('');
+    expect(shift(dialog)).toBe('');
+  });
+
+  it('moves along the edge when the panel fits on neither side, keeping 8 px from it', () => {
+    // A palette's fourth color on a 390 px phone: 149…405 to the right, −59…197 mirrored, so it stays right and moves 23 px left.
+    layout({ x: 157, y: 100, width: 390, height: 844 });
+    const { unmount } = render(<Owner />);
+    let dialog = open();
+    expect(flip(dialog)).toBe('');
+    expect(shift(dialog)).toBe('-23px');
+    unmount();
+    // Mirrored, with more room on the left, and still past the left edge: −36…220 moves 44 px right.
+    layout({ x: 180, y: 100, width: 375, height: 844 });
+    render(<Owner />);
+    dialog = open();
+    expect(flip(dialog)).toBe('left');
+    expect(shift(dialog)).toBe('44px');
+  });
+
+  it('never moves past the other edge: in a viewport narrower than the panel it starts at the left edge', () => {
+    // 32…288 in 250 px: 46 px would keep 8 px from the right edge, 32 px puts the panel at 0.
+    layout({ x: 40, y: 100, width: 250, height: 844 });
+    render(<Owner />);
+    const dialog = open();
+    expect(flip(dialog)).toBe('');
+    expect(shift(dialog)).toBe('-32px');
   });
 
   it('flips up and to the left at the bottom-right corner of the viewport', () => {
@@ -316,5 +344,16 @@ describe('ColorPicker placement', () => {
     vi.stubGlobal('innerWidth', 500);
     fireEvent(window, new Event('resize'));
     expect(flip(dialog)).toBe('left');
+  });
+
+  it('measures the move again on a resize, and drops it once the panel fits', () => {
+    layout({ x: 157, y: 100, width: 390, height: 844 });
+    render(<Owner />);
+    const dialog = open();
+    expect(shift(dialog)).toBe('-23px');
+    vi.stubGlobal('innerWidth', 1024);
+    fireEvent(window, new Event('resize'));
+    expect(flip(dialog)).toBe('');
+    expect(shift(dialog)).toBe('');
   });
 });
