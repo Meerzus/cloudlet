@@ -52,7 +52,10 @@ const DAY = 24 * HOUR;
 const TICK = 30_000;
 /** Arrivals are spoken together after this quiet window, as in the Toaster's announcer. */
 const ANNOUNCE = 300;
-/** A swiped card's fling is used by a copy that leaves this soon after the swipe asked to dismiss it. */
+/**
+ * A swiped card's fling is used by a copy that leaves this soon after the swipe asked to dismiss it,
+ * also once the card has sprung back to its place.
+ */
 const FLING_WINDOW = 600;
 
 const dates = new Map<string, Intl.DateTimeFormat>();
@@ -194,18 +197,26 @@ export function useNotificationCenter(options?: NotificationCenterOpenOptions): 
   const controlled = typeof options?.open === 'boolean';
   const open = controlled ? options!.open! : inner;
   const state = useRef({ open, controlled, onOpenChange: options?.onOpenChange });
-  // Read by the callbacks, which never change: the latest props, and a request already made.
+  // Read by the callbacks, which never change: the latest props.
   state.current = { open, controlled, onOpenChange: options?.onOpenChange };
   const id = usePanelId();
   const [link] = useState<CenterLink>(() => {
+    // A request already made in this task: one press can reach the close button and the press
+    // outside, and is asked once. It never stands for the app's answer, which may be no (a
+    // controlled `open` the app keeps): the next task reads the open state from the props again.
+    let pending: { readonly open: boolean } | null = null;
+    const isOpen = () => pending ? pending.open : state.current.open;
     const request = (next: boolean) => {
+      if (next === isOpen()) return;
       const current = state.current;
-      if (next === current.open) return;
-      current.open = next;
+      const made = { open: next };
+      pending = made;
       if (!current.controlled) setInner(next);
       current.onOpenChange?.(next);
+      // Queued after React's own render of the change, so the props say it by then.
+      queueMicrotask(() => { if (pending === made) pending = null; });
     };
-    return { id, buttons: new Set(), opener: null, isOpen: () => state.current.open, request };
+    return { id, buttons: new Set(), opener: null, isOpen, request };
   });
   const { ref, onClick } = useMemo(() => connectButtons(link), [link]);
   links.set(link.request, link);
@@ -848,7 +859,7 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     /** The cards each group last moved, for a click that turns them while they go. */
     folds: Map<string, readonly string[]>;
     /** Release speeds (px per second) of swiped cards and when they were let go, for the copies that leave in their place. */
-    flings: Map<string, { readonly velocity: number; readonly at: number }>; now: () => number; width: () => number; travel: () => number; cancelSwipe: () => void;
+    flings: Map<string, { readonly velocity: number; readonly direction: 1 | -1; readonly at: number }>; now: () => number; width: () => number; travel: () => number; cancelSwipe: () => void;
     refresh: () => Places;
   } | null>(null);
   useLayoutEffect(() => { latest.current = { props, keys, swipeable }; });
@@ -974,7 +985,7 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     // The first frame: the drawer at its starting place, before anything paints (under reduced
     // motion it stays in place and fades instead).
     if (!calm.reduced) writeDrawer();
-    const flings = new Map<string, { velocity: number; at: number }>();
+    const flings = new Map<string, { velocity: number; direction: 1 | -1; at: number }>();
     gestures = attachCenterGestures(root, {
       motion, width: () => width, travel: () => constants.travel,
       edge: () => latest.current.props.side === 'left' ? -1 : 1,
@@ -985,10 +996,10 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         const { onDismiss, onClear } = latest.current.props;
         if (onDismiss) onDismiss(id); else onClear?.([id]);
       },
-      fling: (key, velocity) => {
+      fling: (key, velocity, direction) => {
         const at = view.performance.now();
         for (const [other, swiped] of flings) if (at - swiped.at >= FLING_WINDOW) flings.delete(other);
-        flings.set(key, { velocity, at });
+        flings.set(key, { velocity, direction, at });
       },
       now: () => view.performance.now(),
     });
@@ -1054,7 +1065,9 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     if (!state || !motion) return;
     state.sync();
     const exits = exitsRef.current;
-    const listed = new Set(latest.current.props.notifications.flatMap(item => {
+    const { notifications } = latest.current.props;
+    // Not an array (an app's `data?.items` while it loads): nothing is listed, as `arrange` reads it.
+    const listed = new Set((Array.isArray(notifications) ? notifications : []).flatMap(item => {
       const key = item && typeof item.id === 'string' ? latest.current.keys.of(item.id) : null;
       return key === null ? [] : [key];
     }));
@@ -1082,12 +1095,12 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         rest = stackLook(copyBox, inStack(stackVisual(box.box, REST_LOOK, geometry)), geometry);
         from = { ...from, y: look.y, scale: look.s, clip: look.c };
       }
-      // A swiped card flies on away from the edge, past the column, with the speed it was let go with.
+      // A swiped card flies on away from the edge, past the column, with the speed it was let go with,
+      // from wherever its spring back has taken it.
       const swiped = state.flings.get(leaving.key);
       state.flings.delete(leaving.key);
-      const velocity = swiped && state.now() - swiped.at < FLING_WINDOW ? swiped.velocity : undefined;
-      const fling = velocity === undefined || !from.x ? undefined
-        : { to: Math.sign(from.x) * (state.width() + state.travel()), velocity };
+      const fling = swiped && state.now() - swiped.at < FLING_WINDOW
+        ? { to: swiped.direction * (state.width() + state.travel()), velocity: swiped.velocity } : undefined;
       motion.forget(leaving.key);
       state.rules.drop(`card${leaving.key}`);
       copy.setAttribute('data-cloudlet-motion-key', key);
@@ -1307,17 +1320,32 @@ function useCenterBehaviour(open: boolean, instant: boolean, link: CenterLink, s
   const first = useRef(instant);
   const close = useRef(setOpen);
   close.current = setOpen;
+  // The rendered state: a cleanup that runs with the panel still open is StrictMode's simulated
+  // unmount (the effect runs again at once) or the panel leaving while open.
+  const shown = useRef(open);
+  shown.current = open;
+  /** Where focus came from at this opening; StrictMode's second run of the effect is the same opening. */
+  const opening = useRef<{ readonly previous: HTMLElement | null; readonly opener: HTMLElement | null } | null>(null);
+  /** A restore waiting to see whether the panel was only unmounted for show. */
+  const waiting = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     if (!open) return;
+    waiting.current = null;
     const root = rootRef.current!;
     const doc = root.ownerDocument;
     const view = doc.defaultView!;
-    const active = doc.activeElement;
-    const previous = active instanceof view.HTMLElement && active !== doc.body && !root.contains(active) ? active : null;
-    // The button whose click opened it; the app's own `setOpen(true)` opens with none.
-    const opener = link.opener;
-    if (!first.current) headingRef.current?.focus({ preventScroll: true });
+    let from = opening.current;
+    if (!from) {
+      const active = doc.activeElement;
+      // The button whose click opened it; the app's own `setOpen(true)` opens with none.
+      from = opening.current = {
+        previous: active instanceof view.HTMLElement && active !== doc.body && !root.contains(active) ? active : null,
+        opener: link.opener,
+      };
+      if (!first.current) headingRef.current?.focus({ preventScroll: true });
+    }
     first.current = false;
+    const { previous, opener } = from;
     const owned = (target: EventTarget | null) =>
       target instanceof view.Node && (root.contains(target) || centerButtons(link).some(button => button.contains(target)));
     // Captured on the document, so the center hears Escape first and nothing behind it does.
@@ -1342,9 +1370,27 @@ function useCenterBehaviour(open: boolean, instant: boolean, link: CenterLink, s
       doc.removeEventListener('keydown', onKeyDown, true);
       doc.removeEventListener('pointerdown', onPointerDown, true);
       // A layout cleanup runs while the panel is still in the document (closing or unmounting).
-      const focused = doc.activeElement;
-      if (focused && focused !== doc.body && !root.contains(focused)) return;
-      restored.current = [opener, previous, ...buttonsInOrder(link)].find(element => focusIfVisible(element)) ?? null;
+      const inside = () => {
+        const focused = doc.activeElement;
+        return !focused || focused === doc.body || root.contains(focused);
+      };
+      const restore = () => [opener, previous, ...buttonsInOrder(link)].find(element => focusIfVisible(element)) ?? null;
+      if (!shown.current) {
+        opening.current = null;
+        if (inside()) restored.current = restore();
+        return;
+      }
+      // Still open: StrictMode runs the effect again at once and the panel keeps focus; a panel that
+      // leaves while open gives it back once it has gone.
+      if (!inside()) return;
+      const later = () => {
+        if (waiting.current !== later) return;
+        waiting.current = null;
+        opening.current = null;
+        if (inside()) restore();
+      };
+      waiting.current = later;
+      queueMicrotask(later);
     };
   }, [open, link, rootRef, headingRef]);
   // React puts focus back where it was before a commit when that element is still in the document:
@@ -1490,10 +1536,13 @@ function useArrivals(open: boolean, entries: readonly Entry[], keys: MotionKeys,
  */
 function useRead(open: boolean, entries: readonly Entry[], latest: RefObject<NotificationCenterProps>) {
   const reported = useRef(new Set<string>());
+  /** The opening `reported` belongs to; StrictMode's second run of the effect is the same opening. */
+  const opened = useRef(false);
   const [visible, setVisible] = useState(0);
   useEffect(() => {
-    if (!open) return;
-    reported.current = new Set();
+    if (!open) { opened.current = false; return; }
+    if (!opened.current) reported.current = new Set();
+    opened.current = true;
     const onVisibility = () => { if (document.visibilityState !== 'hidden') setVisible(count => count + 1); };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);

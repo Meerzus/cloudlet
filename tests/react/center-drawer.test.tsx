@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
 import type { NotificationCenterProps, NotificationItem } from '@cloudlet/toast/center';
@@ -324,6 +324,110 @@ describe('controlled open', () => {
     fireEvent.click(screen.getByRole('button'));
     expect(screen.getByRole('button')).toHaveTextContent('Toggle true');
     expect(new Set(seen).size).toBe(1);
+  });
+});
+
+describe('controlled open the app refuses', () => {
+  it('asks again after the app said no to closing: each way of closing asks once, and the button closes in one click', async () => {
+    const user = userEvent.setup();
+    const asked: boolean[] = [];
+    let dirty = true;
+    function Page() {
+      const [open, setOpen] = useState(false);
+      const center = useNotificationCenter({ open, onOpenChange: next => { asked.push(next); if (!next && dirty) return; setOpen(next); } });
+      return <>
+        <button type="button" {...center.triggerProps}>Bell</button>
+        <p>Page</p>
+        <NotificationCenter center={center} notifications={two()} />
+      </>;
+    }
+    render(<Page />);
+    await user.click(bell());
+    expect(asked).toEqual([true]);
+    // The app keeps it open (a form in it is dirty): the close button, Escape, a press outside and
+    // the bell each ask once, and none of them is swallowed by the request the app refused.
+    await user.click(within(panel()).getByRole('button', { name: 'Close notifications' }));
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByText('Page'));
+    await user.click(bell());
+    expect(asked).toEqual([true, false, false, false, false]);
+    expect(panel()).toBeInTheDocument();
+    expect(bell()).toHaveAttribute('aria-expanded', 'true');
+    dirty = false;
+    // One click closes it.
+    await user.click(bell());
+    expect(asked).toEqual([true, false, false, false, false, false]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(bell());
+    expect(asked.at(-1)).toBe(true);
+    expect(panel()).toBeInTheDocument();
+  });
+
+  it('takes a notifications value that is no array as an empty list, at every commit', async () => {
+    function Page({ items }: { items: unknown }) {
+      return <NotificationCenter defaultOpen notifications={items as NotificationItem[]} />;
+    }
+    const { rerender } = render(<Page items={undefined} />);
+    expect(panel()).toHaveTextContent('No notifications');
+    rerender(<Page items={two()} />);
+    expect(titles()).toEqual(['Second', 'First']);
+    rerender(<Page items={null} />);
+    rerender(<Page items={{ items: two() }} />);
+    expect(panel()).toHaveTextContent('No notifications');
+  });
+});
+
+describe('NotificationCenter under StrictMode', () => {
+  it('reports what was read once per opening', () => {
+    const { App, open, close, calls } = createCenterHarness([
+      { id: 'a', title: 'First', read: false, time: 1 },
+      { id: 'b', title: 'Second', read: false, time: 2 },
+    ], true);
+    render(<StrictMode><App /></StrictMode>);
+    open();
+    expect(calls.read).toEqual([['b', 'a']]);
+    // The app keeps them unread: the next opening reports them again, once.
+    close();
+    open();
+    expect(calls.read).toEqual([['b', 'a'], ['b', 'a']]);
+  });
+
+  it('moves no focus when placed open on its first client render, and focuses the heading at the next opening', async () => {
+    const user = userEvent.setup();
+    const focused = vi.fn();
+    function Page() {
+      const center = useNotificationCenter({ defaultOpen: true });
+      return <>
+        <button type="button" {...center.triggerProps} onFocus={focused}>Bell</button>
+        <NotificationCenter center={center} notifications={two()} />
+      </>;
+    }
+    render(<StrictMode><Page /></StrictMode>);
+    expect(panel()).toBeInTheDocument();
+    expect(focused).not.toHaveBeenCalled();
+    expect(document.body).toHaveFocus();
+    await act(async () => {});
+    expect(focused).not.toHaveBeenCalled();
+    await user.click(bell());
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await user.click(bell());
+    expect(within(panel()).getByRole('heading', { level: 2, name: 'Notifications' })).toHaveFocus();
+  });
+
+  it('gives focus back to what had it before an opening by the app', async () => {
+    const user = userEvent.setup();
+    const { App, open } = createCenterHarness(two());
+    render(<StrictMode><App><input aria-label="Search" /></App></StrictMode>);
+    const field = screen.getByRole('textbox', { name: 'Search' });
+    const focused = vi.fn();
+    field.addEventListener('focus', focused);
+    act(() => field.focus());
+    open();
+    expect(within(panel()).getByRole('heading', { level: 2, name: 'Notifications' })).toHaveFocus();
+    // StrictMode's second run of the effects neither gives focus back nor takes it again.
+    expect(focused).toHaveBeenCalledTimes(1);
+    await user.keyboard('{Escape}');
+    expect(field).toHaveFocus();
   });
 });
 
@@ -1006,5 +1110,87 @@ describe('NotificationCenter gestures', () => {
     expect(titles()).toEqual(['First']);
     fireEvent.click(within(panel()).getByRole('button', { name: 'Close notifications' }));
     expect(isOpen()).toBe(false);
+  });
+
+  it('flies a swiped card the app takes out within 600 ms on from where its spring back has taken it; later it only fades', async () => {
+    const harness = opened({}, true);
+    await step(1000);
+    const exits = () => root()!.querySelector('.cloudlet-center-exits')!;
+    const key = keyOf(cards()[0]!);
+    stream(within(cards()[0]!).getByText('Two'), 3, 47);
+    expect(harness.calls.dismiss).toEqual(['b']);
+    // The card springs back to its place while the app (its server) decides.
+    await step(560);
+    expect(cardX(key)).toBe(0);
+    harness.remove('b');
+    const copy = exits().firstElementChild!;
+    const from = cardX(keyOf(copy));
+    await step(64);
+    expect(cardX(keyOf(copy))).toBeLessThan(from - 60);
+    await step(1000);
+    expect(exits().children).toHaveLength(0);
+
+    // Taken out after the window, the card that sprang back fades where it stands.
+    const other = keyOf(cards()[0]!);
+    stream(within(cards()[0]!).getByText('One'), 3, 47);
+    expect(harness.calls.dismiss).toEqual(['b', 'a']);
+    await step(700);
+    expect(cardX(other)).toBe(0);
+    harness.remove('a');
+    const faded = exits().firstElementChild!;
+    await step(64);
+    expect(Math.abs(cardX(keyOf(faded)))).toBeLessThan(1);
+  });
+
+  it('listens for wheel events on the window only while a stream that started over the panel lasts', async () => {
+    const added = vi.spyOn(window, 'addEventListener');
+    const removed = vi.spyOn(window, 'removeEventListener');
+    const wheels = (spy: typeof added) => spy.mock.calls.filter(([type]) => type === 'wheel').length;
+    const { isOpen } = opened();
+    await step(1000);
+    // The page scrolls with no listener that could cancel it.
+    expect(wheels(added)).toBe(0);
+    expect(wheel(document.body, 0, 40).defaultPrevented).toBe(false);
+    expect(wheels(added)).toBe(0);
+    // A stream over the panel holds the window for as long as it lasts, also once it leaves the panel.
+    stream(heading(), -3, 2);
+    expect(wheels(added)).toBe(1);
+    expect(wheel(document.body, -3).defaultPrevented).toBe(true);
+    expect(wheels(added)).toBe(1);
+    await step(200);
+    expect(wheels(removed)).toBe(1);
+    expect(wheel(document.body, -3).defaultPrevented).toBe(false);
+    expect(isOpen()).toBe(true);
+  });
+
+  it('measures a finger that rests before it flicks over the flick, and a drag delivered after a stall by its own moves', async () => {
+    const { calls } = opened();
+    await step(1000);
+    // Pressed on a card and held still for 200 ms, then 100 px away from the edge in 80 ms: a flick.
+    const down = stamp += 16;
+    const first = within(cards()[0]!).getByText('Two');
+    pointer('pointerdown', first, 300, down);
+    for (let index = 1; index <= 5; index++) pointer('pointermove', first, 300 - index * 20, down + 200 + index * 16);
+    pointer('pointerup', first, 200, down + 280);
+    expect(calls.dismiss).toEqual(['b']);
+    await step(1000);
+    expect(titles()).toEqual(['First']);
+
+    // A steady drag at 0.2 px/ms whose moves of 300 ms arrive in one event after a stall is no flick.
+    const start = stamp = down + 2000;
+    const second = within(cards()[0]!).getByText('One');
+    pointer('pointerdown', second, 300, start);
+    for (let at = 16; at <= 192; at += 16) pointer('pointermove', second, 300 - at * 0.2, start + at);
+    const moves = Array.from({ length: 19 }, (_, index) => 208 + index * 16).concat(500)
+      .map(at => ({ timeStamp: start + at, clientX: 300 - at * 0.2, clientY: 0 }));
+    const late = new MouseEvent('pointermove', { bubbles: true, cancelable: true, clientX: 200, clientY: 0, button: 0, detail: 1 });
+    Object.defineProperties(late, {
+      pointerId: { value: 1 }, isPrimary: { value: true }, timeStamp: { value: start + 500 }, getCoalescedEvents: { value: () => moves },
+    });
+    act(() => { second.dispatchEvent(late); });
+    pointer('pointerup', second, 200, stamp = start + 500);
+    expect(calls.dismiss).toEqual(['b']);
+    await step(1000);
+    expect(titles()).toEqual(['First']);
   });
 });

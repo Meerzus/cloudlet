@@ -37,9 +37,10 @@ from 1.4.0 needs nothing else.
   `onDismiss`, a clear calls it for each id; with neither, there are no clear buttons and no swipes.
 - Each new array is laid out against the previous one: a notification that arrives while the panel
   is open grows in at the top and is spoken in the panel's polite live region; one the app took out
-  leaves as an inert copy while the others move to their places. A card swiped away flies on with
-  the swipe's speed when the app takes it out at once, and springs back when the app keeps it (a
-  server that confirms later, or refuses).
+  leaves as an inert copy while the others move to their places. A card swiped away springs back
+  while the app decides and flies on with the swipe's speed when the app takes it out within 600 ms,
+  from wherever it has sprung back to; one the app takes out later (a server that confirms later)
+  leaves as any other, and one it keeps (it refused) stays.
 - `renderNotification(item, parts)` draws a card's content from the default parts: `icon`, `title`
   (the heading with `titleId`), `description`, `actions`, `time` (with the clear button in its
   place), `content` (all of them as the default card lays them out), `dismiss()` and
@@ -52,7 +53,8 @@ from 1.4.0 needs nothing else.
 - `useNotificationCenter(options?)` gives `open`, `setOpen` and `triggerProps` for the app's own
   button (`aria-expanded`, `aria-haspopup: 'dialog'`, `aria-controls` naming the panel while it is
   open, a `ref` and a click that opens or closes the center). Uncontrolled with `defaultOpen`, or
-  controlled with `open` and `onOpenChange`; `setOpen` is the same function every render. Spread
+  controlled with `open` and `onOpenChange`, where the app may say no by keeping `open` (the next
+  Escape, press outside or click asks again); `setOpen` is the same function every render. Spread
   `triggerProps` on as many buttons as you like: each opens and closes the center, and focus comes
   back to the one that opened it. `NotificationCenter` takes the result as `center`; without it the
   panel takes `open`, `defaultOpen` and `onOpenChange` itself.
@@ -88,8 +90,9 @@ from 1.4.0 needs nothing else.
   resists outwards past open); let go past the threshold, it asks the app to close the center and
   keeps the swipe's speed. Away from the edge on a card, the card follows and fades; past the
   threshold it asks the app to dismiss it. A sideways trackpad stream over the panel never reaches
-  the browser's back and forward swipe; buttons start no swipe, sides count from the physical edge,
-  and reduced motion turns the swipes off while the buttons stay.
+  the browser's back and forward swipe, while the page's own scrolling waits on no listener of the
+  panel; buttons start no swipe, sides count from the physical edge, and reduced motion turns the
+  swipes off while the buttons stay.
 
 ### Groups
 
@@ -150,7 +153,9 @@ from 1.4.0 needs nothing else.
   committed. Now the speed is measured over the last 100 ms of the swipe and capped at 3 px a
   millisecond, and a swipe commits past 40 % of the swiped dimension or as a real flick: at least
   60 px released at 0.6 px a millisecond or faster (a flick back still cancels, and a pause before
-  letting go is no flick). The content follows the finger 1:1. This applies to the Toaster's pill,
+  letting go is no flick). A finger that rests before it flicks is timed from when it moves, and
+  moves the browser delivers late in one event are timed by their own times. The content follows
+  the finger 1:1. This applies to the Toaster's pill,
   the Island's slides and its collapse, and the notification center.
 - A pending operation's cancel button always reads `labels.cancel`: it leaves once cancellation is
   requested, so `labels.cancellationRequested` was never shown and is now documented as kept for

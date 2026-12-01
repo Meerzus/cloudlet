@@ -32,11 +32,14 @@ export function decideRelease(offset: number, velocity: number, dimension: numbe
 
 /**
  * The release speed of one axis: the travel over the last `MOTION.swipe.window` ms of samples, in
- * px/ms, at most `maxVelocity` either way. The sample just before the window anchors it, so a
- * stream that went quiet and then delivered a burst counts the quiet time too; a span shorter
- * than one frame counts as one frame.
+ * px/ms, at most `maxVelocity` either way; a span shorter than one frame counts as one frame. The
+ * sample just before the window anchors it. Of a wheel stream (`'wheel'`), a quiet time before a
+ * burst counts too: batched deltas after a pause are no flick. A pointer (`'pointer'`) sends a move
+ * whenever it moves, so a quiet time is stillness: the anchor stands until a frame before the next
+ * sample, at most back to the window's start, and a finger that rests and then flicks is measured
+ * over the flick.
  */
-export function createVelocity() {
+export function createVelocity(input: 'pointer' | 'wheel' = 'wheel') {
   const samples: { time: number; position: number }[] = [];
   return {
     reset(time: number, position: number) {
@@ -52,7 +55,11 @@ export function createVelocity() {
       const last = samples[samples.length - 1];
       const anchor = samples[0];
       if (!last || !anchor || last === anchor) return 0;
-      const span = Math.max(last.time - anchor.time, 16);
+      // A pointer rested at the anchor until a frame before its next move: within the window, that
+      // rest is no travel time.
+      const from = input === 'pointer'
+        ? Math.max(anchor.time, Math.min(samples[1]!.time - 16, last.time - swipe.window)) : anchor.time;
+      const span = Math.max(last.time - from, 16);
       const velocity = (last.position - anchor.position) / span;
       return Number.isFinite(velocity) ? Math.max(-swipe.maxVelocity, Math.min(swipe.maxVelocity, velocity)) : 0;
     },
@@ -98,7 +105,7 @@ interface SwipeOptions {
    * A wheel stream that started over the root stays the root's until it goes idle, wherever the
    * pointer is now: the rest of a committed swipe is swallowed even when the root has left the hit
    * test (the notification center's panel turns inert as a swipe closes it). Streams still start
-   * only over the root.
+   * only over the root, and the window has a wheel listener only while such a stream lasts.
    */
   readonly holdsStream?: boolean;
   readonly now: () => number;
@@ -119,6 +126,8 @@ interface PointerSwipe {
   /** Release speeds over the last samples (CSS px/ms). */
   readonly velocityX: Velocity;
   readonly velocityY: Velocity;
+  /** The time of the last sample. */
+  sampled: number;
 }
 
 interface WheelSwipe {
@@ -179,6 +188,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     const stream = wheel;
     if (!stream) return;
     wheel = null;
+    if (options.holdsStream) view!.removeEventListener('wheel', held as EventListener, false);
     view!.clearTimeout(stream.timer);
     if (stream.session) delete root.dataset.dragging;
     stream.candidate?.release();
@@ -204,21 +214,31 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     endWheel(false);
     const candidate = options.begin(target, 'pointer');
     if (!candidate) return;
-    const velocityX = createVelocity();
-    const velocityY = createVelocity();
+    const velocityX = createVelocity('pointer');
+    const velocityY = createVelocity('pointer');
     velocityX.reset(event.timeStamp, 0);
     velocityY.reset(event.timeStamp, 0);
     current = {
       pointer: event.pointerId, candidate, zoom: cssZoom(root), startX: event.clientX, startY: event.clientY, session: null, axis: null,
-      captured: false, x: 0, y: 0, velocityX, velocityY,
+      captured: false, x: 0, y: 0, velocityX, velocityY, sampled: event.timeStamp,
     };
   };
   function sample(gesture: PointerSwipe, event: PointerEvent) {
+    // A busy main thread hands over the moves of several frames at once: their own times keep a
+    // steady drag from reading as a flick. Out-of-order times are left to the event's own.
+    for (const moved of event.getCoalescedEvents?.() ?? []) {
+      const time = moved.timeStamp;
+      if (!Number.isFinite(time) || time <= gesture.sampled || time >= event.timeStamp) continue;
+      gesture.sampled = time;
+      gesture.velocityX.add(time, (moved.clientX - gesture.startX) / gesture.zoom);
+      gesture.velocityY.add(time, (moved.clientY - gesture.startY) / gesture.zoom);
+    }
     gesture.x = (event.clientX - gesture.startX) / gesture.zoom;
     gesture.y = (event.clientY - gesture.startY) / gesture.zoom;
     // A pause before lifting the finger is in the window too: it is no flick.
     gesture.velocityX.add(event.timeStamp, gesture.x);
     gesture.velocityY.add(event.timeStamp, gesture.y);
+    gesture.sampled = Math.max(gesture.sampled, event.timeStamp);
   }
   const move = (event: PointerEvent) => {
     const gesture = current;
@@ -304,6 +324,9 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
         claimed, zoom, axis: null, travelX: 0, travelY: 0, candidate: null, session: null,
         spent: false, spentAt: 0, lastDx: dx, offset: 0, velocity: createVelocity(), time, timer: 0,
       };
+      // The stream's events outside the root reach the window only while the stream lasts: the
+      // page's own wheel scrolling never waits on a listener that can cancel it.
+      if (options.holdsStream) view.addEventListener('wheel', held as EventListener, { capture: false, passive: false });
     }
     const stream = wheel;
     view.clearTimeout(stream.timer);
@@ -361,6 +384,16 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
       session.end(stream.offset, velocity);
     }
   };
+  /** The last wheel event the root heard: it reaches the window's listener too, and counts once. */
+  let heard: Event | null = null;
+  const own = (event: WheelEvent) => {
+    heard = event;
+    scroll(event);
+  };
+  const held = (event: WheelEvent) => {
+    if (event === heard) return;
+    scroll(event);
+  };
   const listeners: [EventTarget, string, EventListener, boolean][] = [
     [view, 'pointerdown', secondPointer as EventListener, true],
     [root, 'pointerdown', down as EventListener, false],
@@ -371,7 +404,7 @@ export function createSwipe(root: HTMLElement, options: SwipeOptions) {
     [root, 'click', click as EventListener, true],
     [root, 'dragstart', native, false],
     [root, 'selectstart', native, false],
-    [options.holdsStream ? view : root, 'wheel', scroll as EventListener, false],
+    [root, 'wheel', own as EventListener, false],
     [view, 'orientationchange', cancel, false],
   ];
   if (view.screen?.orientation) listeners.push([view.screen.orientation, 'change', cancel, false]);

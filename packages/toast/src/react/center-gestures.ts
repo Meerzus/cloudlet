@@ -19,8 +19,11 @@ interface CenterGestureOptions {
   readonly idOf: (key: string) => string | null;
   /** Asks the app to dismiss a notification (`onDismiss`). */
   readonly dismiss: (id: string) => void;
-  /** Hands the release speed (px per second) to the copy that leaves for a swiped card, should it leave. */
-  readonly fling: (key: string, velocity: number) => void;
+  /**
+   * Hands the release speed (px per second) and the side the card was swiped to (+1 right, -1 left)
+   * to the copy that leaves for a swiped card, should it leave.
+   */
+  readonly fling: (key: string, velocity: number, direction: 1 | -1) => void;
   readonly now: () => number;
 }
 
@@ -41,8 +44,9 @@ const returnSpeed = (velocity: number) => Number.isFinite(velocity) ? Math.max(-
  * outwards past open); let go past the threshold it asks the app to close and keeps the release
  * speed for the closing spring, short of it it springs back open. Away from the edge on a card that
  * can be dismissed, the card follows and fades; past the threshold the app is asked to dismiss it and
- * its copy flies on with the release speed once the app takes it out of the list (a card the app
- * keeps springs back); a card of an expanded group swipes on its own. Away from the edge elsewhere, a
+ * springs back while the app decides; its copy flies on with the release speed when the app takes it
+ * out soon after, even from its place (a card the app keeps stays); a card of an expanded group
+ * swipes on its own. Away from the edge elsewhere, a
  * collapsed stack included, nothing happens. A sideways trackpad stream over the
  * panel never reaches the browser's back and forward swipe, and the rest of a committed stream is
  * swallowed until it goes idle, even once the closing panel is inert. Reduced motion turns the
@@ -88,7 +92,7 @@ export function attachCenterGestures(root: HTMLElement, options: CenterGestureOp
     const key = card.dataset.cloudletMotionKey;
     const id = key ? options.idOf(key) : null;
     if (!key || id === null) return null;
-    const sign = -options.edge();
+    const sign = (options.edge() > 0 ? -1 : 1) as 1 | -1;
     const width = card.offsetWidth || options.width();
     const live = () => options.open() && card.isConnected;
     const commits = (offset: number, velocity: number) => decideRelease(offset * sign, velocity * sign, width, towards) !== 0;
@@ -102,10 +106,11 @@ export function attachCenterGestures(root: HTMLElement, options: CenterGestureOp
       end(offset, velocity) {
         if (!live()) return;
         if (commits(offset, velocity)) {
-          options.fling(key, velocity * 1000);
+          options.fling(key, velocity * 1000, sign);
           options.dismiss(id);
         }
-        // A card the app takes out leaves from where it is with the fling; one it keeps springs back.
+        // The card springs back while the app decides; taken out soon after (the panel's fling
+        // window), it flies on from wherever the spring has taken it, with the swipe's speed.
         motion.releaseCard(key, returnSpeed(velocity) * 1000);
       },
       cancel() { if (live()) motion.releaseCard(key, 0); },

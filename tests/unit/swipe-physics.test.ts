@@ -69,6 +69,36 @@ describe('release velocity', () => {
     expect(stalled.get()).toBeCloseTo(12 / 300, 6);
   });
 
+  it('of a pointer counts a rest before the flick as stillness; of a wheel stream it counts the quiet time', () => {
+    // Held still for 200 ms (no move), then 100 px in 80 ms.
+    const samples = [[216, 20], [232, 40], [248, 60], [264, 80], [280, 100]] as const;
+    const pointer = createVelocity('pointer');
+    const wheel = createVelocity('wheel');
+    for (const velocity of [pointer, wheel]) {
+      velocity.reset(0, 0);
+      for (const [time, position] of samples) velocity.add(time, position);
+    }
+    // The pointer's anchor stands at the window's start: 100 px over 100 ms, a flick.
+    expect(pointer.get()).toBeCloseTo(1, 6);
+    expect(pointer.get()).toBeGreaterThanOrEqual(MOTION.swipe.velocity);
+    // A wheel burst after a pause keeps the pause: no flick.
+    expect(wheel.get()).toBeCloseTo(100 / 280, 6);
+    expect(wheel.get()).toBeLessThan(MOTION.swipe.velocity);
+    // The default is the wheel's rule.
+    const plain = createVelocity();
+    plain.reset(0, 0);
+    plain.add(16, 4);
+    plain.add(316, 16);
+    expect(plain.get()).toBeCloseTo(12 / 300, 6);
+    // A pointer that moved within the window keeps its own anchor, and a pause before letting go is no flick.
+    const steady = createVelocity('pointer');
+    steady.reset(0, 0);
+    for (let time = 16; time <= 160; time += 16) steady.add(time, time);
+    expect(steady.get()).toBeCloseTo(1, 6);
+    steady.add(300, 160);
+    expect(steady.get()).toBe(0);
+  });
+
   it('reads 0 without travel and never returns a non-finite speed', () => {
     const velocity = createVelocity();
     expect(velocity.get()).toBe(0);
