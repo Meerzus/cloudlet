@@ -173,12 +173,15 @@ export function ToasterCompare() {
     if (!element) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        // The first callback reports any overlap at all: the step waits for the share, and gives way to a press.
-        if (!entry?.isIntersecting || entry.intersectionRatio < FIRST_VISIBLE || document.visibilityState !== 'visible') return;
+        // The first callback reports any overlap at all: the step waits for the share (of the phones, or of
+        // the screen when the stacked phones are taller than it can ever show), and gives way to a press.
+        if (!entry?.isIntersecting || document.visibilityState !== 'visible') return;
+        const screen = entry.rootBounds?.height ?? window.innerHeight;
+        if (entry.intersectionRatio < FIRST_VISIBLE && entry.intersectionRect.height < FIRST_VISIBLE * screen) return;
         observer.disconnect();
         if (!pressed.current) play(COMPARE_FIRST_STEP);
       },
-      { threshold: FIRST_VISIBLE },
+      { threshold: [0, 0.2, 0.4, FIRST_VISIBLE, 0.8, 1] },
     );
     observer.observe(element);
     return () => observer.disconnect();

@@ -47,9 +47,13 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const report = (watcher: Watcher, isIntersecting: boolean, intersectionRatio: number) =>
+/** `height` is how much of the phones is on screen, in px (the screen is 1000 px tall). */
+const report = (watcher: Watcher, isIntersecting: boolean, intersectionRatio: number, height = 0) =>
   act(() => {
-    watcher.callback([{ isIntersecting, intersectionRatio } as IntersectionObserverEntry], {} as IntersectionObserver);
+    watcher.callback(
+      [{ isIntersecting, intersectionRatio, intersectionRect: { height }, rootBounds: { height: 1000 } } as unknown as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
   });
 /** The observer that loads the frame, and the one that starts the first step. */
 const near = () => watchers.find((watcher) => watcher.options?.rootMargin)!;
@@ -113,6 +117,17 @@ describe('the Toaster scene on the kit landing', () => {
     wait(2000);
     expect(shown()).toEqual([]);
     report(autoplay(), true, 0.6);
+    wait(1000);
+    expect(shown()).toEqual(['r1-a', 'r1-b', 'r1-c']);
+  });
+
+  it('starts by itself when phones taller than the screen fill most of it, though their share stays low', () => {
+    const { ready, shown } = mount();
+    ready();
+    report(autoplay(), true, 0.3, 400);
+    wait(1000);
+    expect(shown()).toEqual([]);
+    report(autoplay(), true, 0.45, 700);
     wait(1000);
     expect(shown()).toEqual(['r1-a', 'r1-b', 'r1-c']);
   });
