@@ -25,8 +25,8 @@ body:
     id: version
     attributes:
       label: Cloudlet version
-      description: The package and its version, for example `@cloudlet/toast 1.5.0` or `@cloudlet/agent 0.1.0`; for a registry item, the date you added it.
-      placeholder: "@cloudlet/toast 1.5.0"
+      description: The package and its version, for example `@cloudlet/toast 1.4.1` or `@cloudlet/agent 0.1.0`; for a registry item, the date you added it.
+      placeholder: "@cloudlet/toast 1.4.1"
     validations:
       required: true
   - type: input

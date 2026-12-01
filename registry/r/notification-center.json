@@ -4,7 +4,7 @@
   "title": "Cloudlet Notification Center",
   "description": "A panel at the edge of the screen that keeps the notifications your @cloudlet/toast Toaster let go, in groups that expand into stacks, and a bell button with a badge of what arrived while it was closed. NotificationCenter takes a center that may be null until its owner creates it.",
   "dependencies": [
-    "@cloudlet/toast@1.5.0"
+    "@cloudlet/toast@1.4.1"
   ],
   "files": [
     {
