@@ -3,7 +3,7 @@ title: Onboarding
 description: A product tour that dims the page around a cutout springing from target to target, and a get-started checklist built from the same steps. Installed as source with the shadcn CLI.
 ---
 
-`Onboarding` walks a person through your app one step at a time. The page dims around a cutout that springs from one element to the next as one shape, and a dark pill beside it carries the step's title, text, count and Back, Next, Done and Skip. A press beside the target does nothing; the target itself stays live. `OnboardingChecklist` turns the same steps into a get-started list in a corner of the screen, where the person picks the order and each task gets done by doing it ([Checklist](#checklist)).
+`Onboarding` walks a person through your app one step at a time: the page dims around a cutout that springs from one element to the next, and a dark pill beside it carries the step's text with Back, Next, Done and Skip. `OnboardingChecklist` turns the same steps into a get-started list in a corner of the screen ([Checklist](#checklist)).
 
 ## Preview
 
@@ -11,11 +11,9 @@ description: A product tour that dims the page around a cutout springing from ta
 
 ## Installation
 
-The tour is a shadcn registry item, not an npm package: the CLI copies its source into your project, where it is yours to change.
+A shadcn registry item: the CLI copies the source into your project, where it is yours to change. Nothing is added to `package.json`.
 
 <InstallCommand command="npx shadcn@latest add https://cloudlet.dev/r/onboarding.json" />
-
-It adds ten files under your `ui` and `lib` aliases and nothing to `package.json`:
 
 | File | What it holds |
 | --- | --- |
@@ -26,13 +24,13 @@ It adds ten files under your `ui` and `lib` aliases and nothing to `package.json
 | `components/ui/onboarding/storage.ts` | The `storageKey` record in localStorage |
 | `components/ui/onboarding/checklist.tsx` | `OnboardingChecklist`, its props and labels |
 | `components/ui/onboarding/checklist.css` | The checklist's styles, imported by it |
-| `components/ui/onboarding/onboarding-agent.ts` | `useOnboardingAgent`, which connects the tour to the Cloudlet agent bridge; nothing runs until you import it |
+| `components/ui/onboarding/onboarding-agent.ts` | `useOnboardingAgent`, the agent bridge for the tour; nothing runs until you import it |
 | `components/ui/onboarding/checklist-agent.ts` | `useOnboardingChecklistAgent`, the same for the checklist |
 | `lib/spring.ts` | The spring math, shared with the color picker |
 
 ## Usage
 
-Describe the steps as data and control `open`. Each step has an `id`, a `title`, an optional `body` and a `target` ([Targets](#targets)): a CSS selector, `{ id }`, `{ testId }`, an element, a ref or a function that returns the element. A step without a target stands in the centre of the screen. A step whose target is not on the page yet waits for it, and one whose target never shows stands in the centre too; in development the console names the step whose target was not found ([Waiting for a target](#waiting-for-a-target)).
+Describe the steps as data and control `open`. Each step has an `id`, a `title`, an optional `body` and a `target`.
 
 ```tsx title="product-tour.tsx"
 "use client";
@@ -51,42 +49,51 @@ export function ProductTour() {
   return (
     <>
       <button type="button" onClick={() => setOpen(true)}>Start tour</button>
-      <Onboarding
-        steps={steps}
-        open={open}
-        onOpenChange={setOpen}
-        onFinish={({ reason, step }) => console.log(reason, step)}
-      />
+      <Onboarding steps={steps} open={open} onOpenChange={setOpen} onFinish={({ reason, step }) => console.log(reason, step)} />
     </>
   );
 }
 ```
 
-`onOpenChange(false)` and `onFinish` come when the person closes the tour: Done on the last step finishes it as `completed`, Skip and Esc as `skipped`, and `step` says where they were. When your app closes it through `open={false}`, neither is called: the app already knows. Such a close folds the tour back like Skip; give `exit="complete"` when your app closes it because the person finished, and it opens away like Done. Leave `open` out and give `defaultOpen` for a tour that opens by itself after mount; `step` with `onStepChange` controls the current step the same way, and `defaultStep` picks where an uncontrolled tour starts.
+Done finishes the tour as `completed`, Skip and Esc as `skipped`; `onFinish` and `onOpenChange(false)` hear it. Closing through `open={false}` calls neither: your app already knows.
 
-The tour opens out of the element that had focus, usually the button that started it, and Skip folds it back there; Done opens the cutout past the edges of the screen. A step with `advanceOn: "click"` also goes on when the person presses its target, and Next and → keep working beside it; `advanceOn: { event, when }` does the same for any other event on the target, such as the right value typed in a field ([Acting on the target](#acting-on-the-target)). Add `requireAction: true` when the step must not be passed without the action. The pill sits on the side of the target where it fits, or on the `placement` you give, and stays inside the viewport; the tour follows scrolling and resizing and scrolls a target out of view into the middle of the screen. A tour of one step has no count and no Back, and a screen reader hears its title and text without "Step 1 of 1": → and Done complete it, ← does nothing.
+### Steps without a target
+
+A step without a `target` stands in the centre of the screen.
+
+<Example name="onboarding/centered" />
 
 ### Targets
 
-A step's `target`, an `OnboardingTarget`, takes whichever form your app already has:
+A `target` takes whichever form your app already has. `{ id }` needs no `#` or escaping, `{ testId }` is found by `data-testid` or the attribute `testIdAttribute` names (`"data-cy"`); a target the page replaces is found again.
 
 ```tsx title="targets.ts"
 import type { OnboardingStep } from "@/components/ui/onboarding/onboarding";
 
 export const steps: OnboardingStep[] = [
   { id: "selector", target: "#new-project", title: "A CSS selector" },
-  { id: "id", target: { id: "new-project" }, title: "An element's id, as it is: no # and no escaping" },
+  { id: "id", target: { id: "new-project" }, title: "An element's id, as it is" },
   { id: "test-id", target: { testId: "search" }, title: "The test id your tests already use" },
   { id: "element", target: document.body, title: "An element you hold" },
-  // A ref ({ current }) or a function that returns the element when the step shows work too.
+  // A ref ({ current }) or a function that returns the element work too.
 ];
 ```
 
-`{ id }` is found with `getElementById`, so ids a selector would have to escape (`1st:step`) work as written. `{ testId }` is found by `data-testid` unless `testIdAttribute` on `Onboarding` (and on `OnboardingChecklist`) names another attribute, such as `testIdAttribute="data-cy"` for Cypress or `"data-test"`; its value is escaped for you. An element is taken as it is; pass a ref or a function when the element is not there yet when the steps are made. In development the console warns once about a target that can never point at anything: an empty selector or one that does not parse, `{ id }` or `{ testId }` without a value, a value of no known form, and a `testIdAttribute` that is not an attribute name. When the page replaces a step's target with a new element — a list re-rendering, a card drawn anew in its new column — the tour finds it again by the same `target` and follows it.
+### Without dimming
+
+`overlay="none"` leaves the page bright and pressable and rings the target. Press the buttons while the tour is open.
+
+<Example name="onboarding/no-overlay" />
+
+### Controlled step
+
+`step` and `onStepChange` in your state: the buttons open the tour at any step, and the state follows Next and Back.
+
+<Example name="onboarding/controlled" />
 
 ### Acting on the target
 
-`advanceOn` lets the person move the tour on by doing the thing the step is about: `"click"` on a press on the target, `{ event, when }` on any other event there ([below](#waiting-for-a-target)). Next, → and the agent's `next` still go on, so the person who would rather read on is never stuck. A step that must not be passed without the action gets `requireAction: true`: its pill has no Next, → does nothing, and the agent's `next` is refused. Without `advanceOn` such a step goes on by a press on its target. A step without a target, or one whose target was not found, keeps Next either way.
+`advanceOn` moves the tour on when the person does what the step is about: `"click"` on a press on the target, `{ event, when }` on any other event there. Next still works beside it; `requireAction: true` takes Next away, so only the action goes on.
 
 ```tsx title="action-steps.ts"
 import type { OnboardingStep } from "@/components/ui/onboarding/onboarding";
@@ -102,159 +109,32 @@ export const steps: OnboardingStep[] = [
     advanceOn: { event: "input", when: (event) => (event.target as HTMLInputElement).value.length >= 3 },
     requireAction: true,
   },
-  // Only by a press on Publish.
-  { id: "publish", target: "#publish", title: "Publish it", requireAction: true },
+  // Your app calls target.dispatchEvent(new CustomEvent("project-created", { bubbles: true })).
+  { id: "publish", target: "#publish", title: "Publish it", advanceOn: { event: "project-created" }, requireAction: true },
 ];
 ```
 
-### Interactive steps and drag and drop
+### Menu
 
-The target stays live while its step shows, and a step can ask the person to do more than press it: type, pick, or drag something somewhere. `areas` lists more elements, in the same forms as `target`, that are cut out of the dimming beside the target and stay live — the drop zones of a drag. With `overlay="dim"` the page outside the target and its areas stays blocked, so a drag can only land where the step points. An area not on the page yet is left out until it shows, so a drop zone that appears when the drag starts is picked up then. Tab goes round the pill, the target and the areas, and `advanceOn` listens on the areas as on the target, so `advanceOn: { event: "drop" }` goes on when an HTML drag lands on a drop zone.
+`before` gets the page ready for a step: here it opens the menu, and the cutout lands on Export once it is on the page. The first step goes on with a press on File, or with Next.
 
-```tsx title="drag-step.ts"
-import type { OnboardingStep } from "@/components/ui/onboarding/onboarding";
-
-export const steps: OnboardingStep[] = [
-  {
-    id: "drag",
-    target: { testId: "card-42" },
-    areas: [{ testId: "column-done" }],
-    title: "Drag the card to Done",
-    // Your board calls column.dispatchEvent(new CustomEvent("card-moved", { bubbles: true })) when it lands;
-    // with HTML drag and drop, { event: "drop" } is enough.
-    advanceOn: { event: "card-moved", when: (event) => (event as CustomEvent<{ to: string }>).detail.to === "done" },
-  },
-  { id: "next", target: "#archive", title: "Archive done cards here" },
-];
-```
-
-While the person drags — a pointer pressed and moved, an HTML drag between `dragstart` and `dragend`, or a library such as dnd-kit that captures the pointer and moves the card with a transform — the tour measures the target and the areas every frame, so the cutout and the ring stay on the card wherever it goes, and after the drop it keeps measuring until things hold still, so a card that settles into place with a transition is followed there too. During the drag the pill holds where it stands and lets the pointer and drops through to the page under it, the page is never scrolled to the target, focus stays where it is, and Esc and the arrows belong to your drag: Esc cancels the drag, not the tour. The same is true while focus is on something draggable — an element with `draggable="true"`, `aria-grabbed`, or an `aria-roledescription` such as dnd-kit's "draggable" or "sortable" — so a keyboard drag moves the card with the arrows instead of paging the tour. Once the drag ends the pill springs to its place beside the target. A key or a transition anywhere on the page also starts a short stretch of measuring, which covers a keyboard drag and a layout that animates.
-
-### Show once
-
-With `storageKey`, the tour keeps a record in localStorage under that key, and a tour with `defaultOpen` that was completed or skipped stays closed on the next visit. An explicit `open` from your app always shows it, so a "Show the tour again" button needs nothing else. Without storage, in a private window or on the server, the tour works without the record. It renders nothing on the server and decides after mount, so hydration never disagrees.
-
-```json title="localStorage"
-{ "version": 1, "firstShownAt": 1764400000000, "outcome": "completed", "finishedAt": 1764400042000 }
-```
-
-`firstShownAt` is written when the tour first shows; `outcome` and `finishedAt` when it is finished, each time it is.
-
-### Remind
-
-`remind` brings the tour back instead of showing it once. It works on a tour with `defaultOpen` and `storageKey`: the tour opens on its own again once `every` has passed since it last showed, until `for` has passed since it first showed. Both are optional, `every` is `'6h'` and `for` is `'7d'` by default, so `remind={{}}` means every six hours for a week.
-
-```tsx title="welcome-tour.tsx"
-"use client";
-
-import { Onboarding, type OnboardingStep } from "@/components/ui/onboarding/onboarding";
-
-const steps: OnboardingStep[] = [
-  { id: "welcome", title: "Welcome", body: "A short look around." },
-  { id: "search", target: "#search", title: "Find anything" },
-];
-
-export function WelcomeTour() {
-  return <Onboarding steps={steps} defaultOpen storageKey="welcome" remind={{ every: "6h", for: "7d" }} />;
-}
-```
-
-A duration is a number of milliseconds or a string of a number and one unit, `s`, `m`, `h`, `d` or `w`: `'90s'`, `'30m'`, `'1.5d'`, `'2w'`. In development the console warns about a value it cannot read, and the default takes its place; it also warns about `remind` without `storageKey`, which then does nothing.
-
-- **When it checks.** At mount and each time the person comes back to the tab, while the tour is closed; there is no timer, so the tour never jumps out in the middle of work. If focus is in a field or a modal dialog is open at that moment — a native `<dialog>`, or one marked `aria-modal="true"` such as shadcn's Dialog and Sheet — it waits and opens when focus leaves the field or the dialog closes, even a library's dialog that leaves the page without a `close` event.
-- **What puts it off.** Skip and Esc put the tour off until `every` has passed again. Completing the tour does not stop the reminders: only Don't show again and the end of `for` do.
-- **Don't show again.** Once the tour has been completed, each later show has a "Don't show again" checkbox above the buttons, on every step. Checking it stops the reminders at once, however that show ends — Done, Skip, Esc, your app closing the tour or the person leaving the page — and unchecking it brings them back. `onFinish` and the outcome stay as they were.
-- **Your app hears it.** Opening on its own at mount is the tour's starting state, as with `defaultOpen`, and calls nothing; opening on its own later, on a return to the tab or after a wait, calls `onOpenChange(true)` and starts an uncontrolled step over from the first.
-- **A controlled `open` wins.** The tour never changes an `open` your app controls: with `open`, `remind` only offers the checkbox and keeps the record. An explicit `open` and the agent's `start` show the tour even after Don't show again, as they do a tour shown once.
-
-The record gains three fields, all optional, and stays version 1, so a record written by a tour shown once reads as it is:
-
-```json title="localStorage"
-{
-  "version": 1,
-  "firstShownAt": 1764400000000,
-  "lastShownAt": 1764421600000,
-  "outcome": "skipped",
-  "finishedAt": 1764421610000,
-  "completedAt": 1764400042000,
-  "dismissedAt": 1764421605000
-}
-```
-
-`lastShownAt` is written each time the tour shows, `completedAt` the first time it is completed (a later Skip keeps it), and `dismissedAt` while Don't show again is checked. Changing the steps does not reset the record; when a new version of the tour should start over, put the version in the key: `storageKey="welcome-v2"`.
+<Example name="onboarding/menu" />
 
 ### Waiting for a target
 
-A step whose target is not on the page when it becomes current waits for it: the pill already shows the step's title and text with Next turned off and its count pulsing softly, the cutout stays on the previous target — or closes into a point where it was, when that has gone too — and as soon as the target is on the page and visible, the cutout flies to it from there. A target already there shows at once, with no waiting. Back, Skip, Esc and ← work while the step waits.
+A step whose target is not on the page yet waits for it, up to its `timeout` (5 s), then shows in the centre. Here the report appears after 1.5 s; Archive never does. The line under the buttons is `onWaitChange`.
 
-`timeout` bounds the wait, in milliseconds from the moment the step became current: 5000 by default, `0` not to wait at all and `Infinity` to wait as long as the step is current. When it runs out, the step shows in the centre as a step without a target: in development the console warns about it, a step with `requireAction` gets Next back, and the tour goes on — `onFinish` is not called and its reason stays `completed` or `skipped`.
+<Example name="onboarding/waiting" />
 
-`before({ signal })` gets the page ready for a step: open a menu, switch a tab, go to another page. It is called each time the step becomes current, however it got there — Next, Back, the keys, a press on an `advanceOn` target, a controlled `step`, the agent, the tour opening on it — and its `OnboardingBeforeContext` holds an `AbortSignal`. The tour waits for the promise it returns, then for the target, all within the step's `timeout`. The signal aborts when the step stops being current, the tour closes however it closes, it unmounts, or the timeout runs out first; a promise that settles after that changes nothing. A throw or a rejection is a development warning, and the step goes on to its target. There is no clean-up function: a step that should close the menu again closes it in the `before` of the step before it.
+### Drag and drop
 
-```tsx title="menu-tour.tsx"
-"use client";
+`areas` cuts drop zones out of the dimming beside the target and keeps them live, and the cutout follows the card while it is dragged. Drag the card to Done: the board's own `card-dropped` event moves the step on.
 
-import { useState } from "react";
-import { Onboarding, type OnboardingStep } from "@/components/ui/onboarding/onboarding";
-
-export function MenuTour({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
-  const [menu, setMenu] = useState(false);
-  const steps: OnboardingStep[] = [
-    { id: "file", target: "#file-menu", title: "The File menu", before: () => setMenu(false) },
-    {
-      id: "export",
-      target: "#export-item",
-      title: "Export",
-      body: "Saves the project as a file.",
-      before: () => setMenu(true),
-    },
-    {
-      id: "report",
-      target: "#report",
-      title: "Your report",
-      timeout: 10_000,
-      // Load the report, and stop if the person moves on before it is ready.
-      before: async ({ signal }) => {
-        await fetch("/api/report", { signal });
-      },
-    },
-  ];
-  return (
-    <>
-      <button id="file-menu" type="button" aria-expanded={menu} onClick={() => setMenu(!menu)}>File</button>
-      {menu ? <div role="menu"><button id="export-item" type="button" role="menuitem">Export</button></div> : null}
-      <Onboarding steps={steps} open={open} onOpenChange={onOpenChange} />
-    </>
-  );
-}
-```
-
-A `before` that sets state and returns nothing is enough when the state change puts the target on the page: the tour waits for the target. One that sets state and then resolves its promise reports a short wait for `target` after the wait for `before`, while React renders the change.
-
-`advanceOn` takes an `OnboardingAdvance` besides `"click"`: `{ event, when }` moves the tour on when `event` happens on the target, or bubbles up to it from inside, and `when`, if given, returns `true` for it. Events that do not bubble, like `focus`, count only on the target itself, and a `stopPropagation()` inside the target hides the event from the tour. The tour moves on once the event has reached your own handlers, so a File button that toggles its menu and a next step whose `before` opens it end with the menu open. Your app's own condition is its own event dispatched on the target (or on one of the step's `areas`) with `bubbles: true`, or a controlled `step`. Next goes on beside the event unless the step has `requireAction`. A `when` that throws is a development warning, and the step stays; the latest `when` is read when the event comes, so a new function on every render is fine.
-
-```tsx title="advance-steps.ts"
-import type { OnboardingStep } from "@/components/ui/onboarding/onboarding";
-
-export const steps: OnboardingStep[] = [
-  {
-    id: "name",
-    target: "#project-name",
-    title: "Name your project",
-    body: "Type at least three letters.",
-    advanceOn: { event: "input", when: (event) => (event.target as HTMLInputElement).value.length >= 3 },
-  },
-  { id: "plan", target: "#plan", title: "Pick a plan", advanceOn: { event: "change" } },
-  // Your app calls target.dispatchEvent(new CustomEvent("project-created", { bubbles: true })).
-  { id: "create", target: "#create", title: "Create it", advanceOn: { event: "project-created" } },
-];
-```
-
-`onWaitChange` tells your app when the current step starts and stops waiting, for your own indicator or for analytics. It is called with an `OnboardingWait`, `{ step, for: "before" | "target" }`, when the wait begins and when it moves from `before` to `target`, and with `null` once the step shows — its target is there, or its `timeout` ran out — or when the tour closes or moves to a step that does not wait; not when the tour unmounts. While a step waits, the tour's layer carries `data-pending` and the pill `aria-busy="true"`; style your own waiting look on `.onboarding[data-pending]`.
+<Example name="onboarding/drag" />
 
 ### Tours across pages
 
-The tour knows nothing about routes: your app changes the page in a step's `before`, with its own router, and the next step waits for its target on the new page. Mount `Onboarding` above the routes — the root layout, your app's shell — so its state lives through the change of page. In the Next.js App Router that is a client component in `app/layout.tsx`, with `useRouter().push`:
+Change the page in a step's `before` with your router; the next step waits for its target there. Mount the tour above the routes, such as in `app/layout.tsx`.
 
 ```tsx title="app/tour.tsx"
 "use client";
@@ -267,24 +147,8 @@ export function Tour({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const steps: OnboardingStep[] = [
-    {
-      id: "projects",
-      target: "#new-project",
-      title: "Your projects",
-      // Back from the billing page comes here again.
-      before: () => {
-        if (window.location.pathname !== "/") router.push("/");
-      },
-    },
-    {
-      id: "billing",
-      target: "#billing",
-      title: "Billing",
-      body: "Plans and invoices live on their own page.",
-      before: () => {
-        if (window.location.pathname !== "/settings/billing") router.push("/settings/billing");
-      },
-    },
+    { id: "projects", target: "#new-project", title: "Your projects", before: () => router.push("/") },
+    { id: "billing", target: "#billing", title: "Billing", before: () => router.push("/settings/billing") },
   ];
   return (
     <>
@@ -296,114 +160,37 @@ export function Tour({ children }: { children: ReactNode }) {
 }
 ```
 
-```tsx title="app/layout.tsx"
-import type { ReactNode } from "react";
-import { Tour } from "./tour";
+### Show once
 
-export default function RootLayout({ children }: { children: ReactNode }) {
-  return (
-    <html lang="en">
-      <body>
-        <Tour>{children}</Tour>
-      </body>
-    </html>
-  );
-}
-```
+With `storageKey`, a `defaultOpen` tour that was completed or skipped stays closed on the next visit; an explicit `open` still shows it. Load the page mounts the tour again; Reset deletes the record.
 
-In a plain React app it is the same with React Router's `navigate` from `useNavigate()` in `before`, or with your own state when the page is a value your app holds:
+<Example name="onboarding/show-once" />
 
-```tsx title="app.tsx"
-"use client";
+### Remind
 
-import { useState } from "react";
-import { Onboarding, type OnboardingStep } from "@/components/ui/onboarding/onboarding";
+`remind` brings a `defaultOpen` tour with `storageKey` back every `every` (`'6h'`) for `for` (`'7d'`), never in the middle of typing or over a dialog. After one completion it offers Don't show again. Here +6 h moves the clock forward.
 
-export function App() {
-  const [page, setPage] = useState<"home" | "billing">("home");
-  const [open, setOpen] = useState(false);
-  const steps: OnboardingStep[] = [
-    { id: "projects", target: "#new-project", title: "Your projects", before: () => setPage("home") },
-    { id: "billing", target: "#billing", title: "Billing", before: () => setPage("billing") },
-  ];
-  return (
-    <>
-      {page === "home" ? <button id="new-project" type="button">New project</button> : <section id="billing">Billing</section>}
-      <button type="button" onClick={() => setOpen(true)}>Take the tour</button>
-      <Onboarding steps={steps} open={open} onOpenChange={setOpen} />
-    </>
-  );
-}
-```
+<Example name="onboarding/remind" />
 
-A step that changes the page usually needs no promise: the next page's target is waited for like any other, within the step's `timeout` — give a slow page a longer one. A full reload in the middle of the tour starts it over: `storageKey` does not keep the current step. In the examples above, which control `open`, the tour stays closed until the person starts it again; a tour with `defaultOpen` opens again by the rules of [Show once](#show-once) and [Remind](#remind).
+## Checklist
 
-### Checklist
+`OnboardingChecklist` takes the same steps as tasks: a pill in the corner grows into a list, and the person does the tasks in any order. A press on a task shows it with a ring on its target; doing it there marks it done, and the list comes back with the next task ready, so Enter goes on. A step's `task` is its line in the list.
 
-`OnboardingChecklist` takes the same `steps` and shows them as tasks: a dark pill in a corner with a progress ring, "Get started" and "2/5" grows into a panel with the list, and the person does the tasks in any order. A step's `task` is its short line in the list ("Create a project"); a step without one shows its `title`. The tour does not read `task`, so one list of steps serves both.
+<Example name="onboarding/checklist" />
 
-```tsx title="get-started.tsx"
-"use client";
+**What marks a task done:** acting on its target during its show (a press, or the step's `advanceOn`), Done on a task without a target or with `requireAction: false`, or your app through a controlled `done`.
 
-import { useState } from "react";
-import { OnboardingChecklist } from "@/components/ui/onboarding/checklist";
-import type { OnboardingStep } from "@/components/ui/onboarding/onboarding";
+**After a task.** `afterTask="list"` (the default) opens the list again when a show ends if it was open as the show started, with the next task marked and focused; `afterTask="pill"` stays folded. The panel folds only for a show or by the person's hand, and with `storageKey` stays as they left it across reloads.
 
-const steps: OnboardingStep[] = [
-  { id: "new", target: "#new-project", task: "Create a project", title: "New project", body: "Every project starts here." },
-  {
-    id: "invite",
-    target: "#invite-form",
-    task: "Invite a teammate",
-    title: "Invite your team",
-    body: "Type an email and press Send.",
-    // Your app calls target.dispatchEvent(new CustomEvent("invite-sent", { bubbles: true })).
-    advanceOn: { event: "invite-sent" },
-  },
-  { id: "shortcuts", task: "Learn the shortcuts", title: "Shortcuts", body: "Press ? anywhere to see them." },
-];
-
-export function GetStarted({ isNew }: { isNew: boolean }) {
-  const [open, setOpen] = useState(isNew);
-  return (
-    <>
-      {/* In your Help menu: brings the checklist back, finished or not. */}
-      <button type="button" onClick={() => setOpen(true)}>Get started</button>
-      <OnboardingChecklist
-        steps={steps}
-        open={open}
-        onOpenChange={setOpen}
-        storageKey="get-started"
-        onFinish={({ reason }) => console.log(reason)}
-      />
-    </>
-  );
-}
-```
-
-**A task shows what it is about.** Pressing a task that is not done folds the panel and shows the task with the tour's own `Onboarding` of that one step, grown out of the pill: a ring on its target with the page left live, or with `overlay="dim"` the page darkened around it, and a pill with the step's `title` and `body`. The step's `placement`, `before` and `timeout` work as in the tour, so a task can open a menu or lead to another page first ([Tours across pages](#tours-across-pages)); mount the checklist above the routes then. Close (`labels.close`) and Esc end the show without marking the task, and so does pressing the checklist's pill; focus comes back to the pill. `onActiveChange` hears the task's id when the person presses it and `null` when its show ends; `active` shows a task from your app as a press would.
-
-**What marks a task done:**
-
-- the person acting on the target during the show: a press on it, or the step's own `advanceOn` event, such as the right value typed in a field — a task with a target has no Done, so it is not marked without being done (in the checklist `requireAction` is `true` by default);
-- Done in the show of a task whose step says `requireAction: false`, for a task that reading about is enough for: the press on the target marks it as well;
-- Done in the show of a task without a target, which stands in the centre: reading it is the action;
-- your app, through a controlled `done` with `onDoneChange` — anything anywhere, a flag of yours or the server's answer.
-
-What does not: acting on a target while its task is not shown — the checklist does not watch every task's target — and a task whose target was not found after its wait, which shows in the centre with Close alone. The check draws, the count and the ring move, and a screen reader hears "Create a project: done. 2 of 5."; `onDoneChange` gets the new list.
-
-**Memory.** With `storageKey`, an uncontrolled checklist reads the tasks done from its own record after mount and writes each new one, and keeps how it finished; with a controlled `done` the record keeps only how it finished. Give it its own key, not the tour's: the checklist reads a tour's record under its key as no record. Ids the steps no longer have are ignored and new tasks start not done, so changing the list keeps the progress; to start everyone over, put a version in the key, `storageKey="get-started-v2"`. Without storage, in a private window or on the server, it works without the record, and it renders nothing on the server.
+**Memory and finishing.** `storageKey` keeps the tasks done, the panel and how it finished: after All set or Dismiss a `defaultOpen` checklist stays closed, and an explicit `open` brings it back with its progress. Give it its own key, not the tour's.
 
 ```json title="localStorage"
-{ "version": 1, "done": ["new", "invite"], "outcome": "completed", "finishedAt": 1764400042000 }
+{ "version": 1, "done": ["new", "invite"], "expanded": true, "outcome": "completed", "finishedAt": 1764400042000 }
 ```
 
-**All set and Dismiss.** When the last task gets done, the caption turns to "All set", the panel opens with every check, folds back and the checklist leaves: `onFinish({ reason: "completed" })`, then `onOpenChange(false)`. Dismiss in the panel puts it away at once with `reason: "dismissed"`. A checklist with `defaultOpen` that finished either way stays closed on the next visit; an explicit `open` from your app shows it again with its progress, so a Get started item in your Help menu needs nothing else. When your app closes it through `open={false}`, neither callback is called.
-
-**Corner and Toaster.** `position` puts it in `bottom-right` (the default), `bottom-left`, `top-right` or `top-left`, `--onboarding-checklist-offset` (12px) from the edges plus the safe area. Its layer is fixed below the tour's, so a task's show stands over it, and it knows nothing about the Toaster: the Toaster's `auto` position is at the top centre on a wide screen and at the bottom centre on a phone. When a Toaster shares its corner, or on a phone, where its notifications run across the bottom, give the checklist another corner, or lift it through a class of yours, `className="get-started"`:
+**Corner.** `position` picks the corner. It knows nothing about the Toaster: when they share a corner, or on a phone, lift it through a class of yours.
 
 ```css title="globals.css"
-/* On a phone the Toaster's notifications run across the bottom: lift the checklist above them. */
 @media (max-width: 639px) {
   .onboarding-checklist.get-started[data-position^="bottom"] {
     bottom: calc(6.5rem + env(safe-area-inset-bottom, 0px));
@@ -411,13 +198,9 @@ What does not: acting on a target while its task is not shown — the checklist 
 }
 ```
 
-`--onboarding-checklist-offset` moves it from both edges of its corner at once; `bottom` or `top` moves it on one. The selector with your class outweighs the checklist's own stylesheet whatever order the styles load in; a Tailwind utility in `className` needs `!` for the same reason, as in the example below.
+## Styling
 
-`open`, `expanded`, `active` and `done` are each controlled or not, with `defaultOpen`, `defaultExpanded` and `defaultDone` and their `on…Change`, so your app — or the [agent's adapter](#checklist-and-the-agent) — can hold any of them. The checklist reuses the tour's motion numbers and a few of its helpers, which `onboarding.tsx` exports and you do not need to call: `MOTION`, `useControllable`, `prefersStill`, `snapshot` and `useTargetWarnings`.
-
-### Styling
-
-The pill is dark in both themes and reads its colors from `--onboarding-*` variables on `.onboarding`, the tour's layer: `background`, `foreground`, `muted`, `outline`, `button`, `primary`, `primary-foreground`, `focus`, `radius`, `max-width`, `shadow`, `dim`, `edge`, `ring`, `area-edge` and `area-ring` (the outline of a step's `areas`, dimmed and with `overlay="none"`, where it is dashed), `z-index`, `font-family` and `mono`. During a drag the layer carries `data-dragging`. A `.dark` ancestor switches them to the dark theme, and the ring of `overlay="none"` takes your shadcn `--ring`. Set them in your stylesheet, or on a class you pass as `className`:
+The pill and the checklist are dark in both themes and read `--onboarding-*` variables on `.onboarding` (the tour's layer) and `.onboarding-checklist`: `background`, `foreground`, `muted`, `outline`, `button`, `primary`, `primary-foreground`, `focus`, `radius`, `max-width`, `shadow`, `dim`, `edge`, `ring`, `area-edge`, `area-ring`, `z-index`, `font-family`, `mono`; the checklist adds `--onboarding-checklist-track`, `accent`, `next`, `offset`, `width`, `radius` and `z-index`.
 
 ```css title="globals.css"
 .onboarding {
@@ -426,73 +209,15 @@ The pill is dark in both themes and reads its colors from `--onboarding-*` varia
 }
 ```
 
-The layer is portalled into `<body>` and shown in the browser's top layer with `popover="manual"`, so it stands above any `z-index` of your app; without popover support it is fixed with `--onboarding-z-index`. A tour over your app's own modal `<dialog>` is not supported yet.
+The tour's layer is in the browser's top layer (`popover="manual"`), above any `z-index`; it carries `data-pending` while a step waits and `data-dragging` during a drag. A tour over your app's own modal `<dialog>` is not supported yet.
 
-The checklist reads the same `--onboarding-*` colors on `.onboarding-checklist`, its layer, and adds `--onboarding-checklist-track` and `--onboarding-checklist-accent` (the ring's and the checks' empty and filled strokes), `offset`, `width` (15rem for the panel), `radius` and `z-index`. Its layer is fixed, not in the top layer, so a modal dialog of your app stands over it.
+## Reduced motion
 
-### Reduced motion
-
-Under `prefers-reduced-motion: reduce` the cutout and the pill move without flight: each step appears in place with a short fade, and the tour goes the same way. Pass `reducedMotion` to ask for the same, or put `data-reduced-motion` on `<body>` or `<html>`. The tour lives in `<body>`, so the attribute on a wrapper inside your app does not reach it. In forced-colors mode the pill, the ring and the cutout draw in system colors; under `prefers-reduced-transparency` the pill is solid. The checklist under reduced motion swaps the pill and the panel with a short fade instead of growing, draws its checks at once and keeps a shorter All set beat; `reducedMotion` does the same for it.
-
-## Examples
-
-### Without dimming
-
-`overlay="none"` leaves the page bright and pressable and rings the target. Press the buttons while the tour is open.
-
-<Example name="onboarding/no-overlay" />
-
-### Controlled step
-
-`step` and `onStepChange` in your state: the buttons open the tour at any step, and the state follows Next and Back.
-
-<Example name="onboarding/controlled" />
-
-### Show once
-
-`defaultOpen` with `storageKey`: Load the page mounts the tour as a page load would. After you finish or skip it, it no longer opens by itself; Reset deletes the record.
-
-<Example name="onboarding/show-once" />
-
-### Remind
-
-`remind={{ every: "6h", for: "7d" }}`, and +6 h moves every time in the record six hours back, so the example's clock goes forward without waiting. Load the page, Skip, and Load the page again: the tour stays closed until +6 h. Complete it once, and after +6 h the next show has Don't show again; check it, and the tour stays closed. Reset deletes the record; enough +6 h presses end the week.
-
-<Example name="onboarding/remind" />
-
-### Menu
-
-The first step goes on with a press on File, or with Next; its `before` closes the menu, so Back brings it back closed. The second step's `before` opens the menu, and the cutout lands on Export once it is on the page.
-
-<Example name="onboarding/menu" />
-
-### Drag and drop
-
-Drag the card from To do to Done, with plain pointer events and no library. The card is the step's `target` by `{ id }`, Done is one of its `areas` by `{ testId }`: both are cut out of the dimming, and the cutout follows the card as you drag it while the pill holds still. When the card lands, the board dispatches its own `card-dropped` event on Done and the step goes on; Next works as well. Enter on the focused card moves it from the keyboard.
-
-<Example name="onboarding/drag" />
-
-### Waiting
-
-The report appears 1.5 s after its step becomes current: meanwhile the pill shows the step with Next off and the cutout stays on Upload. Archive's target never appears, and after its 2 s `timeout` the step shows in the centre with Next. The line under the buttons is `onWaitChange`.
-
-<Example name="onboarding/waiting" />
-
-### Steps without a target
-
-The first and the last step have no target and stand in the centre; `onFinish` says how the tour ended.
-
-<Example name="onboarding/centered" />
-
-### Checklist
-
-Get started shows a checklist of four tasks in the corner of the window, under `storageKey`. Press a task: the ring lands on its button, and pressing that button marks it. Learn the shortcuts has no target and stands in the centre with Done. Load the page again and the checks are still there; Dismiss, or do every task to see All set, and Get started brings it back. Reset deletes the record.
-
-<Example name="onboarding/checklist" />
+Under `prefers-reduced-motion: reduce`, `reducedMotion`, or `data-reduced-motion` on `<body>` or `<html>`, steps and the checklist appear in place with a short fade instead of flying and growing.
 
 ## Agent
 
-`onboarding-agent.ts` connects the tour to the [agent bridge](/docs/agents), experimental for now. `useOnboardingAgent(agent, props, options)` takes the tour's props and returns them wrapped; spread them on `Onboarding`:
+`onboarding-agent.ts` connects the tour to the [agent bridge](/docs/agents), experimental for now. `useOnboardingAgent(agent, props, options)` takes the tour's props and returns them wrapped:
 
 ```tsx title="tour-agent.tsx"
 "use client";
@@ -516,23 +241,16 @@ export function TourAgent() {
 }
 ```
 
-The tour is one `OnboardingEntry` in the snapshot: `ref` (its name), `component: 'onboarding'`, `label`, `open`, `step` (the id it shows, `null` while closed) and `steps`, every step as an `OnboardingEntryStep` with `id`, `title`, `body` (`null` without text) and `waitsForPerson`, and `waiting`. So an agent can read the steps as a map of your app even while the tour is closed. Its verbs, an `OnboardingAction`, are `start [id?]` while it is closed, and `next`, `back`, `go [id]` and `close` while it is open; all are allowed unless the bridge's `allow` says no, and each answers with `{ open, step }` after it. `next` on the last step finishes the tour as `completed` and `close` as `skipped`, the way Done and Skip do: the `storageKey` record and `onFinish` hear them, then `onOpenChange(false)`, and the tour leaves as after them — a completed tour opens away past the screen.
+The tour is one `OnboardingEntry` in the snapshot — `ref`, `component: 'onboarding'`, `label`, `open`, `step`, `steps` (each an `OnboardingEntryStep` with `id`, `title`, `body` and `waitsForPerson`), `waiting` and `remind` — readable while the tour is closed. Its verbs, an `OnboardingAction`, are `start [id?]`, `next`, `back`, `go [id]` and `close`; each answers with `{ open, step }`.
 
-- **A step that waits for the person stays theirs.** `waitsForPerson` is true for every step with `requireAction` and a target, whether or not that target is on the page now; a step with `advanceOn` alone goes on by Next as well, so it does not wait and the agent's `next` passes it like the person's Next — a step on another page gets there through `before`. The one exception is the current step shown without its target after its `timeout` ran out (or with `timeout: 0`): the tour gives it Next, and the agent gets `next` back. No verb moves forward past such a step: `next` on it, and `go` or `start` to a later step, answer with an error, and the tour goes on when the person acts on what it points at. An agent may still show that step, go back or close the tour.
-- **A step that waits for its page.** `waiting` is `null` while the current step shows, and an `OnboardingEntryWaiting` while it waits: `step`, `for` (`before` while its `before` has not finished, `target` while its target is not on the page yet) and `target`, how the target reads (`selector "#billing"`, `id "billing"`, `test id "billing" ([data-testid])` with the tour's `testIdAttribute`, `element <button#create>`, `a ref target`, `a function target`; `null` for a step without one). `next` meanwhile is not in the entry's actions and answers `Step "billing" of "Product tour" is waiting for its target, selector "#billing"; it shows when that appears. Wait, go back, or close the tour.`, or that the step `is getting ready: its before has not finished`. `back`, `go` and `close` work, and `go` or `start` to a step with `before` runs it, so an agent can take the person across pages. A change of `waiting` reaches `agent.subscribe` as no change of its own; the app's `onWaitChange` is still called.
-- **The answer is what the tour shows.** A step reads the tour after React commits the app's update; an app that does not follow `onOpenChange` or `onStepChange` reads as `The app did not open "Product tour": it is still closed.` Other refusals name the tour and its steps: `There is no step "nope" in "Product tour". Its steps: "new", "search".`, `"Product tour" is closed. Open it with "start" first.`
-- **Changes.** Each change reaches `agent.subscribe` under the keys `open` and `step` (`null` while closed), with who started it: `user` through the tour, `agent` through a verb, `app` when your app changed the props, `system` when a reminder opened the tour. Closing by Done, Skip, Esc, `next` or `close` carries the reason, `completed` or `skipped`.
-- **Uncontrolled.** A tour without `open` or `step` is held by the hook, which keeps the `storageKey` rule of a `defaultOpen` tour and starts over from the first step when it opens again. With `agent` null or undefined the props come back as they are.
-- **Reminders.** An uncontrolled tour with `remind` opens on its own by the tour's own rule, waiting while the person is busy, and the agent hears that opening with the author `system`. The entry's `remind` is `null` without `remind` or `storageKey`, otherwise an `OnboardingEntryRemind`: `nextAt`, when the tour opens on its own next (`null` once it will not), `endsAt`, when the reminders end (`null` before the first show), and `dismissed`. It is read again whenever the tour's record is written, in this tab or another, and when the person comes back to the tab, so `nextAt` turns `null` once the reminders have ended. The agent's `close` only puts the tour off until `nextAt`; no verb checks Don't show again — only the person can.
-
-The adapter decides when a reminder is due with `useOnboardingReminder({ enabled, storageKey, remind, onDue })` from `onboarding.tsx`, the hook the tour runs itself; its `OnboardingReminderOptions` take `enabled` (check and listen, `false` while the tour is open or your app controls it) and `onDue({ initial })`, where `initial` is true for the first check after mount.
-
-`OnboardingAgentOptions` are `name` (default `onboarding`; a second tour on one agent needs its own) and `label` (default `Tour`). `ONBOARDING_VERBS` is the verbs' text for a model. Like the color adapters, the file carries copies of the bridge's protocol types, so it needs no `@cloudlet/agent` import: `AgentEntryShape`, `AgentSignalShape`, `AgentValueShape`, `AgentPermissionShape`, `AgentStepCallShape`, `AgentStepNamesShape`, `AgentStepCheckShape`, `AgentRunContextShape`, `AgentRunOutcomeShape`, `AgentSummonOutcomeShape`, `AgentChangeShape`, `AgentVerbsShape`, `AgentComponentShape` and `AgentConnectorShape`.
-
+- **The person's steps stay theirs.** `waitsForPerson` is true for a step with `requireAction` and a target; no verb moves past it.
+- **Waiting.** `waiting` is an `OnboardingEntryWaiting` (`step`, `for`, `target` as it reads: `id "billing"`, `test id "billing" ([data-testid])`) while the step waits; `next` is refused meanwhile.
+- **Changes** reach `agent.subscribe` under `open` and `step` with their author: `user`, `agent`, `app`, or `system` for a reminder. Closing carries `completed` or `skipped`.
+- **Reminders.** `remind` is `null` or an `OnboardingEntryRemind` (`nextAt`, `endsAt`, `dismissed`); `close` only puts the tour off, and only the person checks Don't show again.
 
 ### Checklist and the agent
 
-`checklist-agent.ts` does the same for the checklist: `useOnboardingChecklistAgent(agent, props, options)` takes its props and returns them wrapped.
+`useOnboardingChecklistAgent(agent, props, options)` from `checklist-agent.ts` does the same for the checklist:
 
 ```tsx title="get-started-agent.tsx"
 "use client";
@@ -555,13 +273,11 @@ export function GetStartedAgent() {
 }
 ```
 
-The checklist is one `OnboardingChecklistEntry` in the snapshot: `ref`, `component: 'onboarding-checklist'`, `label`, `open`, `expanded` (`false` while closed), `active` (the task shown, `null` for none), `done` and `total` (numbers) and `tasks`, each an `OnboardingChecklistEntryTask` with `id`, `task` (its line), `title`, `body` (`null` without text) and `done` — read even while the checklist is closed. Its verbs, an `OnboardingChecklistAction`, work while it is open: `expand` and `collapse` the panel (`expand` during a show ends it, as a press on the pill does), `show [id]` a task that is not done the way a press on it does, and `hide` to end the show without marking the task. Each answers with `{ expanded, active, done }`; refusals name the checklist and its tasks, `There is no task "nope" in "Get started". Its tasks: "new", "shortcuts".`, and an app that does not take the value reads as `The app did not expand "Get started": it is still folded.`
+The checklist is one `OnboardingChecklistEntry` — `ref`, `component: 'onboarding-checklist'`, `label`, `open`, `expanded`, `active`, `done`, `total` and `tasks` (each an `OnboardingChecklistEntryTask` with `id`, `task`, `title`, `body` and `done`). Its verbs, an `OnboardingChecklistAction`, are `expand`, `collapse`, `show [id]` and `hide`; each answers with `{ expanded, active, done }`. No verb marks a task done, opens or dismisses the checklist: an agent can lead the person to a task, not do it for them. Changes carry their author as in the tour; the list opened again after a show goes with whoever ended it.
 
-- **The agent does not mark tasks.** No verb marks a task done or dismisses the checklist, and none opens it: a task gets done only when the person acts on what its show points at or presses Done in a show that has one (a task without a target, or one whose step says `requireAction: false`), or your app marks it; only the person or your app puts it away, and only your app opens it. An agent can lead the person to a task, not do it for them.
-- **Changes.** `agent.subscribe` hears `open`, `expanded`, `active` and `done` (how many) with who started each: `user` through the checklist, `agent` through a verb — the fold a show starts goes with the show's author — `app` through the props or the record written in another tab, and `system` for the All set beat and the leave after it. Closing carries the reason, `completed` or `dismissed`.
-- **Uncontrolled.** A checklist without `open`, `expanded`, `active` or `done` is held by the hook with the checklist's own rules: a finished `defaultOpen` checklist stays closed, the tasks done are read from the record, written to it and read again whenever it is written, in this tab or another, and each show starts with `defaultExpanded` and no task. With `agent` null or undefined the props come back as they are.
+`OnboardingAgentOptions` and `OnboardingChecklistAgentOptions` take `name` (default `onboarding` and `checklist`) and `label` (default `Tour` and `Checklist`); `ONBOARDING_VERBS` and `ONBOARDING_CHECKLIST_VERBS` are the verbs' text for a model.
 
-`OnboardingChecklistAgentOptions` are `name` (default `checklist`) and `label` (default `Checklist`); `ONBOARDING_CHECKLIST_VERBS` is the verbs' text for a model. A tour and a checklist on one agent share who started a change through what `onboarding-agent.ts` exports for both, which you do not need to call: `commitNow`, `useChangeAuthor` with `ChangeAuthor` and `ChangeSourceShape`, and `useAgentPort` with `AgentPortMethods`.
+The adapters carry copies of the bridge's protocol types, so they need no `@cloudlet/agent` import: `AgentEntryShape`, `AgentSignalShape`, `AgentValueShape`, `AgentPermissionShape`, `AgentStepCallShape`, `AgentStepNamesShape`, `AgentStepCheckShape`, `AgentRunContextShape`, `AgentRunOutcomeShape`, `AgentSummonOutcomeShape`, `AgentChangeShape`, `AgentVerbsShape`, `AgentComponentShape` and `AgentConnectorShape`. The tour's and the checklist's adapters share the author of a change through `commitNow`, `useChangeAuthor` with `ChangeAuthor` and `ChangeSourceShape`, and `useAgentPort` with `AgentPortMethods`, which you do not need to call.
 
 ## API Reference
 
@@ -578,20 +294,18 @@ The checklist is one `OnboardingChecklistEntry` in the snapshot: `ref`, `compone
 | `step` | `string` | — | Id of the current step (controlled). |
 | `defaultStep` | `string` | the first step | The step an uncontrolled tour starts on, and returns to when it opens again. |
 | `onStepChange` | `(id: string) => void` | — | Called with the new step's id on Next, Back, the keys or a press on an `advanceOn` target. |
-| `onWaitChange` | `(wait: OnboardingWait \| null) => void` | — | The current step starts or stops waiting: `{ step, for: "before" \| "target" }` when it begins and when `for` changes, `null` once it shows or the tour closes; not on unmount ([Waiting for a target](#waiting-for-a-target)). |
+| `onWaitChange` | `(wait: OnboardingWait \| null) => void` | — | The current step starts or stops waiting: `{ step, for: "before" \| "target" }` when it begins and when `for` changes, `null` once it shows or the tour closes; not on unmount. |
 | `onFinish` | `(finish: OnboardingFinish) => void` | — | How the person closed the tour: `{ reason: "completed" \| "skipped", step }`. |
 | `storageKey` | `string` | — | The localStorage key of the tour's record ([Show once](#show-once), [Remind](#remind)). |
-| `remind` | `OnboardingRemind` | — | `{ every?, for? }`: a `defaultOpen` tour with `storageKey` opens on its own again once `every` (`'6h'`) has passed since it last showed, until `for` (`'7d'`) has passed since it first showed; after a completion later shows offer Don't show again ([Remind](#remind)). |
+| `remind` | `OnboardingRemind` | — | `{ every?, for? }`: a `defaultOpen` tour with `storageKey` opens on its own again ([Remind schedule](#remind-schedule)). |
 | `overlay` | `"dim" \| "none"` | `"dim"` | `dim` darkens the page around the cutout and catches presses beside the target; `none` rings the target and leaves the page pressable. |
 | `exit` | `"collapse" \| "complete"` | `"collapse"` | How the tour leaves when your app closes it through `open`: `collapse` folds it back into the element it opened from, like Skip; `complete` opens the cutout past the screen, like Done. |
 | `labels` | `Partial<OnboardingLabels>` | `DEFAULT_LABELS` | Button texts and announcements; anything left out keeps its English default. |
 | `reducedMotion` | `boolean` | `false` | Moves without flight, as under the system's reduced motion. |
-| `testIdAttribute` | `string` | `"data-testid"` | The attribute a `{ testId }` target is found by, such as `"data-cy"` or `"data-test"` ([Targets](#targets)). |
+| `testIdAttribute` | `string` | `"data-testid"` | The attribute a `{ testId }` target is found by, such as `"data-cy"` or `"data-test"`. |
 | `className` | `string` | — | Added to the tour's layer; set `--onboarding-*` variables through it. |
 
-### Remind schedule
-
-`OnboardingRemind` is `{ every?: OnboardingDuration; for?: OnboardingDuration }`, each optional with the defaults `'6h'` and `'7d'`; `for` counts from the first show, `every` from the last. `OnboardingDuration` is ``number | `${number}${"s" | "m" | "h" | "d" | "w"}` ``: milliseconds, or a positive number and a unit, fractions allowed (`'1.5d'`).
+The tour renders nothing on the server and decides after mount. A tour of one step has no count and no Back. In development the console warns about a target that can never point at anything, a step whose target was not found, a `remind` it cannot read or without `storageKey`, and a `before` or `when` that throws.
 
 ### Steps
 
@@ -600,26 +314,43 @@ The checklist is one `OnboardingChecklistEntry` in the snapshot: `ref`, `compone
 | Field | Type | Description |
 | --- | --- | --- |
 | `id` | `string` | Unique in the list; `step`, `defaultStep` and `onStepChange` speak in ids. |
-| `target` | `OnboardingTarget` | `string` (a selector), `{ id: string }`, `{ testId: string }` (by `testIdAttribute`), an `Element`, `RefObject<Element \| null>` or `() => Element \| null` ([Targets](#targets)). Without one the pill stands in the centre. |
+| `target` | `OnboardingTarget` | `string` (a selector), `{ id: string }` (by `getElementById`), `{ testId: string }` (by `testIdAttribute`, escaped for you), an `Element`, `RefObject<Element \| null>` or `() => Element \| null`. Without one the pill stands in the centre. A target the page replaces is found again by the same `target`. |
 | `title` | `string` | The pill's heading and the dialog's name. |
 | `body` | `string` | The step's text and the dialog's description. |
 | `placement` | `OnboardingPlacement` | `"auto"` (default), `"top"`, `"bottom"`, `"left"` or `"right"`: the side of the target for the pill; it flips when that side has no room. |
-| `advanceOn` | `"click" \| OnboardingAdvance` | The step also goes on when the person presses its target, or on `{ event, when? }`: when `event` happens on the target or one of its `areas`, or bubbles up to it, and `when`, if given, returns `true`. Next and → still go on, unless the step has `requireAction`. |
-| `requireAction` | `boolean` | The step goes on only by the person's action on its target: no Next, → does nothing, the agent's `next` is refused. Without `advanceOn` a press on the target goes on. A step without a target, or with one that never shows, keeps Next. Default `false` in the tour, `true` for a task with a target in the checklist ([Acting on the target](#acting-on-the-target)). |
-| `areas` | `readonly OnboardingTarget[]` | More elements cut out of the dimming and kept live beside the target, such as drop zones; followed as they move, in the Tab round, and listened on by `advanceOn` ([Interactive steps and drag and drop](#interactive-steps-and-drag-and-drop)). |
-| `timeout` | `number` | How long, in ms from the moment the step became current, it waits for `before` and its target: `5000` by default, `0` not to wait, `Infinity` as long as it is current. Past it the step shows in the centre. |
+| `advanceOn` | `"click" \| OnboardingAdvance` | The step also goes on when the person presses its target, or on `{ event, when? }`: when `event` happens on the target or one of its `areas`, or bubbles up to it, and `when`, if given, returns `true`. It goes on after your own handlers have run; a `stopPropagation()` inside the target hides the event. Next and → still go on, unless the step has `requireAction`. |
+| `requireAction` | `boolean` | The step goes on only by the person's action on its target: no Next, → does nothing, the agent's `next` is refused. Without `advanceOn` a press on the target goes on. A step without a target, or with one that never shows, keeps Next. Default `false` in the tour, `true` for a task with a target in the checklist. |
+| `areas` | `readonly OnboardingTarget[]` | More elements cut out of the dimming and kept live beside the target, such as drop zones; followed as they move, in the Tab round, and listened on by `advanceOn`. With `overlay="dim"` the rest of the page stays blocked. |
+| `timeout` | `number` | How long, in ms from the moment the step became current, it waits for `before` and its target: `5000` by default, `0` not to wait, `Infinity` as long as it is current. Past it the step shows in the centre and a step with `requireAction` gets Next back. |
 | `task` | `string` | The step's short line in a checklist; without it the checklist shows `title`. The tour does not read it. |
-| `before` | `(context: OnboardingBeforeContext) => void \| Promise<void>` | Gets the page ready each time the step becomes current; a returned promise is waited for within `timeout`. `context.signal` aborts when the step stops being current, the tour closes or unmounts, or `timeout` runs out. |
+| `before` | `(context: OnboardingBeforeContext) => void \| Promise<void>` | Gets the page ready each time the step becomes current, however it got there; a returned promise is waited for within `timeout`. `context.signal` aborts when the step stops being current, the tour closes or unmounts, or `timeout` runs out. A step that should close a menu again closes it in the `before` of the step before it. |
+
+During a drag — a pointer pressed and moved, an HTML drag, or a library such as dnd-kit — the tour follows the target every frame, the pill holds still and lets drops through, and Esc and the arrows belong to the drag.
+
+### Remind schedule
+
+`OnboardingRemind` is `{ every?: OnboardingDuration; for?: OnboardingDuration }`, `'6h'` and `'7d'` by default; `for` counts from the first show, `every` from the last. `OnboardingDuration` is ``number | `${number}${"s" | "m" | "h" | "d" | "w"}` ``: milliseconds, or a number and a unit (`'90s'`, `'1.5d'`).
+
+- It checks at mount and when the person comes back to the tab, never on a timer; while focus is in a field or a modal dialog is open, it waits until they leave it.
+- Skip and Esc put it off until `every` has passed again; completing it does not stop the reminders, only Don't show again and the end of `for` do.
+- With a controlled `open`, `remind` only offers the checkbox and keeps the record. Opening on its own after mount calls `onOpenChange(true)`.
+- `useOnboardingReminder({ enabled, storageKey, remind, onDue })` is the hook the tour runs itself; `OnboardingReminderOptions` take `enabled` and `onDue({ initial })`.
+
+The record stays version 1 when a reminder writes it:
+
+```json title="localStorage"
+{ "version": 1, "firstShownAt": 1764400000000, "lastShownAt": 1764421600000, "outcome": "skipped", "finishedAt": 1764421610000, "completedAt": 1764400042000, "dismissedAt": 1764421605000 }
+```
+
+`completedAt` is the first completion, `dismissedAt` is set while Don't show again is checked. To start everyone over, put a version in the key: `storageKey="welcome-v2"`.
 
 ### Keyboard and screen readers
 
-Opening moves focus into the pill. → and ← go to the next and the previous step, → on the last step finishes the tour as `completed`, and Esc skips it. The keys are left alone while focus is in a field, an editable region, a widget that takes arrows or something draggable, during a drag, or when your page has handled the key; to close the tour from a field, Tab into the pill first. Tab and Shift+Tab go round the pill's buttons, the target and the step's areas, in the browser's order inside each; when the pill has Don't show again, the checkbox comes first, Space toggles it, and → ← and Esc work on it as on the buttons. After a step change focus stays on the pressed button or returns to the pill, and however the tour closes — or if your app unmounts it while open — focus goes back to the element that had it when the tour opened, or to the button pressed to open it where the browser does not focus a pressed button (Safari).
+Opening moves focus into the pill, from the element that had it, and closing returns focus there. → and ← go to the next and the previous step, → on the last step finishes the tour, and Esc skips it. The keys are left alone while focus is in a field, a widget that takes arrows or something draggable, during a drag, or when your page has handled the key. Tab goes round the pill's buttons, the target and the step's areas.
 
-The pill is a non-modal `role="dialog"` named by the step's title and described by its text. Don't show again is a native checkbox named by its label, so screen readers announce its state themselves. A live region speaks each step a moment after it shows, "Step 2 of 5. Create a project. Every project starts here.", so quick presses announce only the step where they stop.
+The pill is a non-modal `role="dialog"` named by the step's title and described by its text. A live region speaks each step a moment after it shows, "Step 2 of 5. Create a project. Every project starts here."; while a step waits the pill is `aria-busy="true"` and the region says "Loading…".
 
-While a step waits for its `before` or its target, the pill is `aria-busy="true"` and the live region says "Step 3 of 5. Billing. Loading…" (`labels.waiting`); once the step shows, it speaks the whole step. A step that shows within the announcement's delay is spoken whole, with no loading words first. Next is disabled while the step waits, and focus on it moves into the pill; Back, Skip, Esc, ← and Tab work as usual, and → does nothing until the step shows.
-
-The checklist's pill is a button with `aria-expanded` and `aria-controls`, named by its progress, "Get started, 2 of 5 done". Enter or Space opens the panel and moves focus into it: a region named by its heading, with the list of tasks, Collapse and Dismiss, in Tab order. A done task stays in the list with `aria-disabled` and "done" after its name. Esc in the panel and Collapse fold it and return focus to the pill, and so does the end of a task's show. A live region speaks each task done, "Create a project: done. 2 of 5.", and "All set" when the last one is.
+The checklist's pill is a button with `aria-expanded`, named by its progress, "Get started, 2 of 5 done"; Enter opens the panel, a region with the tasks, Collapse and Dismiss. A done task stays with `aria-disabled`. Esc and Collapse fold the panel and return focus to the pill; after a task's show focus lands on the next task, or on the pill with `afterTask="pill"`. A live region speaks "Create a project: done. 2 of 5." and "All set".
 
 ### Labels
 
@@ -636,10 +367,9 @@ The checklist's pill is a button with `aria-expanded` and `aria-controls`, named
 | `waiting` | `Loading…` | spoken in place of the step's text while the step waits |
 | `dontShowAgain` | `Don't show again` | the checkbox of a `remind` tour after its first completion |
 
-
 ### Checklist props
 
-`OnboardingChecklistProps`; only `steps` is required.
+`OnboardingChecklistProps`; only `steps` is required. `open`, `expanded`, `active` and `done` are each controlled or not.
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -648,23 +378,26 @@ The checklist's pill is a button with `aria-expanded` and `aria-controls`, named
 | `defaultOpen` | `boolean` | `false` | Shows it after mount when it owns `open`, unless `storageKey` says it finished. |
 | `onOpenChange` | `(open: boolean) => void` | — | Called with `false` when it leaves on its own: Dismiss, or every task done; not when your app closes it. |
 | `expanded` | `boolean` | — | Whether the panel with the list is open rather than the pill (controlled). |
-| `defaultExpanded` | `boolean` | `false` | Whether the panel starts open; each new show starts so. |
-| `onExpandedChange` | `(expanded: boolean) => void` | — | The person opened or folded the panel (the pill, Collapse, Esc), or the All set beat did. |
+| `defaultExpanded` | `boolean` | `false` | Whether the panel starts open; each new show starts so. With `storageKey`, the way the person last left it wins. |
+| `onExpandedChange` | `(expanded: boolean) => void` | — | The person opened or folded the panel (the pill, Collapse, Esc), a task's show folded it or `afterTask` opened it again, or the All set beat did. |
+| `afterTask` | `OnboardingChecklistAfterTask` | `"list"` | When a task's show ends: `"list"` opens the panel again if it was open as the show started, with the next task marked and focused; `"pill"` stays folded. |
 | `active` | `string \| null` | — | Id of the task shown now (controlled); a task that is done or not in the list does not show. |
 | `onActiveChange` | `(active: string \| null) => void` | — | The id when the person presses a task that is not done; `null` when its show ends. |
 | `done` | `readonly string[]` | — | Ids of the tasks done (controlled); ids the list does not have are not counted. |
 | `defaultDone` | `readonly string[]` | `[]` | Tasks done at first when it owns `done`; the `storageKey` record wins when there is one. |
 | `onDoneChange` | `(done: readonly string[]) => void` | — | The new list when a task gets done in its show. |
 | `onFinish` | `(finish: OnboardingChecklistFinish) => void` | — | `{ reason: "completed" \| "dismissed" }` after the All set beat or Dismiss; not when your app closes it. |
-| `storageKey` | `string` | — | The localStorage key of the checklist's own record, not the tour's ([Checklist](#checklist)). |
-| `position` | `OnboardingChecklistPosition` | `"bottom-right"` | `"bottom-right"`, `"bottom-left"`, `"top-right"` or `"top-left"`. |
+| `storageKey` | `string` | — | The localStorage key of the checklist's own record, not the tour's. |
+| `position` | `OnboardingChecklistPosition` | `"bottom-right"` | `"bottom-right"`, `"bottom-left"`, `"top-right"` or `"top-left"`, `--onboarding-checklist-offset` (12px) from the edges plus the safe area. |
 | `overlay` | `"dim" \| "none"` | `"none"` | How a task's show points at its target: `none` rings it, `dim` darkens the page around it. |
 | `labels` | `Partial<OnboardingChecklistLabels>` | `DEFAULT_CHECKLIST_LABELS` | Texts and announcements; anything left out keeps its English default. |
 | `reducedMotion` | `boolean` | `false` | Moves without growth, as under the system's reduced motion. |
 | `testIdAttribute` | `string` | `"data-testid"` | The attribute a `{ testId }` target is found by, as in the tour. |
-| `className` | `string` | — | Added to the checklist's layer and to its task's show; set `--onboarding-*` and `--onboarding-checklist-*` through it. |
+| `className` | `string` | — | Added to the checklist's layer and to its task's show; set `--onboarding-*` and `--onboarding-checklist-*` through it. A Tailwind utility here needs `!`. |
 
-`OnboardingChecklistFinish` is `{ reason: OnboardingChecklistOutcome }`, where `OnboardingChecklistOutcome` is `"completed" | "dismissed"`, the same word the record keeps as `outcome`. The record is `{ version: 1, done: string[], outcome?, finishedAt? }`: `done` holds the ids of the tasks done, `finishedAt` in milliseconds since the epoch.
+A task's show is the tour's `Onboarding` of that one step, so its `placement`, `before` and `timeout` work as in the tour; Close, Esc and a press on the pill end it without marking the task. A task whose target was not found shows in the centre with Close alone and is not marked, and acting on a target while its task is not shown marks nothing.
+
+`OnboardingChecklistFinish` is `{ reason: OnboardingChecklistOutcome }`, where `OnboardingChecklistOutcome` is `"completed" | "dismissed"`, the same word the record keeps as `outcome`. The record is `{ version: 1, done: string[], expanded?, outcome?, finishedAt? }`; ids the steps no longer have are ignored and new tasks start not done. The checklist reuses helpers that `onboarding.tsx` exports and you do not need to call: `MOTION`, `useControllable`, `prefersStill`, `snapshot` and `useTargetWarnings`.
 
 ### Checklist labels
 

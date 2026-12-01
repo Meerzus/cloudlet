@@ -75,10 +75,19 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   followed as they move, and listened on by `advanceOn`, so `advanceOn: { event: "drop" }` goes on
   when something lands there. New `--onboarding-area-edge` and `--onboarding-area-ring` variables
   style their outline; the layer carries `data-dragging` during a drag.
-- The Onboarding page has Targets, Acting on the target and Interactive steps and drag and drop
-  sections, a live Drag and drop example (a card dragged into a column with plain pointer events; the
-  step goes on when it lands, and Next works too), and the new props and step fields in its
-  references. The registry item carries the changes.
+- The checklist flows from task to task: when a task's show ends — the task done, Close or Esc — the
+  list opens again with the new check drawing and the next task not done marked and focused, so
+  Enter goes on to it. The new `afterTask` prop picks this (`"list"`, the default) or staying folded
+  into the pill (`"pill"`, as before). The panel folds only for a show or by the person's hand, a
+  panel folded on purpose stays folded after a show the app or the agent starts, and with
+  `storageKey` the record keeps whether the person left it open or folded (an optional `expanded`
+  field; still version 1, older records read as they are), so it comes back that way after a reload.
+- The Onboarding page is shorter and every feature shows its live example right under its two or
+  three sentences: Usage, then Steps without a target, Targets, Without dimming, Controlled step,
+  Acting on the target, Menu, Waiting for a target, Drag and drop (a card dragged into a column with
+  plain pointer events), Tours across pages, Show once and Remind; then Checklist, Styling, Reduced
+  motion, Agent and the API Reference, which now holds the edge cases. The separate Examples list is
+  gone. The registry item carries the changes.
 
 ## 2026-11-29
 
