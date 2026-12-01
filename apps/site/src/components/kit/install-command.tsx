@@ -2,14 +2,11 @@
 
 import { Check, Copy } from 'lucide-react';
 import { useEffect, useState, type ReactNode, type RefObject } from 'react';
-import { useCopy } from '@/components/site/notifications';
+import { useCopied } from '@/components/site/use-copied';
 import { SEGMENT_STYLE, useSegmentIndicator } from '@/components/site/use-segment-indicator';
 import { pageStill } from '@/lib/reduced-motion';
 import { COMPONENTS, REGISTRY_NAMESPACE, registryCommand, type RegistryItem } from '@/lib/site';
 import { cn } from '@/lib/utils';
-
-/** How long the copy button shows its check after a copy. */
-const COPIED_FOR = 1600;
 
 export interface InstallCommandProps {
   /** The component the command installs first; Toaster unless a scene installs its own. */
@@ -112,21 +109,14 @@ function useSegmentScroll(group: RefObject<HTMLDivElement | null>, active: numbe
  * marked), and a copy icon that turns into a check by blur. The page's Toaster confirms the copy.
  */
 export function CommandButton({ command, children, className }: { command: string; children?: ReactNode; className?: string }) {
-  const [copied, setCopied] = useState(false);
-  const copy = useCopy();
-
-  useEffect(() => {
-    if (!copied) return;
-    const timer = window.setTimeout(() => setCopied(false), COPIED_FOR);
-    return () => window.clearTimeout(timer);
-  }, [copied]);
+  const [copied, copy] = useCopied({ toast: true });
 
   return (
     <button
       type="button"
       className={cn('kit-install-command', className)}
       data-copied={copied ? '' : undefined}
-      onClick={async () => setCopied(await copy(command))}
+      onClick={() => void copy(command)}
       aria-label={`Copy command: ${command}`}
     >
       <span aria-hidden="true" className="kit-install-prompt">

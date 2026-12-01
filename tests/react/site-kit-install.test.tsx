@@ -68,6 +68,28 @@ describe('the install section on the kit landing', () => {
     expect(page.show).toHaveBeenCalledTimes(2);
   });
 
+  it('an empty title runs, shows and copies the starting one: the field shows it as its placeholder', async () => {
+    reduced = true;
+    const writeText = vi.fn(() => Promise.resolve());
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+    const view = section();
+    const title = view.byLabel(/Notification title/) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: '   ' } });
+    fireEvent.change(title, { target: { value: '' } });
+    expect(title.placeholder).toBe('Saved');
+    act(() => view.byLabel('Run').click());
+    expect(page.show).toHaveBeenLastCalledWith({ title: 'Saved', kind: 'success' });
+    await act(async () => view.byLabel('Copy the Toaster code').click());
+    expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('controller.show({ title: "Saved", kind: "success" });'));
+  });
+
+  it("blurs the item's name in only after a switch, not on the first render", () => {
+    const view = section();
+    expect(view.container.querySelector('.ki-adds')).not.toHaveClass('kit-swap');
+    act(() => view.byLabel('Color palette').click());
+    expect(view.container.querySelector('.ki-adds')).toHaveClass('kit-swap');
+  });
+
   it('follows the switch: the command, the address and the code of the chosen component', () => {
     const view = section();
     const text = () => view.container.textContent ?? '';

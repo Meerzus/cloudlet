@@ -17,6 +17,12 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   back the paint is drawn again without a reload. Leaving either page now releases its context at
   once. Without WebGL 2, a section's still paint is worked out only while it is near the window and
   no longer again for every resize elsewhere on the page.
+- In the install section on `/`, an emptied title shows the starting one ("Saved") faded in its
+  field, and Run sends and Copy copies that same title, instead of sending "Saved" while the code
+  showed and copied `""`; the same for the notification center's line. The component's name over the
+  code no longer blurs in when the page loads, only after a switch.
+- A notification sent from the hero or the install section in a background tab is no longer lost
+  when its flight ends before the hand-off.
 
 ## 2026-12-01
 
