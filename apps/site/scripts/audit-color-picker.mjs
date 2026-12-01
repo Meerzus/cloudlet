@@ -622,15 +622,16 @@ const bandEdges = (dialog) =>
       if (!ok) misses.push(`${label} at y=${y.toFixed(1)} hits ${name(hit?.closest('[class*="color-picker-"]'))}`);
     };
     const box = (element) => element.getBoundingClientRect();
-    expect('area, last row', box(area).bottom - 0.5, area);
-    expect('hue, just under the area', box(area).bottom + 0.5, sliders[0]);
+    // Whole pixels off each edge: Chromium's elementFromPoint rounds a fractional point up.
+    expect('area, last row', box(area).bottom - 1, area);
+    expect('hue, just under the area', box(area).bottom + 1, sliders[0]);
     for (let index = 0; index + 1 < sliders.length; index += 1) {
       const middle = (box(sliders[index]).bottom + box(sliders[index + 1]).top) / 2;
-      expect(`slider ${index + 1}, just above the middle of the gap`, middle - 0.5, sliders[index]);
-      expect(`slider ${index + 2}, just under the middle of the gap`, middle + 0.5, sliders[index + 1]);
+      expect(`slider ${index + 1}, just above the middle of the gap`, middle - 1, sliders[index]);
+      expect(`slider ${index + 2}, just under the middle of the gap`, middle + 1, sliders[index + 1]);
     }
     const last = sliders.at(-1);
-    expect('last slider, just above the footer', box(footer).top - 0.5, last);
+    expect('last slider, just above the footer', box(footer).top - 1, last);
     expect('footer, its first row', box(footer).top + box(footer).height / 2, footer);
     return misses;
   });
