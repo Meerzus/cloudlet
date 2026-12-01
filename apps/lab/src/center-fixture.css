@@ -51,6 +51,10 @@ main.center-fixture .center-bell { display: inline-flex; align-items: center; ga
 main.center-fixture .center-bell[data-open="true"] { border-color: var(--page-accent); }
 main.center-fixture .center-bell-icon { flex: none; }
 main.center-fixture .center-bell-count { min-width: 1.5rem; padding: 0 0.4rem; border-radius: 999px; background: #d70015; color: #fff; font-size: 0.8125rem; line-height: 1.5rem; font-variant-numeric: tabular-nums; text-align: center; }
+/* The second button of the center, after the panels: its count is plain text. */
+main.center-fixture .center-second { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; }
+main.center-fixture .center-inbox { font-variant-numeric: tabular-nums; }
+main.center-fixture .center-inbox[data-open="true"] { border-color: var(--page-accent); }
 
 main.center-fixture .center-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0 1.5rem; }
 main.center-fixture .center-choices .lab-choice legend { font-weight: 600; font-size: 0.875rem; }

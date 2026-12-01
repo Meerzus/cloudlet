@@ -128,19 +128,23 @@ export interface NotificationCenterRevived<Slot = never> {
  * center keeps its usual capacity: of more stored entries, the newest come back. Text that is not a
  * stored document (not JSON, another shape, another version) leaves the center empty and reports one
  * `invalid-input` diagnostic from `center.persist`; an entry that is not valid is left out, with one
- * such diagnostic for all of them. `clear()` before the entries are back drops them and removes the
- * key; after `dispose()` nothing comes back and nothing is written. With a storage that answers
- * with a promise, the entries come back when it fulfils. A `getItem` that throws or rejects brings
- * nothing back and reports one `callback-error` diagnostic from `center.storage`; the storage is
- * then taken to hold nothing, so the center writes from its first change and not before.
+ * such diagnostic for all of them. `clear()` before the entries are back drops them and stores them
+ * as removed; after `dispose()` nothing comes back and nothing is written. With a storage that
+ * answers with a promise, the entries come back when it fulfils. A `getItem` that throws or rejects
+ * brings nothing back and reports one `callback-error` diagnostic from `center.storage`; the center
+ * then goes on in memory until the page is loaded again, writes nothing and no longer reads what
+ * other tabs write, so the entries it could not read stay stored. Only a `clear()` that came before
+ * the reading ended still removes the key.
  *
  * After every change of its entries the center writes them under `key` (once per microtask, and
- * only when the written text would differ) as `{"version":1,"entries":[…]}`, newest first; an
- * empty center removes the key, so `clear()` leaves nothing behind. Nothing is written before the
- * stored entries are back; then the center writes once, when what it holds differs from what it
- * read, so a document it could not read is replaced then. An entry still loading (an
- * operation in progress or the kind `loading`) is not stored; a settled one is stored as it ended.
- * Values typed into a form are never stored. Where there is no `document` (on the server) the
+ * only when the written text would differ) as `{"version":1,"entries":[…],"removed":[…]}`: the
+ * entries newest first, at most 100, each with a random `uid` of its own, and the entries removed
+ * lately as `{ uid, time }`, at most 200. A cleared center keeps the key with its removals, which
+ * carry no text; one with nothing to keep, not even a removal, removes the key. Nothing is written
+ * before the stored entries are back; then the center writes once, when what it holds differs from
+ * what it read, so a document it could not read is replaced then. An entry still loading (an
+ * operation in progress or the kind `loading`) is not stored; a settled one is stored as it ended,
+ * and stays stored that way while a retry runs. Values typed into a form are never stored. Where there is no `document` (on the server) the
  * storage is never called. A write that fails (the quota, a blocked storage, a rejected promise)
  * reports one `callback-error` diagnostic from `center.storage` until a write succeeds again, and
  * the center goes on in memory.
@@ -149,10 +153,23 @@ export interface NotificationCenterRevived<Slot = never> {
  * read it. Keep secrets out of notifications that are stored, or use `sessionStorage` to keep them
  * for the tab only.
  *
- * Every open tab writes its own entries under the same key; the last tab to write wins. A version
- * of the package with an older format does not read entries written by a newer one, so going back
- * to it loses them. Give a notification loaded from a server its own stable `id`, so a stored copy
- * and the live one are the same notification.
+ * Open tabs of one origin keep one center under the same key: after another tab wrote, the center
+ * reads `key` again. A notification that reaches the center in one tab arrives in the others
+ * quietly (no toast, counted as unseen, through `revive`, with the system as the source of its
+ * `admitted` event); one removed in a tab (one entry, a group, `clear()`) closes in the others with
+ * the reason `clear` and the system as the source; an entry seen in one tab is seen in all, except
+ * that one arriving into the open center of a hidden tab stays unseen there until the center opens
+ * again. Whether the center is open, which groups are expanded, operations in progress and a later
+ * `update` of an entry's text stay with each tab. Two tabs writing at the same moment lose nothing;
+ * one notification with the same app id in two tabs is one entry; an entry `revive` drops with
+ * `null` is removed in every tab. A tab hears the others through the `storage` event of
+ * `localStorage` and a `BroadcastChannel` named after the key, so a storage of the app's own syncs
+ * too where `BroadcastChannel` exists; `sessionStorage` belongs to one tab. A reading after another
+ * tab wrote that fails stops this tab touching the storage, as a first reading that fails does.
+ *
+ * A version of the package with an older format does not read entries written by a newer one, so
+ * going back to it loses them. Give a notification loaded from a server its own stable `id`, so a
+ * stored copy and the live one are the same notification.
  */
 export interface NotificationCenterPersist<Slot = never> {
   /**

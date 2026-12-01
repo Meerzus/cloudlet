@@ -11,10 +11,17 @@ import type { NotificationData, NotificationKind, Priority } from '../contracts/
 // progress, occurrences) and no function, form field or form value is written. An entry still
 // loading is left out: its outcome is unknown after a reload.
 //
-// The document is `{"version":1,"entries":[…]}`, newest first. A later version of the format
-// reads this one; this one reads no other. Reading gives the stored entries back as they were
-// written, or the reason the document is not one; an entry that does not have the stored shape is
-// left out and counted.
+// Each entry also carries `uid`, an identifier of its own that no other notification has in any tab
+// (the ids the controller gives repeat in every tab and after every reload), so that open tabs can
+// tell an entry another tab removed from one they have not read yet. `revive` never sees it.
+//
+// The document is `{"version":1,"entries":[…],"removed":[…]}`: the entries newest first (of two
+// with the same time, by `uid`), at most as many as the center keeps, and the entries removed lately
+// as `{uid, time}`, newest first, at most 200; without any, the field is left out. The same entries
+// always give the same text, so tabs that hold the same entries write nothing to each other. A later
+// version of the format reads this one; this one reads no other. Reading gives the stored entries
+// back as they were written, or the reason the document is not one; an entry that does not have the
+// stored shape is left out and counted.
 
 const freeze = Object.freeze;
 // The core is typed without the DOM: the page's globals are read through this view.
@@ -25,13 +32,43 @@ export const inPage = () => platform.document !== undefined;
 
 /** The version of the stored document this package writes. */
 export const FORMAT_VERSION = 1;
+/** Entries a document holds at most: the center's capacity, which is all a reload brings back. */
+export const STORED_ENTRIES = 100;
+/** Removed entries a document remembers at most. */
+export const STORED_REMOVALS = 200;
+
+/** The page is hidden: another tab or window is in front, or the browser is minimised. */
+export const pageHidden = () => (platform.document as { readonly visibilityState?: unknown } | undefined)?.visibilityState === 'hidden';
+
+/** A stored entry with the identifier the document gives it. */
+export type StoredRow = NotificationCenterStoredEntry & { readonly uid: string };
+/** An entry removed lately: its identifier and its time. */
+export interface Removal {
+  readonly uid: string;
+  readonly time: number;
+}
+
+/**
+ * The identifier of an entry written without one: the same in every tab that reads it, so a
+ * document written before entries had identifiers reads as it did, a repeated id left out.
+ */
+const derivedUid = (id: string) => `id:${id}`;
+
+/** A new identifier for an entry: random, so no other tab gives it. */
+export function newUid(): string {
+  const random = (globalThis as { readonly crypto?: { getRandomValues?: (array: Uint32Array) => Uint32Array } }).crypto;
+  const words = new Uint32Array(4);
+  if (typeof random?.getRandomValues === 'function') random.getRandomValues(words);
+  else for (let index = 0; index < words.length; index += 1) words[index] = Math.floor(Math.random() * 0x1_0000_0000);
+  return Array.from(words, (word) => word.toString(36).padStart(7, '0')).join('');
+}
 
 /**
  * The stored form of a center's entry, or null for one that is not stored (an operation in
  * progress, or the kind `loading`). `entry.group` must be the spec's group, not the one a
  * `groupBy` gave.
  */
-export function storedEntry(entry: NotificationCenterEntry<unknown>, unseen: boolean): NotificationCenterStoredEntry | null {
+export function storedEntry(entry: NotificationCenterEntry<unknown>, unseen: boolean, uid: string): StoredRow | null {
   if (entry.kind === 'loading' || entry.operation?.status === 'pending') return null;
   const { title, description, action } = entry.content;
   return freeze({
@@ -49,12 +86,30 @@ export function storedEntry(entry: NotificationCenterEntry<unknown>, unseen: boo
       : { action: freeze({ kind: action.kind, label: action.label }) }),
     data: entry.data,
     unseen,
+    uid,
   });
 }
 
-/** The stored document of a center's entries, given newest first. */
-export function encodeStored(entries: readonly NotificationCenterStoredEntry[]): string {
-  return JSON.stringify({ version: FORMAT_VERSION, entries });
+/** Newest first; of two with the same time, by identifier. */
+const canonical = (a: { readonly time: number; readonly uid: string }, b: { readonly time: number; readonly uid: string }) =>
+  b.time - a.time || (a.uid < b.uid ? -1 : a.uid > b.uid ? 1 : 0);
+
+/**
+ * The stored document of a center's entries and of those removed lately, in any order: the same
+ * entries give the same text. An entry whose identifier was derived from its id is written
+ * without it, as it was read.
+ */
+export function encodeStored(entries: readonly StoredRow[], removed: readonly Removal[] = []): string {
+  const kept = [...entries].sort(canonical).slice(0, STORED_ENTRIES)
+    .map((entry) => entry.uid === derivedUid(entry.id) ? withoutUid(entry) : entry);
+  const gone = [...removed].sort(canonical).slice(0, STORED_REMOVALS).map(({ uid, time }) => ({ uid, time }));
+  return JSON.stringify(gone.length ? { version: FORMAT_VERSION, entries: kept, removed: gone } : { version: FORMAT_VERSION, entries: kept });
+}
+
+/** The entry as `revive` receives it: without its identifier. */
+export function withoutUid(entry: StoredRow): NotificationCenterStoredEntry {
+  const { uid: _uid, ...rest } = entry;
+  return freeze(rest);
 }
 
 /** The text an empty center would write where its storage cannot remove the key. */
@@ -104,9 +159,10 @@ const plain = (value: unknown): value is Record<string, unknown> =>
 const optionalString = (value: unknown) => value === undefined || typeof value === 'string';
 
 /** A stored entry as it was written, or null for anything else. `data` is the parsed value, not yet checked or frozen. */
-function readEntry(value: unknown): NotificationCenterStoredEntry | null {
+function readEntry(value: unknown): StoredRow | null {
   if (!plain(value)) return null;
-  const { id, time, kind, priority, title, description, rich, group, action, data, unseen } = value;
+  const { id, time, kind, priority, title, description, rich, group, action, data, unseen, uid } = value;
+  if (uid !== undefined && (typeof uid !== 'string' || uid.length === 0)) return null;
   if (typeof id !== 'string' || id.length === 0 || typeof time !== 'number' || !Number.isFinite(time)
     || !KINDS.includes(kind as NotificationKind) || !PRIORITIES.includes(priority as Priority) || typeof title !== 'string'
     || !optionalString(description) || typeof rich !== 'boolean' || (rich && description === undefined) || !optionalString(group)
@@ -130,18 +186,29 @@ function readEntry(value: unknown): NotificationCenterStoredEntry | null {
     ...(stored ? { action: stored } : {}),
     data: data as NotificationData,
     unseen,
+    uid: uid ?? derivedUid(id),
   });
 }
 
-/** What a stored document holds: its entries newest first and how many were left out, or why it is not a document. */
+/** A removed entry as it was written, or null for anything else. */
+function readRemoval(value: unknown): Removal | null {
+  if (!plain(value)) return null;
+  const { uid, time } = value;
+  return typeof uid === 'string' && uid.length > 0 && typeof time === 'number' && Number.isFinite(time) ? freeze({ uid, time }) : null;
+}
+
+/**
+ * What a stored document holds: its entries newest first, the entries removed lately and how many
+ * entries were left out, or why it is not a document.
+ */
 export type Decoded =
-  | { readonly entries: readonly NotificationCenterStoredEntry[]; readonly skipped: number; readonly problem?: undefined }
+  | { readonly entries: readonly StoredRow[]; readonly removed: readonly Removal[]; readonly skipped: number; readonly problem?: undefined }
   | { readonly problem: string };
 
 /**
  * Reads a stored document. Text that is not JSON, JSON of another shape and a version other than
- * this one give the problem; an entry without the stored shape, or with the id of an entry before
- * it, is left out and counted.
+ * this one give the problem; an entry without the stored shape, or with the identifier of an entry
+ * before it, is left out and counted. A removed entry that is not one is left out silently.
  */
 export function decodeStored(text: unknown): Decoded {
   if (typeof text !== 'string') return { problem: 'Expected a string' };
@@ -154,18 +221,25 @@ export function decodeStored(text: unknown): Decoded {
   if (!plain(document) || !('version' in document)) return { problem: 'Expected {"version":1,"entries":[…]}' };
   if (document.version !== FORMAT_VERSION) return { problem: `Unsupported version ${JSON.stringify(document.version) ?? String(document.version)}` };
   if (!Array.isArray(document.entries)) return { problem: 'Expected {"version":1,"entries":[…]}' };
-  const entries: NotificationCenterStoredEntry[] = [];
-  const ids = new Set<string>();
+  const entries: StoredRow[] = [];
+  const uids = new Set<string>();
   let skipped = 0;
   for (const value of document.entries as unknown[]) {
     const entry = readEntry(value);
-    if (!entry || ids.has(entry.id)) skipped += 1;
+    if (!entry || uids.has(entry.uid)) skipped += 1;
     else {
-      ids.add(entry.id);
+      uids.add(entry.uid);
       entries.push(entry);
     }
   }
-  return { entries, skipped };
+  const removed: Removal[] = [];
+  if (Array.isArray(document.removed)) {
+    for (const value of document.removed as unknown[]) {
+      const removal = readRemoval(value);
+      if (removal) removed.push(removal);
+    }
+  }
+  return { entries, removed, skipped };
 }
 
 /**
@@ -215,6 +289,63 @@ function thenable(value: unknown): value is PromiseLike<unknown> {
   }
 }
 
+/** What tells a center that another tab wrote: `post` tells the others this one did; `close` ends it. */
+export interface TabSignals {
+  readonly post: () => void;
+  readonly close: () => void;
+}
+
+type EventTargetLike = {
+  readonly addEventListener?: (type: string, listener: (event: { readonly key?: unknown }) => void) => void;
+  readonly removeEventListener?: (type: string, listener: (event: { readonly key?: unknown }) => void) => void;
+};
+
+/**
+ * Listens for the writes of other tabs and windows of the same origin under `key`, and calls
+ * `heard` for each: the page's `storage` event, which a browser fires for `localStorage` once the
+ * other tab's change is visible here (Firefox makes it visible a moment after the other tab wrote),
+ * and a `BroadcastChannel` named `channel`, on which `post` tells the others, which a storage of the
+ * app's own needs. Either may be missing; with neither, null. A channel left open never keeps a
+ * Node process alive. After `close` nothing is heard or posted.
+ */
+export function openTabSignals(channel: string, key: string, heard: () => void): TabSignals | null {
+  type Channel = { onmessage: (() => void) | null; postMessage(message: unknown): void; close(): void; unref?: () => void };
+  const Broadcast = (globalThis as { readonly BroadcastChannel?: new (name: string) => Channel }).BroadcastChannel;
+  let broadcast: Channel | null = null;
+  if (typeof Broadcast === 'function') {
+    try {
+      broadcast = new Broadcast(channel);
+      broadcast.onmessage = () => heard();
+      broadcast.unref?.();
+    } catch {
+      broadcast = null;
+    }
+  }
+  const page = globalThis as EventTargetLike;
+  // `key` is null when another tab emptied the whole storage.
+  const changed = (event: { readonly key?: unknown }) => { if (event.key === key || event.key === null) heard(); };
+  const listens = typeof page.addEventListener === 'function' && typeof page.removeEventListener === 'function';
+  if (listens) page.addEventListener!('storage', changed);
+  if (!broadcast && !listens) return null;
+  let open = true;
+  return freeze({
+    post() {
+      if (!open || !broadcast) return;
+      try {
+        broadcast.postMessage(1);
+      } catch {
+        // A channel the browser closed tells no one; the other tabs read again at their next change.
+      }
+    },
+    close() {
+      if (!open) return;
+      open = false;
+      broadcast?.close();
+      if (listens) page.removeEventListener!('storage', changed);
+    },
+  });
+}
+
 /** What reading the storage gave: the stored value (null without one), or undefined when nothing could be read. */
 export type StorageRead = { readonly value: unknown } | undefined;
 
@@ -224,8 +355,8 @@ export interface StorageLink {
    * when nothing could be read (no storage, or reading threw or rejected, which is reported once).
    * A storage that answers at once is given to `done` before `read` returns; one that answers with
    * a promise, when the promise settles. The value read is what the storage is known to hold, so
-   * writing the same text again writes nothing; when nothing could be read, the storage is taken to
-   * hold what an empty center would leave, so a page where nothing happens writes nothing.
+   * writing the same text again writes nothing; when nothing could be read, what it holds is not
+   * known, and whether to write over it is the caller's to decide.
    */
   readonly read: (done: (read: StorageRead) => void) => void;
   /**
@@ -242,10 +373,12 @@ export interface StorageLink {
  * throws, nothing is and `report` hears it once. A read or write that throws, or whose promise
  * rejects, goes to `report` once until a write succeeds again. Writes go one at a time: while the
  * promise of one is unsettled, the next waits, and a newer one takes the place of the one waiting,
- * so the last text the storage receives is the center's latest. Callers create it only where there
- * is a `document`.
+ * so the last text the storage receives is the center's latest. `wrote` hears each write that
+ * succeeded: at once for a storage that answers at once, when the promise fulfils for one that
+ * answers with a promise. Callers create it only where there is a `document`.
  */
-export function createStorageLink(key: string, given: NotificationCenterStorage | undefined, report: (error: unknown) => void): StorageLink {
+export function createStorageLink(key: string, given: NotificationCenterStorage | undefined, report: (error: unknown) => void,
+  wrote: () => void = () => {}): StorageLink {
   let storage: NotificationCenterStorage | null | undefined = given;
   // The text the storage holds as far as the center knows: the last write that did not fail, or
   // null when it is not known.
@@ -293,6 +426,7 @@ export function createStorageLink(key: string, given: NotificationCenterStorage 
     if (!thenable(result)) {
       written = text;
       failed = false;
+      wrote();
       return;
     }
     busy = true;
@@ -300,6 +434,7 @@ export function createStorageLink(key: string, given: NotificationCenterStorage 
     Promise.resolve(result).then(() => {
       written = text;
       failed = false;
+      wrote();
     }, (error: unknown) => {
       written = null;
       fail(error);
@@ -326,9 +461,9 @@ export function createStorageLink(key: string, given: NotificationCenterStorage 
     written = typeof value === 'string' ? value : value === null || value === undefined ? EMPTY : null;
     return { value: value ?? null };
   }
-  /** Nothing could be read: reported once, and the storage is taken to hold nothing. */
+  /** Nothing could be read: reported once, and what the storage holds is not known. */
   function lost(error: unknown): StorageRead {
-    written = EMPTY;
+    written = null;
     fail(error);
     return undefined;
   }

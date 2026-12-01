@@ -9,7 +9,7 @@ import type { NotificationCenterController, NotificationCenterEntry, Notificatio
 import { createAllowGate } from './agent-allow.js';
 import type { AllowGate } from './agent-allow.js';
 import { CenterAgentSection } from './center-agent-panel.js';
-import { BACKDROP_TOKENS_CLASS, BackdropTokens, CenterBackdropPanel, useBackdropTuning } from './center-backdrop-panel.js';
+import { BACKDROP_TOKENS_CLASS, BackdropTokens, CenterBackdropPanel, useBackdropScheme, useBackdropTuning } from './center-backdrop-panel.js';
 import { backdropOverrides, backdropTokens, backdropQueryDefaults, readBackdropQuery, writeBackdropQuery } from './center-backdrop.js';
 import type { BackdropQuery } from './center-backdrop.js';
 import { FrameMeterReadout, MeasureSection, useFrameMeter, useFrameMeterWake } from './center-frames-panel.js';
@@ -250,6 +250,7 @@ function CenterFixture({ controller, center, preference, session, configure, pag
   const setDisplay = <K extends keyof Display>(key: K, value: Display[K]) => setDisplayState(current => ({ ...current, [key]: value }));
   const [{ tuning, timeScale }, setTuning] = useCenterTuning();
   const [backdropTuning, setBackdropTuning] = useBackdropTuning();
+  const scheme = useBackdropScheme(display.theme);
   const meter = useFrameMeter();
   useFrameMeterWake(meter, display.backdrop.meter, center.subscribe);
   const [result, setResult] = useState('—');
@@ -418,6 +419,7 @@ function CenterFixture({ controller, center, preference, session, configure, pag
       <p className="eyebrow">Notification center</p>
       <h1>Center memory</h1>
       <p>Toasts that go to the center leave the Toaster after 8 s and stay in the list below. Saved without a description and <code>center: false</code> never reach it.</p>
+      <p className="note">A press on this page's panels keeps the center open, so it can be driven and tuned while it shows; a press anywhere else closes it, as in an app.</p>
       <section aria-labelledby="center-panel" data-lab-keep-island="">
         <h2 id="center-panel">Center</h2>
         <div className="controls">
@@ -452,7 +454,7 @@ function CenterFixture({ controller, center, preference, session, configure, pag
         <p className="note">Theme, direction and reduced motion go to the Toaster and the center alike; the side is physical. Motion emulates the media preference inside this page; the two boxes are the app's own setting, which only adds calm. Group by <code>kind</code> passes <code>groupBy: entry =&gt; entry.kind</code>; a change starts the page over with a new controller and center. Backdrop below: Blur, Tint or None, the blur's layers, the tone while the page scrolls, <code>data-reduced-transparency</code> and a busy page (<code>backdrop</code>, <code>layers</code>, <code>scrollTint=1</code>, <code>transparency=1</code>, <code>page=busy</code> in the address), with the tokens as knobs.</p>
       </section>
       <PersistPanel session={session} configure={configure} link={link} />
-      <CenterBackdropPanel query={display.backdrop} onQuery={value => setDisplay('backdrop', value)} tuning={backdropTuning} onTuning={setBackdropTuning}>
+      <CenterBackdropPanel query={display.backdrop} onQuery={value => setDisplay('backdrop', value)} tuning={backdropTuning} onTuning={setBackdropTuning} scheme={scheme}>
         <MeasureSection hooks={measureHooks} extra={measureExtra} />
       </CenterBackdropPanel>
       <CenterMotionPanel tuning={tuning} timeScale={timeScale} onChange={setTuning} />
@@ -480,6 +482,11 @@ function CenterFixture({ controller, center, preference, session, configure, pag
         <p className="note">A toast leaving for the center sends no <code>closed</code>; only a record that leaves for good does.</p>
         <ol className="fixture-log" data-testid="center-log">{log.map((line, index) => <li key={`${log.length - index}`}>{line}</li>)}</ol>
       </section>
+      {/* Outside the panels, so its press reaches the document as a press on an app's button does. */}
+      <p className="center-second">
+        <Inbox center={center} />
+        <span className="note">A second button of the same center, outside the panels: it opens and closes the center too, and Escape gives focus back to the one that opened it.</span>
+      </p>
     </main>
     <Toaster labels={fixtureLabels} {...motionProps} />
     <BackdropTokens tuning={backdropTuning} nonce={nonce()} />
@@ -510,6 +517,11 @@ function PersistPanel({ session, configure, link }: { session: Session; configur
   const [, setVersion] = useState(0);
   const refresh = () => setVersion(version => version + 1);
   useEffect(() => session.center.subscribe(() => { setTimeout(refresh, 0); }), [session.center]);
+  // Another tab's write that changes nothing in this center still changes what is stored.
+  useEffect(() => {
+    window.addEventListener('storage', refresh);
+    return () => window.removeEventListener('storage', refresh);
+  }, []);
   const stored = readStored();
   const selected = query.storage === 'custom' ? stored.custom : stored.local;
   const set = (change: Partial<PersistQuery>) => configure({ persist: { ...query, ...change } });
@@ -533,9 +545,10 @@ function PersistPanel({ session, configure, link }: { session: Session; configur
       <button type="button" onClick={link}>Link</button>
       <button type="button" onClick={() => write(null)}>Forget storage</button>
       <button type="button" onClick={() => write('not a stored document')}>Spoil storage</button>
+      <a className="center-another-tab" href={location.href} target="_blank" rel="noopener" data-testid="center-another-tab">Open another tab</a>
     </div>
     <output data-testid="center-stored" data-storage={query.storage}
-      data-entries={selected.entries ?? ''} data-bytes={selected.bytes}
+      data-entries={selected.entries ?? ''} data-removed={selected.removed} data-bytes={selected.bytes}
       data-local-entries={stored.local.entries ?? ''} data-local-bytes={stored.local.bytes}
       data-custom-entries={stored.custom.entries ?? ''} data-custom-bytes={stored.custom.bytes}>
       Stored · {query.storage === 'custom' ? 'Custom' : 'Local'}: {describeStored(selected)}
@@ -552,7 +565,7 @@ function PersistPanel({ session, configure, link }: { session: Session; configur
       <summary>Stored text</summary>
       <pre className="center-stored-text" data-testid="center-stored-text">{selected.text ?? '(nothing)'}</pre>
     </details>
-    <p className="note">Persist On keeps the center under <code>{LAB_CENTER_KEY}</code>: Local in localStorage (the center&apos;s default), Custom in a storage that answers every call with a promise 150 ms later, over sessionStorage under <code>{LAB_CENTER_KEY + CUSTOM_KEY_SUFFIX}</code> (the tab only), so its reading waits and its writes queue. Revive gives the buttons and forms of the toasts back by their <code>data</code>; without it they come back without one, while a link (Link above) keeps working. A switch starts the page over with a new controller and center (<code>persist=1</code>, <code>storage=custom</code>, <code>revive=0</code> in the address). Forget storage removes the key and Spoil storage writes text that is not a stored document, both in the storage chosen, without touching the center: its next change writes again, a reload shows the result.</p>
+    <p className="note">Persist On keeps the center under <code>{LAB_CENTER_KEY}</code>: Local in localStorage (the center&apos;s default), Custom in a storage that answers every call with a promise 150 ms later, over sessionStorage under <code>{LAB_CENTER_KEY + CUSTOM_KEY_SUFFIX}</code> (the tab only), so its reading waits and its writes queue. Revive gives the buttons and forms of the toasts back by their <code>data</code>; without it they come back without one, while a link (Link above) keeps working. A switch starts the page over with a new controller and center (<code>persist=1</code>, <code>storage=custom</code>, <code>revive=0</code> in the address). Forget storage removes the key and Spoil storage writes text that is not a stored document, both in the storage chosen, without touching the center: its next change writes again, a reload shows the result. Open another tab opens this page again: with Local, the two tabs keep one center — a notification sent in one appears quietly in the other, clearing removes it in both, and opening the center in one clears the badge of the other (Custom lives in sessionStorage, which each tab has of its own).</p>
   </section>;
 }
 
@@ -584,6 +597,12 @@ function Bell({ center }: { center: Center }) {
     <span>Notifications</span>
     {unseen > 0 && <span className="center-bell-count" data-testid="center-bell-count"><span aria-hidden="true">{unseen > 99 ? '99+' : unseen}</span><span className="center-hidden">, {unseen} unseen</span></span>}
   </button>;
+}
+
+/** A second button of the same center, on a hook of its own: every button of a center opens and closes it. */
+function Inbox({ center }: { center: Center }) {
+  const { unseen, open, triggerProps } = useNotificationCenter(center);
+  return <button type="button" className="center-inbox" data-open={open} {...triggerProps}>Inbox{unseen > 0 && ` (${unseen > 99 ? '99+' : unseen})`}</button>;
 }
 
 function retryOf(operations: ReadonlyMap<string, OperationHandle<void>>, entry: Entry) {

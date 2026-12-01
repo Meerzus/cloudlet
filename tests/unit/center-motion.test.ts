@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CENTER_MOTION, cascadeDelay, createCenterMotion, resolveCenterMotion, restClip, stackLook, stackVisual } from '../../packages/toast/src/react/center-motion.js';
 import type { StackBox } from '../../packages/toast/src/react/center-motion.js';
+import { MOTION } from '../../packages/toast/src/react/motion.js';
 
 function harness(options: { reducedMotion?: boolean; timeScale?: number; constants?: ReturnType<typeof resolveCenterMotion> } = {}) {
   let time = 0;
@@ -303,17 +304,17 @@ describe('the notification center stack motion', () => {
 
   it('maps a look between places both ways: an edge is lower, narrower and clipped to the top card', () => {
     const rest = { y: 0, s: 1, c: 0, vy: 0, vs: 0, clipping: false };
-    // The first edge: its bottom 8 px under the top card's, 95 % wide, 60 px of it showing.
+    // The first edge: its bottom 10 px under the top card's, 94 % wide, 60 px of it showing.
     const visual = stackVisual(edge(1), rest, geometry);
-    expect(visual.bottom).toBe(68);
-    expect(visual.scale).toBeCloseTo(0.95, 9);
-    expect(visual.bottom - visual.top).toBeCloseTo(60 * 0.95, 9);
+    expect(visual.bottom).toBe(70);
+    expect(visual.scale).toBeCloseTo(0.94, 9);
+    expect(visual.bottom - visual.top).toBeCloseTo(60 * 0.94, 9);
     expect(restClip(edge(1))).toBe(20);
     expect(restClip(edge(1, 40))).toBe(0);
     // The same look in a card of the expanded list, and back.
     const target = plain(132);
     const there = stackLook(target, visual, geometry);
-    expect(there.s).toBeCloseTo(0.95, 9);
+    expect(there.s).toBeCloseTo(0.94, 9);
     expect(there.c).toBeCloseTo(20, 9);
     const again = stackVisual(target, { ...there, clipping: true }, geometry);
     expect(again.top).toBeCloseTo(visual.top, 9);
@@ -329,8 +330,8 @@ describe('the notification center stack motion', () => {
     motion.fold('a', current => stackLook(to, stackVisual(from, current, geometry), geometry), { spring: geometry.expand, clip: restClip(to) });
     // The first frame still shows the second edge.
     const start = stackVisual(to, look(motion, 'a'), geometry);
-    expect(start.bottom).toBeCloseTo(76, 6);
-    expect(start.scale).toBeCloseTo(0.9, 6);
+    expect(start.bottom).toBeCloseTo(80, 6);
+    expect(start.scale).toBeCloseTo(0.88, 6);
     step(48);
     const before = stackVisual(to, look(motion, 'a'), geometry);
     step(16);
@@ -417,18 +418,20 @@ describe('resolveCenterMotion', () => {
   });
 
   it('takes the stack\'s fields and springs partially, by the same contract', () => {
-    const resolved = resolveCenterMotion({ stack: { expand: { stiffness: 900, mass: 2 }, collapse: { damping: -1 }, step: 10, shrink: Number.NaN, cascade: 0.06, reveal: -5 } });
+    const resolved = resolveCenterMotion({ stack: { expand: { stiffness: 448, mass: 1 }, collapse: { damping: -1 }, step: 8, shrink: Number.NaN, cascade: 0.06, reveal: -5 } });
     expect(resolved.stack).toEqual({
-      ...CENTER_MOTION.stack, expand: { stiffness: 900, damping: CENTER_MOTION.stack.expand.damping, mass: 2 }, step: 10, cascade: 0.06,
+      ...CENTER_MOTION.stack, expand: { stiffness: 448, damping: CENTER_MOTION.stack.expand.damping, mass: 1 }, step: 8, cascade: 0.06,
     });
     expect(resolveCenterMotion({ stack: { expand: { stiffness: 0 } } }).stack.expand).toEqual(CENTER_MOTION.stack.expand);
   });
 
-  it('starts the stack from the brief: 448 critically damped both ways, 8 px and 5 % per edge, 160 ms reveal from 4 px, no cascade', () => {
+  it('starts the stack from the Island\'s shape springs, 900/60 with mass 2 out and 900/45 with mass 1 back: 10 px and 6 % per edge, 160 ms reveal from 4 px, no cascade', () => {
     expect(CENTER_MOTION.stack).toEqual({
-      expand: { stiffness: 448, damping: 2 * Math.sqrt(448), mass: 1 }, collapse: { stiffness: 448, damping: 2 * Math.sqrt(448), mass: 1 },
-      step: 8, shrink: 0.05, reveal: 160, blur: 4, cascade: 0,
+      expand: { stiffness: 900, damping: 60, mass: 2 }, collapse: { stiffness: 900, damping: 45, mass: 1 },
+      step: 10, shrink: 0.06, reveal: 160, blur: 4, cascade: 0,
     });
+    expect(CENTER_MOTION.stack.expand).toEqual(MOTION.shapeOpen);
+    expect(CENTER_MOTION.stack.collapse).toEqual(MOTION.shapeClose);
   });
 
   it('starts from the bench: 320 critically damped, closing 1.5 times stiffer, 12 % trail, reflow 448', () => {

@@ -90,7 +90,9 @@ fixes.
 
 - `useNotificationCenter(center)` gives `open`, `unseen` and `triggerProps` for the app's own button
   (`aria-expanded`, `aria-haspopup: 'dialog'`, `aria-controls` naming the panel while it is open, and
-  a click that opens or closes the center as the person).
+  a click that opens or closes the center as the person). A center takes as many buttons as the app
+  spreads these props on, from several hooks or from one: each of them opens and closes it, and a
+  button is the center's until its `ref` lets it go or it leaves the document.
 - `<NotificationCenter center={center} />` is a non-modal dialog portalled into `document.body` on
   the Toaster's layer, named by its visible heading "Notifications", with a round close button and a
   column of cards at the right edge (`side="left"` for the left; physical, also in RTL), newest
@@ -108,13 +110,15 @@ fixes.
   `--cloudlet-center-width` wide (392px, never more than the viewport less 12px); the panel's root
   carries `.cloudlet-host`, so the Toaster's tokens and themes style it too.
 - The panel closes the way a non-modal panel does. Escape closes it while focus is in the panel (a
-  form field in a card included; its draft stays with the notification), on the hook's button or on
-  the page's body, and no other Escape handler hears it; Escape in a field of the page or during an
-  IME composition is left alone. A primary press anywhere outside the panel and the hook's button
-  closes it too, and the press goes on to the page, so the page under the center stays live.
+  form field in a card included; its draft stays with the notification), on one of the center's
+  buttons or on the page's body, and no other Escape handler hears it; Escape in a field of the page
+  or during an IME composition is left alone. A primary press anywhere outside the panel and the
+  center's buttons closes it too, and the press goes on to the page, so the page under the center
+  stays live; a press on any of its buttons toggles it once.
 - Focus and announcements. Opening moves focus to the panel's heading (unless an agent opened it);
-  closing from inside the panel (or with focus on the body) moves it back to the hook's button, or
-  without one to what had focus before the panel opened, if a person can still reach it. A card
+  closing from inside the panel (or with focus on the body) moves it to the first of these a person
+  can still reach: the button that opened the center, what had focus before the panel opened, the
+  center's first button on the page. A card
   cleared while focus is in it hands focus to the card that followed it, else to the heading. A
   notification that arrives while the center is open is spoken in the center's own polite live
   region ("title. description", 300 ms after it is shown); what was listed when it opened stays
@@ -202,14 +206,15 @@ fixes.
   ("Clear Deploys", the stack's clear button), `clearAll` and `clearAllConfirm`; new parts `group`,
   `group-header`, `group-title`, `show-less`, `group-list`, `edge`, `more`, `clear-all`,
   `group-clear` and `stack-clear`. A motion constant `stack`, which `motion.overrides` takes, springs
-  partially: `step` (8 px) and `shrink` (0.05) for the edges, `expand` and `collapse` (448,
-  critically damped), `reveal` (160 ms), `blur` (4 px) and `cascade` (0).
+  partially: `step` (10 px) and `shrink` (0.06) for the edges, `expand` (stiffness 900, damping 60,
+  mass 2) and `collapse` (900, 45, mass 1), the springs of the Island's shape, `reveal` (160 ms),
+  `blur` (4 px) and `cascade` (0).
 
 ### Backdrop
 
 - `backdrop` is `blur` (the default), `tint` or `none`, any other value being `blur`; it changes live
   without reopening, and the panel's root says which in `data-backdrop`. `blur` blurs the page under
-  the column and a band past it progressively: five layers of `backdrop-filter`, the strongest at the
+  the column and a band past it progressively: four layers of `backdrop-filter`, the strongest at the
   edge and each next one half as strong towards the column's inner side, every layer in a box only
   as wide as its masked band, under a tone; Safari and every browser on iOS and iPadOS get one blur
   layer fading in from the band's inner edge, and the root says how many in `data-backdrop-layers`.
@@ -222,10 +227,12 @@ fixes.
   `<body>`; the way for Safari, which does not tell the page the system's setting), which also makes
   `data-backdrop` say `tint`; an app cannot turn the blur on against either.
 - New tokens on `.cloudlet-host` set its look without JavaScript: `--cloudlet-center-tint` (70%, the
-  tone's share of the background under the column), `--cloudlet-center-backdrop-reach` (220px, how
-  far the band reaches past the column), `--cloudlet-center-blur` (24px, the strongest radius) and
-  `--cloudlet-center-blur-tint` (65%, the tone over the blur). With them the text that stands on the
-  backdrop keeps 4.5:1 over a busy page in both themes; on a backdrop the empty line, the button
+  tone's share of the background under the column), `--cloudlet-center-backdrop-reach` (160px, how
+  far the band reaches past the column), `--cloudlet-center-blur` (16px, the strongest radius) and
+  `--cloudlet-center-blur-tint` (the tone over the blur: 38% in the light theme and 58% in the dark
+  one, so a rule of yours for it names the theme as one for the dark colours does,
+  `.cloudlet-host[data-theme]`). With them the text that stands on the backdrop keeps 4.5:1 over a
+  busy page in both themes; on a backdrop the empty line, the button
   under a stack and a group's count are in the foreground colour (muted with `none`), the button
   under a stack shows a hover background as a group's heading does, and the header's Clear all and
   close button and an expanded group's Show less and Clear are solid pills, armed or not, so the
@@ -247,8 +254,9 @@ fixes.
   per microtask and only when the text differs, as `{"version":1,"entries":[…]}`, newest first. An
   entry is stored as data only (id, time, kind, priority, title, the text of its description, the
   spec's `group`, a link in full or the kind and label of a command or a form, `data` and whether it
-  is unseen); an entry still loading is not stored, and values typed into a form never are. An empty
-  center removes the key. Without `persist`, and on the server, no storage is touched; a failed write
+  is unseen); an entry still loading is not stored, and values typed into a form never are. A
+  cleared center keeps the key with no entries, only the removals other tabs need (random
+  identifiers, no text). Without `persist`, and on the server, no storage is touched; a failed write
   reports one `callback-error` diagnostic from `center.storage` and the center goes on in memory.
 - In a microtask after it connects, the center reads `key` and brings the stored entries back the
   way `add` admits one, with their id, time, group and unseen mark; the app's `revive(stored)` gives
@@ -259,11 +267,28 @@ fixes.
   that is not a stored document leaves the center empty with one `invalid-input` diagnostic from
   `center.persist`, and a `revive` that throws or gives invalid content reports one diagnostic from
   `center.revive`. Nothing is written until the entries are back; `clear()` before then drops them
-  and removes the key.
+  and stores them as removed. A `getItem` that throws or rejects reports one `callback-error` diagnostic
+  from `center.storage`, and the center goes on in memory without writing until the page is loaded
+  again: it does not write its own entries over those it could not read.
 - A storage may answer with promises (over IndexedDB or a server): the entries come back when
   `getItem` fulfils, keeping what the center admitted meanwhile, and writes go one at a time, a newer
   one taking the place of the one waiting, so the storage receives the latest entries last; a
   rejection is reported once, never left unhandled.
+- Open tabs of one origin keep one center under the same key. A notification that reaches the
+  center in one tab appears in the others quietly (no toast, counted as unseen, through `revive`,
+  with the system as the source of its `admitted` event); clearing one entry, a group or everything
+  closes it in every tab (reason `clear`, source `system`); opening the center in one tab marks its
+  entries seen in all of them, except that an entry arriving into the open center of a hidden tab
+  stays unseen there until the center opens again. Whether the center is open, expanded groups,
+  operations in progress and a later `update` of an entry's text stay with each tab. Tabs hear each
+  other through the `storage` event of `localStorage` and a `BroadcastChannel` named after the key,
+  so a storage of the app's own syncs too where `BroadcastChannel` exists; no option turns it off.
+  Each stored entry gets a random `uid`, and the document a `removed` list (`{ uid, time }`, the 200
+  newest), still `version: 1`; the document is written in one order (newest first, then by `uid`,
+  at most 100 entries), so tabs that agree stop writing. Two tabs writing at the same moment lose
+  nothing; one notification with the same app `id` in two tabs is one entry; an entry `revive`
+  drops with `null` is removed in every tab. A failed reading, the first or one after another tab
+  wrote, stops the tab touching the storage until the page is loaded again.
 
 ### Agents
 

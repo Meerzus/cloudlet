@@ -182,17 +182,26 @@ test('a click on the cards while they spread out turns them back to the stack wi
   expect(distance).toBeGreaterThan(80);
 
   // A click on the stack's top card, and a second one on the same card once the deepest card has gone
-  // a fifth of the way.
+  // a fifth of the way. The motion runs at a quarter of its speed: at full speed the expand spring
+  // carries the card most of the way within two or three frames, and on a loaded machine the first
+  // frame past the line may come when the card is already at the far end.
+  await page.getByTestId('center-motion').getByRole('button', { name: '×0.25', exact: true }).click();
   const target = top(item).locator('.cloudlet-card-head');
-  const { from, samples, times } = await sampleClick(target, 'Deploy started', { turnPast: collapsed + distance * 0.2, duration: 1200 });
+  const { from, samples, times } = await sampleClick(target, 'Deploy started', { turnPast: collapsed + distance * 0.2, duration: 4800 });
   expect(from).toBeCloseTo(collapsed, 0);
   await expect(item).toHaveAttribute('data-expanded', 'false');
   // It moved down part of the way, then turned and came back up: one turn, every frame a small step,
-  // never past either end, at rest exactly in the stack.
+  // never past the expanded end, at rest exactly in the stack. The collapse spring is a little under
+  // critical: the card passes its place in the stack by a few hundredths of the way it came back
+  // (under a twentieth) and settles there.
   const peak = Math.max(...samples);
   expect(peak - collapsed).toBeGreaterThan(distance * 0.05);
   expect(peak - collapsed).toBeLessThan(distance * 0.95);
   const turn = samples.indexOf(peak);
+  const settle = (peak - collapsed) * 0.05;
+  // The first frame after the turn in which the card is back at its place: from there it only settles.
+  const back = samples.findIndex((sample, index) => index > turn && sample <= collapsed + 0.5);
+  expect(back).toBeGreaterThan(turn);
   for (let index = 1; index < samples.length; index += 1) {
     const step = samples[index]! - samples[index - 1]!;
     // A long frame (a loaded machine) carries the motion further between two samples: the bound grows
@@ -200,11 +209,12 @@ test('a click on the cards while they spread out turns them back to the stack wi
     const frame = Math.max(times[index]! - times[index - 1]!, index > 1 ? times[index - 1]! - times[index - 2]! : 0);
     expect(Math.abs(step), `frame ${index}, ${Math.round(frame)} ms`).toBeLessThan(distance * 0.3 * Math.max(1, frame / (1000 / 60)));
     if (index <= turn) expect(step).toBeGreaterThanOrEqual(-0.5);
-    else expect(step).toBeLessThanOrEqual(0.5);
+    else if (index <= back) expect(step).toBeLessThanOrEqual(0.5);
+    else expect(Math.abs(samples[index]! - collapsed), `frame ${index}`).toBeLessThanOrEqual(settle);
   }
   expect(Math.abs(samples[0]! - from)).toBeLessThan(distance * 0.3);
   for (const sample of samples) {
-    expect(sample).toBeGreaterThanOrEqual(collapsed - 0.5);
+    expect(sample).toBeGreaterThanOrEqual(collapsed - settle);
     expect(sample).toBeLessThanOrEqual(expanded + 0.5);
   }
   expect(samples.at(-1)!).toBeCloseTo(collapsed, 0);

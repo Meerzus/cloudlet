@@ -15,12 +15,13 @@
   /*
    * The center's backdrop: the band it covers reaches this far past the column into the page; the
    * strongest blur radius, at the edge; the tone over the blur and the tone without one, each the
-   * share of the background under the whole column, fading out across the band. The tones keep the
-   * column's own text at 4.5:1 over a busy page in both themes.
+   * share of the background under the whole column, fading out across the band. The tone over the
+   * blur differs by theme (the light value here, the dark one with the dark theme below). The tones
+   * keep the column's own text at 4.5:1 over a busy page in both themes.
    */
-  --cloudlet-center-backdrop-reach: 220px;
-  --cloudlet-center-blur: 24px;
-  --cloudlet-center-blur-tint: 65%;
+  --cloudlet-center-backdrop-reach: 160px;
+  --cloudlet-center-blur: 16px;
+  --cloudlet-center-blur-tint: 38%;
   --cloudlet-center-tint: 70%;
   --cloudlet-font-family: system-ui, sans-serif;
   --cloudlet-font-size: .875rem;
@@ -488,8 +489,8 @@
 .cloudlet-center .cloudlet-center-group-box { display: flex; flex-direction: column; min-width: 0; }
 .cloudlet-center .cloudlet-center-group-list { position: relative; isolation: isolate; display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 0; list-style: none; }
 .cloudlet-center .cloudlet-center-group[data-expanded="false"] .cloudlet-center-group-list { gap: 0; }
-.cloudlet-center .cloudlet-center-group[data-peeks="1"] .cloudlet-center-group-list { padding-bottom: var(--cloudlet-center-stack-step, 8px); }
-.cloudlet-center .cloudlet-center-group[data-peeks="2"] .cloudlet-center-group-list { padding-bottom: calc(2 * var(--cloudlet-center-stack-step, 8px)); }
+.cloudlet-center .cloudlet-center-group[data-peeks="1"] .cloudlet-center-group-list { padding-bottom: var(--cloudlet-center-stack-step, 10px); }
+.cloudlet-center .cloudlet-center-group[data-peeks="2"] .cloudlet-center-group-list { padding-bottom: calc(2 * var(--cloudlet-center-stack-step, 10px)); }
 .cloudlet-center .cloudlet-center-group-list > .cloudlet-card:nth-child(1) { z-index: 3; }
 .cloudlet-center .cloudlet-center-group-list > .cloudlet-card:nth-child(2) { z-index: 2; }
 .cloudlet-center .cloudlet-center-group-list > .cloudlet-card:nth-child(3) { z-index: 1; }
@@ -498,13 +499,13 @@
   background: color-mix(in oklab, var(--cloudlet-foreground) 5%, var(--cloudlet-background)); box-shadow: 0 4px 12px -8px rgb(0 0 0 / .3);
   clip-path: inset(max(0px, calc(100% - var(--cloudlet-center-stack-top, 100%))) -48px -48px);
 }
-.cloudlet-center .cloudlet-center-group[data-peeks="1"] .cloudlet-card[data-cloudlet-place="edge"] { bottom: var(--cloudlet-center-stack-step, 8px); }
-.cloudlet-center .cloudlet-center-group[data-peeks="2"] .cloudlet-card:is([data-cloudlet-place="edge"], [data-cloudlet-place="hidden"]) { bottom: calc(2 * var(--cloudlet-center-stack-step, 8px)); }
+.cloudlet-center .cloudlet-center-group[data-peeks="1"] .cloudlet-card[data-cloudlet-place="edge"] { bottom: var(--cloudlet-center-stack-step, 10px); }
+.cloudlet-center .cloudlet-center-group[data-peeks="2"] .cloudlet-card:is([data-cloudlet-place="edge"], [data-cloudlet-place="hidden"]) { bottom: calc(2 * var(--cloudlet-center-stack-step, 10px)); }
 .cloudlet-center .cloudlet-card[data-cloudlet-place="edge"]:nth-child(2) {
-  translate: 0 var(--cloudlet-center-stack-step, 8px); scale: calc(1 - var(--cloudlet-center-stack-shrink, .05));
+  translate: 0 var(--cloudlet-center-stack-step, 10px); scale: calc(1 - var(--cloudlet-center-stack-shrink, .06));
 }
 .cloudlet-center .cloudlet-card:is([data-cloudlet-place="edge"]:nth-child(3), [data-cloudlet-place="hidden"]) {
-  translate: 0 calc(2 * var(--cloudlet-center-stack-step, 8px)); scale: calc(1 - 2 * var(--cloudlet-center-stack-shrink, .05));
+  translate: 0 calc(2 * var(--cloudlet-center-stack-step, 10px)); scale: calc(1 - 2 * var(--cloudlet-center-stack-shrink, .06));
 }
 .cloudlet-center .cloudlet-card[data-cloudlet-place="hidden"] { visibility: hidden; }
 .cloudlet-center .cloudlet-card:is([data-cloudlet-place="edge"], [data-cloudlet-place="hidden"]) > * { opacity: 0; filter: blur(var(--cloudlet-center-stack-blur, 4px)); }
@@ -575,17 +576,23 @@
   .cloudlet-center .cloudlet-center-backdrop > .cloudlet-center-blur { display: none; }
   .cloudlet-center[data-backdrop-layers] .cloudlet-center-backdrop { --cloudlet-center-tone-share: var(--cloudlet-center-tint); }
 }
-/* Dark theme: forced, or `system` on a dark page. Border and neutral controls follow the foreground. */
+/*
+ * Dark theme: forced, or `system` on a dark page. Border and neutral controls follow the foreground.
+ * The center's tone over the blur is deeper: a dark column needs more of its background to keep its
+ * text readable over a busy page.
+ */
 .cloudlet-host[data-theme="dark"] {
   --cloudlet-background: #1c1c1e; --cloudlet-foreground: #f5f5f7; --cloudlet-muted: #a1a1aa; --cloudlet-focus: #93b4ff;
   --cloudlet-shadow: 0 12px 32px -12px rgb(0 0 0 / .6); color-scheme: dark;
   --cloudlet-tail-background: color-mix(in oklab, var(--cloudlet-foreground) 14%, var(--cloudlet-background)); --cloudlet-tail-border: color-mix(in oklab, var(--cloudlet-foreground) 18%, transparent);
+  --cloudlet-center-blur-tint: 58%;
 }
 @media (prefers-color-scheme: dark) {
   .cloudlet-host[data-theme="system"] {
     --cloudlet-background: #1c1c1e; --cloudlet-foreground: #f5f5f7; --cloudlet-muted: #a1a1aa; --cloudlet-focus: #93b4ff;
     --cloudlet-shadow: 0 12px 32px -12px rgb(0 0 0 / .6); color-scheme: dark;
     --cloudlet-tail-background: color-mix(in oklab, var(--cloudlet-foreground) 14%, var(--cloudlet-background)); --cloudlet-tail-border: color-mix(in oklab, var(--cloudlet-foreground) 18%, transparent);
+    --cloudlet-center-blur-tint: 58%;
   }
 }
 @keyframes cloudlet-spin { to { transform: rotate(360deg); } }

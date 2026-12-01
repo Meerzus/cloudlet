@@ -5,8 +5,8 @@ type Option<T extends readonly (readonly [string, string])[]> = T[number][0];
 /** The center's `backdrop` prop. */
 export const backdrops = [['blur', 'Blur'], ['tint', 'Tint'], ['none', 'None']] as const;
 /**
- * The blur's layers: `auto` leaves them to the center (five, one in an Apple engine); `progressive`
- * sets `motion.overrides.backdrop.layers` to the "layers" knob (five unless tuned), `single` to one,
+ * The blur's layers: `auto` leaves them to the center (four, one in an Apple engine); `progressive`
+ * sets `motion.overrides.backdrop.layers` to the "layers" knob (four unless tuned), `single` to one,
  * also in an Apple engine.
  */
 export const layerChoices = [['auto', 'Auto'], ['progressive', 'Progressive'], ['single', 'Single']] as const;
@@ -62,19 +62,37 @@ export interface BackdropTuning {
   readonly blur: number;
   /** `--cloudlet-center-backdrop-reach`, px. */
   readonly reach: number;
-  /** `--cloudlet-center-blur-tint`, %. */
-  readonly blurTint: number;
+  /**
+   * `--cloudlet-center-blur-tint`, %: a number is one tone for both themes; `null` leaves the token
+   * to the package, whose tone follows the center's theme (`packageBlurTint`).
+   */
+  readonly blurTint: number | null;
   /** `--cloudlet-center-tint`, %. */
   readonly tint: number;
   /** `motion.overrides.backdrop.layers` under "Progressive", 2–8. */
   readonly layers: number;
 }
 
+/** The theme the center resolves to: the package's tone over the blur has a value for each. */
+export type BackdropScheme = 'light' | 'dark';
+
 /**
- * The package's numbers: the tokens in styles.css and `CENTER_BACKDROP.layers`;
+ * The package's tone over the blur, %, by the center's theme: `--cloudlet-center-blur-tint` on
+ * `.cloudlet-host` and in its dark theme (styles.css).
+ */
+export const packageBlurTint: Readonly<Record<BackdropScheme, number>> = { light: 38, dark: 58 };
+
+/**
+ * The package's numbers: the tokens in styles.css and `CENTER_BACKDROP.layers`, the tone over the
+ * blur left to the package (it differs by theme, so no one number stands for it);
  * tests/unit/lab-center-backdrop.test.ts fails when they drift apart. Change both together.
  */
-export const backdropBaseline: BackdropTuning = { blur: 24, reach: 220, blurTint: 65, tint: 70, layers: 5 };
+export const backdropBaseline: BackdropTuning = { blur: 16, reach: 160, blurTint: null, tint: 70, layers: 4 };
+
+/** A knob's number in force: the tuning's own, or the package's tone over the blur for the center's theme. */
+export function backdropValue(tuning: BackdropTuning, key: keyof BackdropTuning, scheme: BackdropScheme): number {
+  return tuning[key] ?? packageBlurTint[scheme];
+}
 
 /** Each knob: its token (none for the layer count), unit, range and step, as on the bench. */
 export const backdropKnobs = [
@@ -85,23 +103,24 @@ export const backdropKnobs = [
   { key: 'layers', label: 'Layers (Progressive)', token: null, unit: '', min: 2, max: 8, step: 1 },
 ] as const satisfies readonly { key: keyof BackdropTuning; label: string; token: string | null; unit: string; min: number; max: number; step: number }[];
 
-/** The bench's tones: 30 % over the blur, its Tint never under 45 %. */
-const benchTones = { blurTint: 30, tint: 45 };
+/** The bench's numbers: five layers from 24 px over a reach of 220, and its tones, 30 % over the blur and a Tint of 45 %. */
+const bench: BackdropTuning = { blur: 24, reach: 220, blurTint: 30, tint: 45, layers: 5 };
 
 /**
- * Four looks side by side: the package as it ships, and the bench's three with its tones, under
- * which the center's text drops below 4.5:1 over a busy page. A preset sets the knobs and the
- * Layers switch.
+ * Four looks side by side: the package as it ships, its tone over the blur by the center's theme,
+ * and the bench's three with its tones in both themes, under which the center's text drops below
+ * 4.5:1 over a busy page. "Lean" has the package's layers, radius and reach, so it differs from
+ * "Default" by the tones alone. A preset sets the knobs and the Layers switch.
  */
 export const backdropPresets = [
-  { id: 'default', label: 'Default', note: 'The package: 5 layers (1 in Safari), 24 px, reach 220, tones 65 % / 70 %', layers: 'auto',
+  { id: 'default', label: 'Default', note: 'The package: 4 layers (1 in Safari), 16 px, reach 160, tone 38 % light / 58 % dark, Tint 70 %', layers: 'auto',
     tuning: backdropBaseline },
   { id: 'bench', label: 'Bench', note: '5 layers, 24 px, reach 220, tones 30 % / 45 % · the bench’s look, text below 4.5:1', layers: 'progressive',
-    tuning: { ...backdropBaseline, ...benchTones } },
-  { id: 'lean', label: 'Lean', note: '4 layers, 16 px, reach 160, tones 30 % / 45 % · text below 4.5:1', layers: 'progressive',
-    tuning: { ...backdropBaseline, ...benchTones, blur: 16, reach: 160, layers: 4 } },
+    tuning: bench },
+  { id: 'lean', label: 'Lean', note: '4 layers, 16 px, reach 160, tones 30 % / 45 % · the package’s blur under the bench’s tones, text below 4.5:1', layers: 'progressive',
+    tuning: { ...bench, blur: 16, reach: 160, layers: 4 } },
   { id: 'single', label: 'Single', note: '1 layer, 24 px (×0.7 = 17), reach 220, tones 30 % / 45 % · text below 4.5:1', layers: 'single',
-    tuning: { ...backdropBaseline, ...benchTones } },
+    tuning: bench },
 ] as const satisfies readonly { id: string; label: string; note: string; layers: Option<typeof layerChoices>; tuning: BackdropTuning }[];
 export type BackdropPresetId = typeof backdropPresets[number]['id'];
 
@@ -123,16 +142,23 @@ export function backdropOverrides(tuning: BackdropTuning, query: Pick<BackdropQu
   return { ...layers === undefined ? {} : { layers }, ...query.scrollTint ? { scrollTint: true } : {} };
 }
 
-/** The tokens that differ from the package, as CSS declarations; none for the package's numbers. */
+/**
+ * The tokens that differ from the package, as CSS declarations; none for the package's numbers. A
+ * tone over the blur of one's own is written whatever its number, since it then holds in both themes.
+ */
 export function backdropTokens(tuning: BackdropTuning): readonly (readonly [string, string])[] {
   return backdropKnobs.flatMap(knob => knob.token && tuning[knob.key] !== backdropBaseline[knob.key]
     ? [[knob.token, `${tuning[knob.key]}${knob.unit}`] as const] : []);
 }
 
-/** The numbers in force to copy: every token as CSS and the motion channel as JSON. */
-export function backdropSummary(tuning: BackdropTuning, query: BackdropQuery): string {
+/**
+ * The numbers in force to copy: every token as CSS and the motion channel as JSON. The package's
+ * tone over the blur is the one for the center's theme (`scheme`), with both named beside it.
+ */
+export function backdropSummary(tuning: BackdropTuning, query: BackdropQuery, scheme: BackdropScheme = 'light'): string {
   const preset = activeBackdropPreset(tuning, query.layers);
-  const tokens = backdropKnobs.flatMap(knob => knob.token ? [`  ${knob.token}: ${tuning[knob.key]}${knob.unit};`] : []);
+  const tokens = backdropKnobs.flatMap(knob => knob.token ? [`  ${knob.token}: ${backdropValue(tuning, knob.key, scheme)}${knob.unit};${
+    tuning[knob.key] === null ? ` /* the package's, by theme: ${packageBlurTint.light}% light, ${packageBlurTint.dark}% dark */` : ''}`] : []);
   return [
     `/* backdrop="${query.backdrop}" · preset: ${preset ? backdropPresets.find(item => item.id === preset)!.label : 'own numbers'} */`,
     '.cloudlet-host {', ...tokens, '}',
@@ -142,7 +168,8 @@ export function backdropSummary(tuning: BackdropTuning, query: BackdropQuery): s
 
 /**
  * A stored tuning back from sessionStorage: every knob a finite number in its range (the layer count
- * an integer), or null and the package's numbers come back.
+ * an integer; the tone over the blur also `null`, the package's), or null and the package's numbers
+ * come back.
  */
 export function parseBackdropTuning(text: string | null): BackdropTuning | null {
   if (!text) return null;
@@ -152,6 +179,7 @@ export function parseBackdropTuning(text: string | null): BackdropTuning | null 
   const source = value as Record<string, unknown>;
   const valid = backdropKnobs.every(knob => {
     const entry = source[knob.key];
+    if (entry === null) return backdropBaseline[knob.key] === null;
     return typeof entry === 'number' && Number.isFinite(entry) && entry >= knob.min && entry <= knob.max
       && (knob.key !== 'layers' || Number.isInteger(entry));
   });

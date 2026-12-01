@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createNotificationCenter } from '@cloudlet/toast/center';
 import type { NotificationCenterOptions, NotificationCenterStorage, NotificationCenterStoredEntry } from '@cloudlet/toast/center';
 import type { Diagnostic } from '../../packages/toast/src/contracts/events.js';
-import { harness } from '../support/controller-harness.js';
+import { disposeHarnesses, harness } from '../support/controller-harness.js';
 import { createDeferred, type Deferred } from '../support/deferred.js';
 
 const NOW = 1_000_000;
@@ -68,6 +68,7 @@ beforeEach(() => {
   process.on('unhandledRejection', unhandled);
 });
 afterEach(async () => {
+  disposeHarnesses();
   // A rejection nobody handled is reported after the microtasks that could have handled it.
   await flush();
   process.off('unhandledRejection', unhandled);
@@ -112,7 +113,7 @@ describe('a storage whose getItem answers with a promise', () => {
     expect(s.sent()).toEqual([['same', 'stored', 'early']]);
   });
 
-  it('drops what it reads and removes the key when the center is cleared while reading', async () => {
+  it('drops what it reads and stores it as removed when the center is cleared while reading', async () => {
     const s = manualStorage();
     const t = connected({ key: KEY, storage: s.storage });
     await flush();
@@ -122,7 +123,11 @@ describe('a storage whose getItem answers with a promise', () => {
     s.reads[0]!.resolve(document([{ id: 'stored' }]));
     await flush();
     expect(t.ids()).toEqual([]);
-    expect(s.calls.slice(1)).toEqual([['removeItem', KEY]]);
+    // No text is left, only what other tabs need to remove the same entries: the one read and the one cleared.
+    expect(s.calls.slice(1)).toEqual([['setItem', KEY, expect.any(String)]]);
+    const written = JSON.parse(s.calls[1]![2]!) as { entries: unknown[]; removed: { uid: string; time: number }[] };
+    expect(written.entries).toEqual([]);
+    expect(written.removed).toEqual([{ uid: 'id:stored', time: NOW }, { uid: expect.any(String), time: NOW - 2 }]);
   });
 
   it('keeps and writes what came after a clear while reading', async () => {
@@ -160,7 +165,7 @@ describe('a storage whose getItem answers with a promise', () => {
     expect(t.diagnostics).toEqual([]);
   });
 
-  it('reports a rejected getItem once, goes on empty, writes nothing until a change, and then writes', async () => {
+  it('reports a rejected getItem once, goes on empty and never writes over what it could not read', async () => {
     const s = manualStorage();
     const failure = new Error('Offline');
     const t = connected({ key: KEY, storage: s.storage });
@@ -172,11 +177,28 @@ describe('a storage whose getItem answers with a promise', () => {
     expect(s.sent()).toEqual([]);
     t.center.add({ id: 'a', title: 'A', time: NOW });
     await flush();
-    expect(s.sent()).toEqual([['a']]);
-    // The same flag as a failed write: a write that fails before one succeeds reports nothing more.
-    s.writes[0]!.reject(new Error('Still offline'));
+    t.center.open();
     await flush();
+    t.center.clear();
+    await flush();
+    // The center goes on in memory; the storage keeps what it held.
+    expect(s.sent()).toEqual([]);
+    expect(s.calls).toEqual([['getItem', KEY]]);
     expect(t.reports()).toEqual(['callback-error:center.storage']);
+  });
+
+  it('removes the key for a clear() that came before a reading that then failed', async () => {
+    const s = manualStorage();
+    const t = connected({ key: KEY, storage: s.storage });
+    await flush();
+    t.center.clear();
+    s.reads[0]!.reject(new Error('Offline'));
+    await flush();
+    expect(s.sent()).toEqual([null]);
+    s.writes[0]!.resolve();
+    t.center.add({ id: 'a', title: 'A', time: NOW });
+    await flush();
+    expect(s.sent()).toEqual([null, ['a']]);
   });
 
   it('still brings entries back from a storage that answers at once, in the microtask after the call', async () => {
@@ -190,13 +212,19 @@ describe('a storage whose getItem answers with a promise', () => {
     expect(storage.setItem).not.toHaveBeenCalled();
   });
 
-  it('takes a storage that throws in getItem as holding nothing: a page where nothing happens writes nothing', async () => {
+  it('leaves a storage that throws in getItem as it is: no change of the center writes to it', async () => {
     const storage: NotificationCenterStorage = { getItem: () => { throw new Error('Blocked'); }, setItem: vi.fn(), removeItem: vi.fn() };
     const t = connected({ key: KEY, storage });
     await flush();
     expect(t.reports()).toEqual(['callback-error:center.storage']);
+    t.center.add({ id: 'a', title: 'A', time: NOW });
+    await flush();
+    t.center.clear();
+    await flush();
+    expect(t.ids()).toEqual([]);
     expect(storage.setItem).not.toHaveBeenCalled();
     expect(storage.removeItem).not.toHaveBeenCalled();
+    expect(t.reports()).toEqual(['callback-error:center.storage']);
   });
 });
 
@@ -229,7 +257,7 @@ describe('writes that answer with a promise', () => {
     expect(JSON.parse(s.values.get(KEY)!).entries.map((entry: { id: string }) => entry.id)).toEqual(['c', 'b', 'a']);
   });
 
-  it('sends nothing after the write in flight when the center came back to what it carries', async () => {
+  it('sends the removal after the write in flight when the center came back to the entries it carries', async () => {
     const { s, t } = await ready();
     t.center.add({ id: 'a', title: 'A', time: NOW - 2 });
     await flush();
@@ -240,10 +268,12 @@ describe('writes that answer with a promise', () => {
     await flush();
     s.writes[0]!.resolve();
     await flush();
-    expect(s.sent()).toEqual([['a']]);
+    // The entries are the same; the document now also tells other tabs that B was removed.
+    expect(s.sent()).toEqual([['a'], ['a']]);
+    expect(JSON.parse(s.calls.at(-1)![2]!).removed).toEqual([{ uid: expect.any(String), time: NOW - 1 }]);
   });
 
-  it('removes the key in the same line as the writes', async () => {
+  it('writes the emptied center in the same line as the writes', async () => {
     const { s, t } = await ready();
     t.center.add({ id: 'a', title: 'A', time: NOW });
     await flush();
@@ -252,10 +282,10 @@ describe('writes that answer with a promise', () => {
     expect(s.calls.slice(1)).toEqual([['setItem', KEY, expect.any(String)]]);
     s.writes[0]!.resolve();
     await flush();
-    expect(s.calls.slice(1).map(([method]) => method)).toEqual(['setItem', 'removeItem']);
+    expect(s.sent()).toEqual([['a'], []]);
     s.writes[1]!.resolve();
     await flush();
-    expect(s.values.has(KEY)).toBe(false);
+    expect(JSON.parse(s.values.get(KEY)!)).toEqual({ version: 1, entries: [], removed: [{ uid: expect.any(String), time: NOW }] });
   });
 
   it('reports a rejected write once until one succeeds, and sends the newest text after a rejection', async () => {
@@ -278,7 +308,7 @@ describe('writes that answer with a promise', () => {
     await flush();
     t.center.clear();
     await flush();
-    expect(s.sent()).toEqual([['a'], ['b', 'a'], ['c', 'b', 'a'], null]);
+    expect(s.sent()).toEqual([['a'], ['b', 'a'], ['c', 'b', 'a'], []]);
     s.writes[3]!.reject(new Error('Blocked'));
     await flush();
     expect(t.reports()).toEqual(['callback-error:center.storage', 'callback-error:center.storage']);

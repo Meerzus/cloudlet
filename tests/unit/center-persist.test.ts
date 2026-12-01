@@ -6,7 +6,7 @@ import type { Diagnostic } from '../../packages/toast/src/contracts/events.js';
 import type { FormAction, NotificationSpec } from '../../packages/toast/src/contracts/notifications.js';
 import { getCenterPort } from '../../packages/toast/src/core/center.js';
 import { createDeferred } from '../support/deferred.js';
-import { acknowledge, admit, attach, harness } from '../support/controller-harness.js';
+import { acknowledge, admit, attach, disposeHarnesses, harness } from '../support/controller-harness.js';
 
 const NOW = 1_000_000;
 const KEY = 'acme:notifications';
@@ -53,6 +53,7 @@ beforeEach(() => {
   localStorage.clear();
 });
 afterEach(() => {
+  disposeHarnesses();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -95,17 +96,19 @@ describe('what a center writes', () => {
     expect(s.calls.map(([method, key]) => [method, key])).toEqual([['getItem', KEY], ['setItem', KEY]]);
     expect(s.stored()).toEqual({ version: 1, entries: [
       { id: 'form', time: NOW - 10_000, kind: 'info', priority: 'normal', title: 'Reply', rich: false,
-        action: { kind: 'form', label: 'Send' }, data: null, unseen: true },
+        action: { kind: 'form', label: 'Send' }, data: null, unseen: true, uid: expect.any(String) },
       { id: 'command', time: NOW - 30_000, kind: 'info', priority: 'normal', title: 'Deploy', description: 'Bold text', rich: true,
-        action: { kind: 'command', label: 'Undo' }, data: null, unseen: true },
+        action: { kind: 'command', label: 'Undo' }, data: null, unseen: true, uid: expect.any(String) },
       { id: 'backend-1', time: NOW - 60_000, kind: 'success', priority: 'high', title: 'Invoice paid', description: 'More', rich: false,
         group: 'billing', action: { kind: 'link', label: 'Open', href: '/invoices/1', target: '_blank', rel: 'noopener' },
-        data: { invoice: 'INV-1', lines: [1, 2] }, unseen: true },
+        data: { invoice: 'INV-1', lines: [1, 2] }, unseen: true, uid: expect.any(String) },
       { id: 'plain', time: NOW - 90_000, kind: 'info', priority: 'normal', title: 'Plain', rich: false,
-        action: { kind: 'link', label: 'Docs', href: 'https://example.com' }, data: null, unseen: true },
+        action: { kind: 'link', label: 'Docs', href: 'https://example.com' }, data: null, unseen: true, uid: expect.any(String) },
     ] });
     // The fields come in one order, so the same entries always write the same text.
-    expect(Object.keys(s.stored()!.entries[2]!)).toEqual(['id', 'time', 'kind', 'priority', 'title', 'description', 'rich', 'group', 'action', 'data', 'unseen']);
+    expect(Object.keys(s.stored()!.entries[2]!)).toEqual(['id', 'time', 'kind', 'priority', 'title', 'description', 'rich', 'group', 'action', 'data', 'unseen', 'uid']);
+    // Each entry has an identifier of its own, which no other notification in any tab has.
+    expect(new Set(s.stored()!.entries.map((entry) => entry.uid)).size).toBe(4);
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -138,7 +141,8 @@ describe('what a center writes', () => {
     work.resolve(3);
     await flush();
     expect(s.stored()!.entries).toEqual([
-      { id: 'upload', time: NOW, kind: 'success', priority: 'normal', title: 'Uploaded', description: 'Three files', rich: false, data: null, unseen: true },
+      { id: 'upload', time: NOW, kind: 'success', priority: 'normal', title: 'Uploaded', description: 'Three files', rich: false, data: null, unseen: true,
+        uid: expect.any(String) },
       expect.objectContaining({ id: 'done' }),
     ]);
   });
@@ -183,22 +187,31 @@ describe('what a center writes', () => {
     expect(s.calls.filter(([method]) => method === 'getItem')).toHaveLength(1);
   });
 
-  it('removes the key when the center empties, or writes an empty list to a storage without removeItem', async () => {
+  it('keeps no text once the center is cleared, only what other tabs need to remove the same entries', async () => {
     const s = spyStorage();
     const t = connected({ key: KEY, storage: s.storage });
     t.center.add({ id: 'a', title: 'A', time: NOW });
     await flush();
-    expect(s.values.has(KEY)).toBe(true);
+    const uid = s.stored()!.entries[0]!.uid;
     t.center.clear();
+    await flush();
+    expect(s.calls.at(-1)).toEqual(['setItem', KEY, expect.any(String)]);
+    expect(s.stored()).toEqual({ version: 1, entries: [], removed: [{ uid, time: NOW }] });
+    expect(s.values.get(KEY)).not.toContain('"A"');
+  });
+
+  it('removes the key when it has nothing to keep, or writes an empty list to a storage without removeItem', async () => {
+    const stale = '{"version":1,"entries":[{"id":"stale"}]}';
+    const s = spyStorage();
+    s.values.set(KEY, stale);
+    connected({ key: KEY, storage: s.storage });
     await flush();
     expect(s.calls.at(-1)).toEqual(['removeItem', KEY]);
     expect(s.values.has(KEY)).toBe(false);
 
     const bare = spyStorage({ remove: false });
-    const u = connected({ key: KEY, storage: bare.storage });
-    u.center.add({ id: 'a', title: 'A', time: NOW });
-    await flush();
-    u.center.clear();
+    bare.values.set(KEY, stale);
+    connected({ key: KEY, storage: bare.storage });
     await flush();
     expect(bare.values.get(KEY)).toBe('{"version":1,"entries":[]}');
   });
@@ -221,11 +234,11 @@ describe('what a center writes', () => {
     t.center.add({ id: 'a', title: 'A', time: NOW, data: ['x'] });
     await flush();
     expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ version: 1, entries: [
-      { id: 'a', time: NOW, kind: 'info', priority: 'normal', title: 'A', rich: false, data: ['x'], unseen: true },
+      { id: 'a', time: NOW, kind: 'info', priority: 'normal', title: 'A', rich: false, data: ['x'], unseen: true, uid: expect.any(String) },
     ] });
     t.center.clear();
     await flush();
-    expect(localStorage.getItem(KEY)).toBeNull();
+    expect(JSON.parse(localStorage.getItem(KEY)!)).toEqual({ version: 1, entries: [], removed: [{ uid: expect.any(String), time: NOW }] });
   });
 
   it('uses the storage it is given instead of localStorage', async () => {

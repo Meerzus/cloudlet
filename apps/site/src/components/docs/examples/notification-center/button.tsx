@@ -29,7 +29,7 @@ function Inbox({ center }: { center: Center }) {
 export function OwnButton({ theme }: { theme: "light" | "dark" }) {
   const [center, setCenter] = useState<Center | null>(null);
   useEffect(() => {
-    // A center answers to one button, so this inbox has a controller and a center of its own.
+    // Not another button of the page center: this inbox has a controller and a center of its own.
     const controller = createCloudlet();
     setCenter(createNotificationCenter(controller));
     return () => controller.dispose();

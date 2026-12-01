@@ -100,25 +100,32 @@ export function createDelayedStorage(backing: Pick<Storage, 'getItem' | 'setItem
 export interface StoredSummary {
   /** Entries in a stored document; null when nothing is stored or the text is not a document. */
   readonly entries: number | null;
+  /** Entries the document remembers as removed, for the other tabs; 0 without any. */
+  readonly removed: number;
   /** UTF-8 bytes of the text; 0 when nothing is stored. */
   readonly bytes: number;
   readonly text: string | null;
 }
 
 export function summarizeStored(text: string | null): StoredSummary {
-  if (text === null) return { entries: null, bytes: 0, text };
+  if (text === null) return { entries: null, removed: 0, bytes: 0, text };
   let entries: number | null = null;
+  let removed = 0;
   try {
     const document = JSON.parse(text) as unknown;
     if (document && typeof document === 'object' && Array.isArray((document as { entries?: unknown }).entries)) {
       entries = (document as { entries: unknown[] }).entries.length;
+      const gone = (document as { removed?: unknown }).removed;
+      removed = Array.isArray(gone) ? gone.length : 0;
     }
   } catch { /* Not a document: shown as unreadable. */ }
-  return { entries, bytes: new TextEncoder().encode(text).length, text };
+  return { entries, removed, bytes: new TextEncoder().encode(text).length, text };
 }
 
 export function describeStored(summary: StoredSummary) {
   if (summary.text === null) return 'nothing';
   const size = `${summary.bytes} bytes`;
-  return summary.entries === null ? `unreadable, ${size}` : `${summary.entries} ${summary.entries === 1 ? 'entry' : 'entries'}, ${size}`;
+  if (summary.entries === null) return `unreadable, ${size}`;
+  const removed = summary.removed ? `, ${summary.removed} removed` : '';
+  return `${summary.entries} ${summary.entries === 1 ? 'entry' : 'entries'}${removed}, ${size}`;
 }

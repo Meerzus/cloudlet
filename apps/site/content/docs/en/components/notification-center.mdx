@@ -146,7 +146,7 @@ export function Bell({ center }: { center: Center | null }) {
 }
 ```
 
-Focus returns to the hook's button when the center closes, and a press on it toggles the center rather than counting as a press outside the panel.
+A center takes as many buttons as you spread `triggerProps` on, a bell in the header and another in a menu. A press on any of them toggles the center rather than counting as a press outside the panel, and when the center closes, focus returns to the button that opened it.
 
 ### What goes to the center
 
@@ -254,8 +254,8 @@ export function connectCenter(controller: ReactCloudletController, userId: strin
 - **What is stored** ([`NotificationCenterStoredEntry`](#notificationcenterstoredentry)). The id, time, kind, priority, title, the text of the description (of rich content, its announcement), the `group`, a link in full, the label of a button or a form, `data` and the new mark. Icons, rich content, functions, a form's fields and the values typed into them are never stored, and neither is a notification whose operation is still running.
 - **`revive`** runs once for each entry coming back and returns what storage could not keep ([`NotificationCenterRevived`](#notificationcenterrevived)): `description`, `icon` or `action`. Return `undefined` to take the entry as stored (a link still works; a button or a form is gone, rich content shows its announcement as text) or `null` to drop it. An entry that came back without its button is stored again that way, so recognise entries by `data`, as above, not by their action.
 - **Your own storage.** [`storage`](#notificationcenterstorage) takes anything with `getItem` and `setItem` (and `removeItem`): `sessionStorage` keeps the entries for the tab only. Each method may return a promise, for a storage over IndexedDB or your server: the center brings its entries back when `getItem` fulfils and writes one value at a time, the latest last. A promise that never settles holds back every write after it.
-- **Privacy.** The text of stored notifications stays in the browser, where the next person on a shared computer can read it. Keep secrets out of them, use a key per user, and call `center.clear()` when the person signs out: an empty center removes its key. Disposing the controller alone leaves the stored entries in place.
-- **Tabs.** Every open tab writes its own entries under the same key, and the last tab to write wins; tabs do not sync.
+- **Privacy.** The text of stored notifications stays in the browser, where the next person on a shared computer can read it. Keep secrets out of them, use a key per user, and call `center.clear()` when the person signs out: the cleared center keeps no text, only random identifiers that tell other tabs what to remove. Disposing the controller alone leaves the stored entries in place.
+- **Tabs.** Open tabs of one origin with the same key keep one center. A notification that reaches the center in one tab appears in the others quietly — no toast, counted on the bell, through `revive`. Clearing one entry, a group or everything clears it in every tab, and opening the center in one tab marks its entries seen in all of them; an entry that arrives into an open center of a hidden tab stays unseen there until it is opened again. Whether the center is open, which groups are expanded and operations in progress stay with each tab, and a later change to an entry's text (`update`) is stored but not shown in the other tabs. A tab hears the others through the `storage` event of `localStorage` and a `BroadcastChannel`, so your own storage syncs too where the browser has `BroadcastChannel`; `sessionStorage` belongs to one tab and has nothing to sync.
 - **Server notifications.** With a stable `id`, a stored entry and the same notification from `center.add` are one: whichever reaches the center first stays, and the other is left out (`add` answers `id-conflict`).
 
 Failed reads and writes, and stored text the center cannot read, come as diagnostics from `center.storage` and `center.persist`; the center goes on in memory.
@@ -300,11 +300,11 @@ The panel is a Cloudlet host, `.cloudlet-host.cloudlet-center` in a portal in `<
 
 - `--cloudlet-center-width` (`392px`): the column's width, within the viewport;
 - `--cloudlet-center-tint` (`70%`): how much of `--cloudlet-background` the tone of `tint` has under the column;
-- `--cloudlet-center-blur-tint` (`65%`): the same for the tone over the blur;
-- `--cloudlet-center-blur` (`24px`): the strongest blur radius, at the edge;
-- `--cloudlet-center-backdrop-reach` (`220px`): how far the band reaches past the column.
+- `--cloudlet-center-blur-tint` (`38%` in the light theme, `58%` in the dark one): the same for the tone over the blur;
+- `--cloudlet-center-blur` (`16px`): the strongest blur radius, at the edge;
+- `--cloudlet-center-backdrop-reach` (`160px`): how far the band reaches past the column.
 
-The tones keep the header and the lines on the backdrop readable over a busy page; lowering them makes that contrast yours. `classNames` adds your classes per part (`center`, `header`, `card`, `group`, `clear-all` and [the rest](#notificationcenterpart)) next to the own `cloudlet-*` classes. `theme` takes `system`, `light` or `dark`: pass your app's resolved theme, as to the Toaster; the root keeps it in `data-theme` and the active one in `data-resolved-theme`. `dir` follows the document's `dir` unless you give one. `side` is physical: the panel stays at the right edge in right-to-left pages too, until you pass `side="left"`.
+The tones keep the header and the lines on the backdrop readable over a busy page; lowering them makes that contrast yours. The tone over the blur has a value per theme, so set it as you set dark colors ([Overriding tokens](/docs/components/toaster/styling#overriding-tokens)): on `.cloudlet-host[data-theme]` for both themes, since `.cloudlet-host` alone changes only the light one. `classNames` adds your classes per part (`center`, `header`, `card`, `group`, `clear-all` and [the rest](#notificationcenterpart)) next to the own `cloudlet-*` classes. `theme` takes `system`, `light` or `dark`: pass your app's resolved theme, as to the Toaster; the root keeps it in `data-theme` and the active one in `data-resolved-theme`. `dir` follows the document's `dir` unless you give one. `side` is physical: the panel stays at the right edge in right-to-left pages too, until you pass `side="left"`.
 
 The registry item's `notification-center.css` maps your shadcn tokens (`--popover`, `--popover-foreground`, `--muted-foreground`, `--border`, `--ring`, `--accent`, `--font-sans`) onto the panel's. The bell takes a `className`, and `--notification-center-button-radius`, `--notification-center-badge` and `--notification-center-badge-foreground` on it change its corners and its badge.
 
@@ -344,7 +344,7 @@ Open the center while the question is in the Toaster: it moves there with what y
 
 ### A button of your own
 
-`useNotificationCenter` gives your button the count and the props that open the center. A center answers to one button, where the focus returns when it closes, and on this page that is the Preview's bell, so this inbox owns a controller and a center of its own. Before the center exists the button is the disabled twin of [Your own button](#your-own-button) in Usage.
+`useNotificationCenter` gives your button the count and the props that open the center. A center takes several buttons, and the focus returns to the one that opened it when it closes. This inbox is not another button of the page's center: it owns a controller and a center of its own, so what you send to it stays out of the Preview's bell. Before the center exists the button is the disabled twin of [Your own button](#your-own-button) in Usage.
 
 <Example name="notification-center/button" />
 
@@ -497,16 +497,16 @@ Entries that share a group key, or one entry that stands alone. The same object 
 - A notification already shown or added with the same `id` wins, and the stored one is left out; an `id` the controller generated comes back as it was, or under a new one when a live notification has it.
 - Of more stored entries than the center keeps, the newest 100 come back.
 - Text that is not a stored document leaves the center empty with one `invalid-input` diagnostic from `center.persist`; invalid entries are left out with one such diagnostic for all of them.
-- A `getItem` that throws or rejects brings nothing back, with a `callback-error` from `center.storage`; the center then writes from its first change.
-- `clear()` before the entries are back drops them and removes the key. After the controller's `dispose()`, nothing comes back and nothing is written.
+- A `getItem` that throws or rejects brings nothing back, with a `callback-error` from `center.storage`; the center then goes on in memory until the page is loaded again, writes nothing and no longer reads what other tabs write, so the entries it could not read stay stored. Only a `clear()` that came before the reading ended still removes the key. A later reading, after another tab wrote, that fails does the same.
+- `clear()` before the entries are back drops them and stores them as removed, so other tabs remove them too. After the controller's `dispose()`, nothing comes back and nothing is written.
 
-**Writing.** After every change of its entries the center writes them under `key` as `{"version":1,"entries":[…]}`, newest first: once per microtask, and only when the text would differ. Nothing is written before the stored entries are back; then once, if what the center holds differs from what it read.
+**Writing.** After every change of its entries the center writes them under `key` as `{"version":1,"entries":[…],"removed":[…]}`: the entries newest first (at most 100), each with a random `uid` of its own, and the entries removed lately as `{ uid, time }` (at most 200), which tell other tabs what to remove. It writes once per microtask, and only when the text would differ; tabs that hold the same entries write the same text, so they stop once they agree. Nothing is written before the stored entries are back; then once, if what the center holds differs from what it read.
 
-- An empty center removes the key, so `clear()` leaves nothing behind; disposing the controller leaves the last written entries in place.
-- A notification whose operation is still running, or of the kind `loading`, is not stored; a settled one is stored as it ended. Values typed into a form are never stored.
+- A cleared center keeps the key with no entries and its removals, which carry no text; disposing the controller leaves the last written entries in place. A center with nothing to keep, not even a removal, removes the key.
+- A notification whose operation is still running, or of the kind `loading`, is not stored; a settled one is stored as it ended, and stays stored that way while a retry runs. Values typed into a form are never stored.
 - An entry that came back without its command, form or rich content is written again that way: without that `action` and with `rich: false`, but with its `data`, so a later `revive` can still recognise it.
 - A failed write (the quota, a blocked storage, a rejected promise) reports one `callback-error` from `center.storage` until a write succeeds again.
-- Every open tab writes its own entries under the same key, and the last to write wins. An older version of the package does not read a newer format.
+- After another tab wrote, the center reads `key` again and takes in what changed: new entries arrive with the system as the source of their `admitted` event, removed ones close with the reason `clear` and the system as the source, and seen ones are seen. What it holds that the stored text lacks it writes back, so two tabs writing at the same moment lose nothing. One notification with the same app `id` in two tabs is one entry. An entry `revive` drops with `null` is removed in every tab. An older version of the package does not read a newer format.
 
 ### NotificationCenterStorage
 
@@ -522,7 +522,7 @@ Each method may return a promise, as a storage over IndexedDB or your server doe
 
 ### NotificationCenterStoredEntry
 
-One entry as the center stores it, and as `revive` receives it: data only.
+One entry as the center stores it, and as `revive` receives it: data only. The stored text also gives each entry a `uid` for other tabs; `revive` does not receive it.
 
 | Field | Type | Description |
 | --- | --- | --- |
@@ -579,11 +579,11 @@ What `revive` gives back, laid over the stored content. A form comes back with i
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `ref` | `(element: HTMLElement \| null) => void` | Remembers the button: focus returns to it when the center closes, and a press on it is not a press outside the panel. A center answers to one button, the last whose `ref` attached. |
+| `ref` | `(element: HTMLElement \| null) => void` | Makes the element a button of the center: a press on it is not a press outside the panel, and focus returns to it when it opened the center. A center takes several buttons, from several hooks or from one hook's props spread on each; a button is the center's until its `ref` lets it go or it leaves the document. |
 | `aria-expanded` | `boolean` | The center is open. |
 | `aria-controls` | `string \| undefined` | The panel's id while it is open. |
 | `aria-haspopup` | `'dialog'` | The panel is a dialog. |
-| `onClick` | `() => void` | Opens or closes the center. |
+| `onClick` | `() => void` | Opens or closes the center. The button it opened the center from is the one focus returns to. |
 
 ### NotificationCenterLabels
 
@@ -645,13 +645,13 @@ The parts `classNames` takes. The card's own parts are the Toaster's ([`Cloudlet
 | `timeScale` | `number` | `1` | Slows every transition: `0.5` is twice as slow. A value that is not finite and positive falls back to `1`. |
 | `overrides` | `NotificationCenterMotionOverrides` | — | Replaces motion constants live, for transitions that start after the change. A field that is not a finite number in range (stiffness and mass above 0, the rest 0 or more) keeps its default. |
 
-`NotificationCenterMotionConstants` names the constants: the drawer's `open` and `close` springs, `travel` and `lag` of the cards that trail it, `enter`, `exit` and `reflow` of the list, `swap` and `swapBlur` of the time and its clear button, `reduced` for reduced motion, and `stack` for folding and expanding groups. `NotificationCenterMotionOverrides` takes any part of them, nested springs included, plus `backdrop` with `NotificationCenterBackdropConstants`: `layers`, the number of blur layers under the tone (an integer from 1 to 8; 5 by default, and 1 in Apple engines without an override), and `scrollTint`, which shows the tone alone while the page scrolls under the open center (`false` by default).
+`NotificationCenterMotionConstants` names the constants: the drawer's `open` and `close` springs, `travel` and `lag` of the cards that trail it, `enter`, `exit` and `reflow` of the list, `swap` and `swapBlur` of the time and its clear button, `reduced` for reduced motion, and `stack` for folding and expanding groups. `NotificationCenterMotionOverrides` takes any part of them, nested springs included, plus `backdrop` with `NotificationCenterBackdropConstants`: `layers`, the number of blur layers under the tone (an integer from 1 to 8; 4 by default, and 1 in Apple engines without an override), and `scrollTint`, which shows the tone alone while the page scrolls under the open center (`false` by default).
 
 ### Keyboard and screen readers
 
 The panel is a non-modal `role="dialog"` named by its heading. Opening moves focus to the heading, unless an agent opened it; the focus on a named dialog announces it. Tab goes through Clear all and the close button, then the cards: each with its actions, its form and its clear button, which shows in place of the time while focus is in the card. A folded stack is a group named "Deploys, 3 notifications" with two stops, its clear button and the button under it that expands it; an expanded group offers the name button, Show less and Clear, then its cards.
 
-Escape closes the center while focus is in the panel, a form field of a card included, on the hook's button or on the page's body; Escape in a field of your page is left alone. A primary press outside the panel and the button closes it and still reaches your page. On closing, focus returns to the hook's button, or else to what had it before the center opened; focus elsewhere on the page stays where it is. A card that leaves with focus in it hands focus to the first control of the next item, or to the heading.
+Escape closes the center while focus is in the panel, a form field of a card included, on one of the center's buttons or on the page's body; Escape in a field of your page is left alone. A primary press outside the panel and the center's buttons closes it and still reaches your page. On closing, focus returns to the button that opened the center, or else to what had it before the center opened, or else to the center's first button on the page; focus elsewhere on the page stays where it is. A card that leaves with focus in it hands focus to the first control of the next item, or to the heading.
 
 A notification that arrives while the center is open is spoken in the panel's own polite live region, with the Toaster's default text, a moment after it shows; several are spoken together, and `announcementPriority: 'off'` stays silent. The entries already there when the center opens are not read out. The first press on a two-step clear button arms it and its text, "Clear 3", is spoken as a status; the second press within 3 seconds clears, silently, and focus moves to the next item, or to the heading after Clear all. With a pointer, a swipe toward the panel's edge closes it and a swipe of a card away from the edge clears the card; under reduced motion swipes are off and the buttons do everything.
 

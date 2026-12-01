@@ -5,7 +5,7 @@ import type { NotificationCenterOptions, NotificationCenterStorage, Notification
 import type { ChangeSource, Diagnostic } from '../../packages/toast/src/contracts/events.js';
 import type { NotificationSpec } from '../../packages/toast/src/contracts/notifications.js';
 import { getCenterPort } from '../../packages/toast/src/core/center.js';
-import { acknowledge, admit, attach, harness } from '../support/controller-harness.js';
+import { acknowledge, admit, attach, disposeHarnesses, harness } from '../support/controller-harness.js';
 
 const NOW = 1_000_000;
 const KEY = 'acme:notifications';
@@ -64,6 +64,7 @@ beforeEach(() => {
   localStorage.clear();
 });
 afterEach(() => {
+  disposeHarnesses();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -136,8 +137,11 @@ describe('bringing stored entries back', () => {
     // Of the same time, the unseen stored entry arrived last, the seen ones below everything.
     expect(t.ids()).toEqual(['unseen-tie', live.id, 'seen-tie', 'seen-old']);
     expect(t.center.getSnapshot().unseen).toBe(2);
-    expect(s.stored()!.entries.map((entry) => [entry.id, entry.unseen]))
-      .toEqual([['unseen-tie', true], [live.id, true], ['seen-tie', false], ['seen-old', false]]);
+    // The stored text orders entries of the same time by their identifier, the same in every tab.
+    const stored = s.stored()!.entries;
+    expect(stored.map((entry) => entry.time)).toEqual([NOW - 10, NOW - 10, NOW - 10, NOW - 50]);
+    expect(new Map(stored.map((entry) => [entry.id, entry.unseen])))
+      .toEqual(new Map([['unseen-tie', true], [live.id, true], ['seen-tie', false], ['seen-old', false]]));
   });
 
   it('counts entries that come back while the center is open as seen', async () => {
@@ -398,9 +402,10 @@ describe('a stored value that is not valid', () => {
     expect(t.diagnostics).toEqual([{ code: 'invalid-input', source: 'center.persist', message: '6 stored notifications skipped' }]);
   });
 
-  it('reports a storage whose getItem throws once and goes on empty', async () => {
+  it('reports a storage whose getItem throws once, goes on empty and leaves what is stored', async () => {
     const failure = new Error('Blocked');
     const s = spyStorage();
+    s.put([{ id: 'stored', time: NOW - 100 }]);
     s.storage.getItem = vi.fn(() => { throw failure; });
     const t = connected({ key: KEY, storage: s.storage });
     await flush();
@@ -408,7 +413,8 @@ describe('a stored value that is not valid', () => {
     expect(t.diagnostics).toMatchObject([{ code: 'callback-error', source: 'center.storage', error: failure }]);
     t.center.add({ id: 'a', title: 'A', time: NOW });
     await flush();
-    expect(s.stored()!.entries).toHaveLength(1);
+    expect(t.ids()).toEqual(['a']);
+    expect(s.stored()!.entries.map((entry) => entry.id)).toEqual(['stored']);
   });
 });
 
@@ -425,15 +431,15 @@ describe('writing around the reading', () => {
     expect(s.stored()!.entries.map((entry) => entry.id)).toEqual([expect.any(String), 'early', 'stored']);
   });
 
-  it('drops what is stored and removes the key when the center is cleared before the reading', async () => {
+  it('drops what is stored and keeps it only as removed when the center is cleared before the reading', async () => {
     const s = spyStorage();
     s.put([{ id: 'stored', time: NOW - 100 }]);
     const t = connected({ key: KEY, storage: s.storage });
     t.center.clear();
     await flush();
     expect(t.ids()).toEqual([]);
-    expect(s.calls).toEqual([['removeItem', KEY]]);
-    expect(s.values.has(KEY)).toBe(false);
+    expect(s.calls.map(([method]) => method)).toEqual(['getItem', 'setItem']);
+    expect(s.stored()).toEqual({ version: 1, entries: [], removed: [{ uid: 'id:stored', time: NOW - 100 }] });
   });
 
   it('keeps what came after a clear before the reading', async () => {
@@ -456,7 +462,7 @@ describe('writing around the reading', () => {
     center = t.center as never;
     await flush();
     expect(t.ids()).toEqual([]);
-    expect(s.values.has(KEY)).toBe(false);
+    expect(s.stored()).toEqual({ version: 1, entries: [], removed: [{ uid: 'id:a', time: NOW }, { uid: 'id:b', time: NOW - 1 }] });
   });
 
   it('brings back and writes nothing after the controller is disposed', async () => {

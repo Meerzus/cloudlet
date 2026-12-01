@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { ReactNode } from 'react';
-import { activePreset, activeStackPreset, benchStack, benchTuning, centerOverrides, centerPresets, centerSummary, closeSpring, parseTuning, stackPresets } from './center-motion.js';
+import { activePreset, activeStackPreset, baselineTuning, centerOverrides, centerPresets, centerSummary, closeSpring, parseTuning, stackPresets } from './center-motion.js';
 import type { CenterTuning, SpringKnob, StackTuning } from './center-motion.js';
 
 const STORAGE_KEY = 'cloudlet-lab-center-motion';
@@ -13,8 +13,8 @@ export function useCenterTuning() {
       const stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY) ?? 'null') as { tuning?: unknown; timeScale?: unknown } | null;
       const tuning = parseTuning(stored?.tuning ? JSON.stringify(stored.tuning) : null);
       const timeScale = centerTimeScales.find(value => value === stored?.timeScale) ?? 1;
-      return { tuning: tuning ?? benchTuning, timeScale };
-    } catch { return { tuning: benchTuning, timeScale: 1 }; }
+      return { tuning: tuning ?? baselineTuning, timeScale };
+    } catch { return { tuning: baselineTuning, timeScale: 1 }; }
   });
   useEffect(() => {
     try { sessionStorage.setItem(STORAGE_KEY, JSON.stringify(state)); } catch { /* Storage is a convenience only. */ }
@@ -54,7 +54,7 @@ export function CenterMotionPanel({ tuning, timeScale, onChange }: {
     </div>
     <div className="center-motion-grid">
       <Group title="Drawer · open" note="The position spring opening">
-        <Spring value={tuning.open} base={benchTuning.open} onChange={open => set({ ...tuning, open })} />
+        <Spring value={tuning.open} base={baselineTuning.open} onChange={open => set({ ...tuning, open })} />
       </Group>
       <Group title="Drawer · close" note="Linked: opening's stiffness × factor, same mass and damping ratio">
         <label className="center-motion-check"><input type="checkbox" checked={tuning.close.linked}
@@ -64,45 +64,45 @@ export function CenterMotionPanel({ tuning, timeScale, onChange }: {
             : { ...tuning.close, ...derived, critical: tuning.open.critical, linked: false } })} />× open</label>
         {tuning.close.linked
           ? <>
-            <NumberField label="factor" unit="×" step={0.1} min={0.01} value={tuning.close.factor} base={benchTuning.close.factor}
+            <NumberField label="factor" unit="×" step={0.1} min={0.01} value={tuning.close.factor} base={baselineTuning.close.factor}
               onCommit={factor => set({ ...tuning, close: { ...tuning.close, factor } })} />
             <p className="center-motion-derived">→ {fixed(Math.round(derived.stiffness * 100) / 100)} / {fixed(Math.round(derived.damping * 100) / 100)} / mass {fixed(derived.mass)}</p>
           </>
-          : <Spring value={tuning.close} base={benchTuning.close} onChange={spring => set({ ...tuning, close: { ...tuning.close, ...spring } })} />}
+          : <Spring value={tuning.close} base={baselineTuning.close} onChange={spring => set({ ...tuning, close: { ...tuning.close, ...spring } })} />}
       </Group>
       <Group title="Trail" note="Each next card behind the previous one (to the eighth); where a closed card lies">
-        <NumberField label="trail" unit="%" step={1} min={0} value={Math.round(tuning.lag * 1e6) / 1e4} base={benchTuning.lag * 100}
+        <NumberField label="trail" unit="%" step={1} min={0} value={Math.round(tuning.lag * 1e6) / 1e4} base={baselineTuning.lag * 100}
           onCommit={value => set({ ...tuning, lag: value / 100 })} />
-        <NumberField label="travel past the column" unit="px" step={4} min={0} value={tuning.travel} base={benchTuning.travel}
+        <NumberField label="travel past the column" unit="px" step={4} min={0} value={tuning.travel} base={baselineTuning.travel}
           onCommit={travel => set({ ...tuning, travel })} />
       </Group>
       <Group title="Reflow" note="The other cards moving to their new places">
-        <Spring value={tuning.reflow} base={benchTuning.reflow} onChange={reflow => set({ ...tuning, reflow })} />
+        <Spring value={tuning.reflow} base={baselineTuning.reflow} onChange={reflow => set({ ...tuning, reflow })} />
       </Group>
       <Group title="Card enter" note="A card arriving in the open center (the Toaster's enter)">
-        <NumberField label="duration" unit="ms" step={10} min={0} value={tuning.enter.duration} base={benchTuning.enter.duration}
+        <NumberField label="duration" unit="ms" step={10} min={0} value={tuning.enter.duration} base={baselineTuning.enter.duration}
           onCommit={duration => set({ ...tuning, enter: { ...tuning.enter, duration } })} />
-        <NumberField label="bounce" unit="" step={0.05} min={0} value={tuning.enter.bounce} base={benchTuning.enter.bounce}
+        <NumberField label="bounce" unit="" step={0.05} min={0} value={tuning.enter.bounce} base={baselineTuning.enter.bounce}
           onCommit={bounce => set({ ...tuning, enter: { ...tuning.enter, bounce } })} />
-        <NumberField label="scale from" unit="" step={0.05} min={0} value={tuning.enter.scale} base={benchTuning.enter.scale}
+        <NumberField label="scale from" unit="" step={0.05} min={0} value={tuning.enter.scale} base={baselineTuning.enter.scale}
           onCommit={scale => set({ ...tuning, enter: { ...tuning.enter, scale } })} />
-        <NumberField label="opacity" unit="ms" step={10} min={0} value={tuning.enter.fade} base={benchTuning.enter.fade}
+        <NumberField label="opacity" unit="ms" step={10} min={0} value={tuning.enter.fade} base={baselineTuning.enter.fade}
           onCommit={fade => set({ ...tuning, enter: { ...tuning.enter, fade } })} />
       </Group>
       <Group title="Card exit" note="A card cleared with its button (a swiped one flies on the reflow spring)">
-        <NumberField label="duration" unit="ms" step={10} min={0} value={tuning.exit.duration} base={benchTuning.exit.duration}
+        <NumberField label="duration" unit="ms" step={10} min={0} value={tuning.exit.duration} base={baselineTuning.exit.duration}
           onCommit={duration => set({ ...tuning, exit: { ...tuning.exit, duration } })} />
-        <NumberField label="bounce" unit="" step={0.05} min={0} value={tuning.exit.bounce} base={benchTuning.exit.bounce}
+        <NumberField label="bounce" unit="" step={0.05} min={0} value={tuning.exit.bounce} base={baselineTuning.exit.bounce}
           onCommit={bounce => set({ ...tuning, exit: { ...tuning.exit, bounce } })} />
       </Group>
       <Group title="Time ↔ clear" note="The swap on hover and focus">
-        <NumberField label="duration" unit="ms" step={10} min={0} value={tuning.swap} base={benchTuning.swap}
+        <NumberField label="duration" unit="ms" step={10} min={0} value={tuning.swap} base={baselineTuning.swap}
           onCommit={swap => set({ ...tuning, swap })} />
-        <NumberField label="blur" unit="px" step={1} min={0} value={tuning.swapBlur} base={benchTuning.swapBlur}
+        <NumberField label="blur" unit="px" step={1} min={0} value={tuning.swapBlur} base={baselineTuning.swapBlur}
           onCommit={swapBlur => set({ ...tuning, swapBlur })} />
       </Group>
       <Group title="Reduced motion" note="Opacity only, opening, closing and the list">
-        <NumberField label="fade" unit="ms" step={10} min={0} value={tuning.reduced} base={benchTuning.reduced}
+        <NumberField label="fade" unit="ms" step={10} min={0} value={tuning.reduced} base={baselineTuning.reduced}
           onCommit={reduced => set({ ...tuning, reduced })} />
       </Group>
     </div>
@@ -114,25 +114,25 @@ export function CenterMotionPanel({ tuning, timeScale, onChange }: {
     </div>
     <div className="center-motion-grid center-motion-stack">
       <Group title="Stack · expand" note="Each card of the group from its place in the stack to its place in the list">
-        <Spring value={tuning.stack.expand} base={benchStack.expand} onChange={expand => setStack({ ...tuning.stack, expand })} />
+        <Spring value={tuning.stack.expand} base={baselineTuning.stack.expand} onChange={expand => setStack({ ...tuning.stack, expand })} />
       </Group>
       <Group title="Stack · collapse" note="Each card back from the list to the stack">
-        <Spring value={tuning.stack.collapse} base={benchStack.collapse} onChange={collapse => setStack({ ...tuning.stack, collapse })} />
+        <Spring value={tuning.stack.collapse} base={baselineTuning.stack.collapse} onChange={collapse => setStack({ ...tuning.stack, collapse })} />
       </Group>
       <Group title="Deck" note="Each edge under the top card, against the one above it">
-        <NumberField label="step down" unit="px" step={1} min={0} value={tuning.stack.step} base={benchStack.step}
+        <NumberField label="step down" unit="px" step={1} min={0} value={tuning.stack.step} base={baselineTuning.stack.step}
           onCommit={step => setStack({ ...tuning.stack, step })} />
-        <NumberField label="narrower" unit="%" step={1} min={0} value={Math.round(tuning.stack.shrink * 1e6) / 1e4} base={benchStack.shrink * 100}
+        <NumberField label="narrower" unit="%" step={1} min={0} value={Math.round(tuning.stack.shrink * 1e6) / 1e4} base={baselineTuning.stack.shrink * 100}
           onCommit={value => setStack({ ...tuning.stack, shrink: value / 100 })} />
       </Group>
       <Group title="Reveal" note="An edge's content, the heading row and the button under the stack: opacity with a blur">
-        <NumberField label="duration" unit="ms" step={10} min={0} value={tuning.stack.reveal} base={benchStack.reveal}
+        <NumberField label="duration" unit="ms" step={10} min={0} value={tuning.stack.reveal} base={baselineTuning.stack.reveal}
           onCommit={reveal => setStack({ ...tuning.stack, reveal })} />
-        <NumberField label="blur" unit="px" step={1} min={0} value={tuning.stack.blur} base={benchStack.blur}
+        <NumberField label="blur" unit="px" step={1} min={0} value={tuning.stack.blur} base={baselineTuning.stack.blur}
           onCommit={blur => setStack({ ...tuning.stack, blur })} />
       </Group>
       <Group title="Cascade" note="Each next card starts once the group's first card has covered this share more of its way; 0 moves them together">
-        <NumberField label="cascade" unit="% per card" step={1} min={0} value={Math.round(tuning.stack.cascade * 1e6) / 1e4} base={benchStack.cascade * 100}
+        <NumberField label="cascade" unit="% per card" step={1} min={0} value={Math.round(tuning.stack.cascade * 1e6) / 1e4} base={baselineTuning.stack.cascade * 100}
           onCommit={value => setStack({ ...tuning.stack, cascade: value / 100 })} />
       </Group>
     </div>

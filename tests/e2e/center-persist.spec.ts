@@ -6,7 +6,8 @@ import { finishAudit, openRoute } from './shell-audit.js';
 // laboratory — the same entries, groups and times, buttons back through `revive` (and without them
 // when it is off), a link either way, nothing that was cleared, nothing at all without `persist`,
 // no typed form text in storage, an empty center and a diagnostic for a spoiled value, and a storage
-// of the app's own in place of localStorage.
+// of the app's own in place of localStorage. Two tabs of one browser keep one center: what one sends
+// arrives quietly in the other, what one clears goes in both, and what one sees is seen in both.
 //
 // The center writes in a microtask after a change and the "Stored" line reads the storages a task
 // later: every wait for a write goes through its attributes, never a fixed delay.
@@ -178,7 +179,7 @@ test('without revive the entries come back without their buttons and forms, and 
   await expect(page).toHaveURL(/#center-persist$/);
 });
 
-test('entries cleared before a reload stay gone: a card\'s cross, a group\'s Clear and Clear all, which removes the key', async ({ page }) => {
+test('entries cleared before a reload stay gone: a card\'s cross, a group\'s Clear and Clear all, which leaves no text', async ({ page }) => {
   await open(page, '&persist=1');
   await button(page, 'Fill 20 · groups').click();
   await expect(stored(page)).toHaveAttribute('data-local-entries', '20');
@@ -205,11 +206,14 @@ test('entries cleared before a reload stay gone: a card\'s cross, a group\'s Cle
 
   await button(page, 'Clear all').click();
   await expect(page.getByTestId('center-empty')).toBeVisible();
-  await expect(stored(page)).toHaveAttribute('data-local-entries', '');
-  expect(await keysOf(page, 'localStorage')).toEqual([]);
+  // What stays is only what other tabs need to remove the same entries: identifiers, no text.
+  await expect(stored(page)).toHaveAttribute('data-local-entries', '0');
+  await expect(stored(page)).toHaveAttribute('data-removed', '20');
+  const cleared = JSON.parse((await read(page, 'localStorage', KEY))!) as { entries: unknown[]; removed: { uid: string; time: number }[] };
+  expect(cleared.entries).toEqual([]);
+  for (const item of cleared.removed) expect(Object.keys(item)).toEqual(['uid', 'time']);
   await reload(page);
   await expect(page.getByTestId('center-empty')).toBeVisible();
-  expect(await keysOf(page, 'localStorage')).toEqual([]);
 });
 
 test('without persist the center is empty after a reload and writes nothing to storage', async ({ page }) => {
@@ -284,4 +288,89 @@ test('with a storage of its own the entries go there and come back from it; loca
   await expect(undo).toHaveCount(0);
   await expect(stored(page)).toHaveAttribute('data-custom-entries', '21');
   expect(await keysOf(page, 'localStorage')).toEqual([]);
+});
+
+/** Opens the same laboratory in a second tab of the page's browser, with its own error count. */
+async function secondTab(page: Page, query: string) {
+  const other = await page.context().newPage();
+  const errors: string[] = [];
+  pageErrors.set(other, errors);
+  other.on('pageerror', error => errors.push(String(error)));
+  await open(other, query);
+  return other;
+}
+/** Checks the second tab as the first is checked after each test, then closes it. */
+async function closeTab(other: Page, name: string) {
+  expect(pageErrors.get(other)).toEqual([]);
+  await finishAudit(other, test.info(), name);
+  await other.close();
+}
+
+test.describe('two tabs', () => {
+  test('a notification sent in one tab arrives quietly in the other, counted on its bell', async ({ page }) => {
+    await open(page, '&persist=1');
+    const other = await secondTab(page, '&persist=1');
+    await button(page, 'With description').click();
+    await expect(entries(other)).toHaveCount(1);
+    // In the other tab it is an entry of the center, never a toast, brought in by the system.
+    await expect(entries(other).first()).toContainText('New comment 1');
+    await expect(entries(other).first()).toContainText('· center');
+    await expect(entries(page).first()).toContainText('· toast');
+    await expect(log(other)).toContainText('admitted comment-1 · system');
+    await expect(unseen(other)).toHaveText('Unseen: 1');
+    await expect(bell(other).getByTestId('center-bell-count')).toContainText('1');
+    // A new one in the other tab takes the next number: the first is taken there now.
+    await button(other, 'With description').click();
+    await expect(entries(page)).toHaveCount(2);
+    await expect(entries(page).first()).toContainText('New comment 2');
+    await closeTab(other, 'center-persist-second-tab');
+  });
+
+  test('clearing in one tab removes in the other: one card, then Clear all', async ({ page }) => {
+    await open(page, '&persist=1');
+    const other = await secondTab(page, '&persist=1');
+    await button(page, 'Fill 20').click();
+    await expect(entries(other)).toHaveCount(20);
+    await openCenter(other);
+    const first = dialog(other).getByRole('listitem').first();
+    const title = await first.getByRole('heading', { level: 3 }).textContent();
+    await first.getByRole('heading', { level: 3 }).hover();
+    await first.getByRole('button', { name: 'Clear notification', exact: true }).click();
+    await expect(entries(page)).toHaveCount(19);
+    expect((await rows(page)).map(row => row.split(' · ')[1])).not.toContain(title);
+    await expect(log(page)).toContainText('· clear · system');
+    await other.keyboard.press('Escape');
+    await expect(dialog(other)).toBeHidden();
+    await button(other, 'Clear all').click();
+    await expect(page.getByTestId('center-empty')).toBeVisible();
+    await expect(stored(page)).toHaveAttribute('data-local-entries', '0');
+    await reload(page);
+    await expect(page.getByTestId('center-empty')).toBeVisible();
+    await closeTab(other, 'center-persist-second-tab');
+  });
+
+  test('opening the center in one tab clears the badge in the other', async ({ page }) => {
+    await open(page, '&persist=1');
+    const other = await secondTab(page, '&persist=1');
+    await button(page, 'With description').click();
+    await button(page, 'From backend').click();
+    await expect(unseen(other)).toHaveText('Unseen: 2');
+    await openCenter(page);
+    await expect(unseen(page)).toHaveText('Unseen: 0');
+    await expect(unseen(other)).toHaveText('Unseen: 0');
+    await expect(bell(other).getByTestId('center-bell-count')).toHaveCount(0);
+    await closeTab(other, 'center-persist-second-tab');
+  });
+
+  test('two tabs sending at the same moment both keep both', async ({ page }) => {
+    await open(page, '&persist=1');
+    const other = await secondTab(page, '&persist=1');
+    await Promise.all([button(page, 'With description').click(), button(other, 'Command').click()]);
+    for (const tab of [page, other]) {
+      await expect(entries(tab)).toHaveCount(2);
+      expect((await rows(tab)).map(row => row.split(' · ')[0]).sort()).toEqual(['command-1', 'comment-1']);
+    }
+    await expect(stored(page)).toHaveAttribute('data-local-entries', '2');
+    await closeTab(other, 'center-persist-second-tab');
+  });
 });

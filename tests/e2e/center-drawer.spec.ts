@@ -2,8 +2,9 @@ import { devices, expect, test } from '@playwright/test';
 import type { Locator, Page } from '@playwright/test';
 import { finishAudit, nativeTab, openRoute } from './shell-audit.js';
 
-// `?fixture=center`: the NotificationCenter drawer itself — opened by the bell on its hook, closed
-// by Escape, a press on the page and a swipe towards its edge; its cards act, send forms, run
+// `?fixture=center`: the NotificationCenter drawer itself — opened by the bell on its hook (and by
+// a second button of the same center), closed by Escape, a press on the page and a swipe towards
+// its edge; its cards act, send forms, run
 // operations and are cleared by their clear button or a swipe away from the edge.
 //
 // Trackpad streams are dispatched in the page in one go, as in `slider.spec.ts`: `page.mouse.wheel`
@@ -14,6 +15,8 @@ import { finishAudit, nativeTab, openRoute } from './shell-audit.js';
 const main = (page: Page) => page.getByRole('main');
 const labButton = (page: Page, name: string) => main(page).getByRole('button', { name, exact: true });
 const bell = (page: Page) => page.locator('.center-bell');
+/** The center's second button, after the lab's panels: its press reaches the document, as in an app. */
+const inbox = (page: Page) => page.locator('.center-inbox');
 const dialog = (page: Page) => page.getByRole('dialog', { name: 'Notifications', exact: true });
 /** The panel's element, also while it is closing (inert and hidden from the accessibility tree). */
 const panel = (page: Page) => page.locator('[data-cloudlet-center]');
@@ -122,6 +125,45 @@ test('Escape closes the drawer and gives focus back to the bell', async ({ page 
   await expect(bell(page)).toBeFocused();
   await openCenter(page);
   await expect(card(page, 'Anna replied').getByRole('textbox', { name: 'Reply' })).toHaveValue('On my way');
+});
+
+test('a second button of the center opens and closes the drawer too, and focus goes back to the one that opened it', async ({ page }) => {
+  await open(page);
+  await fill(page);
+  await openCenter(page);
+  await expect(inbox(page)).toHaveAttribute('aria-expanded', 'true');
+  await expect(inbox(page)).toHaveAttribute('aria-controls', (await panel(page).getAttribute('id'))!);
+  // Opened by the bell, closed by the other button: its press is not a press outside that its
+  // click would follow by opening the drawer again.
+  await inbox(page).click();
+  await closed(page);
+  await expect(inbox(page)).toHaveAttribute('aria-expanded', 'false');
+  await expect(bell(page)).toHaveAttribute('aria-expanded', 'false');
+
+  // It opens the drawer, and Escape gives focus back to it, not to the bell.
+  await inbox(page).click();
+  await expect(dialog(page).getByRole('heading', { level: 2, name: 'Notifications' })).toBeFocused();
+  await settled(page);
+  await expect(bell(page)).toHaveAttribute('aria-expanded', 'true');
+  await page.keyboard.press('Escape');
+  await closed(page);
+  await expect(inbox(page)).toBeFocused();
+  // And the bell closes what the other button opened.
+  await inbox(page).click();
+  await expect(dialog(page)).toBeVisible();
+  await settled(page);
+  await bell(page).click();
+  await closed(page);
+
+  // Opened by the page itself, the drawer gives focus back to what had it, not to a button.
+  const toggle = main(page).getByRole('checkbox', { name: 'Center open' });
+  await toggle.focus();
+  await page.keyboard.press('Space');
+  await expect(dialog(page).getByRole('heading', { level: 2, name: 'Notifications' })).toBeFocused();
+  await settled(page);
+  await page.keyboard.press('Escape');
+  await closed(page);
+  await expect(toggle).toBeFocused();
 });
 
 test('a press on the page outside the panel closes the drawer', async ({ page }) => {

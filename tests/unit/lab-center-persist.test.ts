@@ -112,7 +112,7 @@ describe('laboratory center persist', () => {
   });
 
   it('sums up what lies under the key', () => {
-    expect(summarizeStored(null)).toEqual({ entries: null, bytes: 0, text: null });
+    expect(summarizeStored(null)).toEqual({ entries: null, removed: 0, bytes: 0, text: null });
     expect(describeStored(summarizeStored(null))).toBe('nothing');
     // ü and ß take two bytes each.
     const text = JSON.stringify({ version: 1, entries: [{ title: 'Grüße' }, { title: 'Hi' }] });
@@ -121,5 +121,9 @@ describe('laboratory center persist', () => {
     expect(describeStored(summarizeStored('{"version":1,"entries":[{}]}'))).toBe('1 entry, 28 bytes');
     expect(describeStored(summarizeStored('not a stored document'))).toBe('unreadable, 21 bytes');
     expect(summarizeStored('{"entries":3}').entries).toBeNull();
+    // A cleared center keeps no entries, only what the other tabs need to remove them.
+    const cleared = '{"version":1,"entries":[],"removed":[{"uid":"a","time":1},{"uid":"b","time":2}]}';
+    expect(summarizeStored(cleared)).toMatchObject({ entries: 0, removed: 2 });
+    expect(describeStored(summarizeStored(cleared))).toBe(`0 entries, 2 removed, ${cleared.length} bytes`);
   });
 });

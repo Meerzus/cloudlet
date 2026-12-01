@@ -329,12 +329,12 @@ describe('NotificationCenter groups: places and swipes', () => {
     const { rerender } = render(<App center={center} />);
     act(() => { center.open(); });
     await step(1000);
-    expect(rules()[':root']).toContain('--cloudlet-center-stack-step: 8px');
-    expect(rules()[':root']).toContain('--cloudlet-center-stack-shrink: 0.05');
-    rerender(<App center={center} motion={{ overrides: { stack: { step: 10, shrink: -1 } } }} />);
     expect(rules()[':root']).toContain('--cloudlet-center-stack-step: 10px');
+    expect(rules()[':root']).toContain('--cloudlet-center-stack-shrink: 0.06');
+    rerender(<App center={center} motion={{ overrides: { stack: { step: 12, shrink: -1 } } }} />);
+    expect(rules()[':root']).toContain('--cloudlet-center-stack-step: 12px');
     // Out of range keeps the default.
-    expect(rules()[':root']).toContain('--cloudlet-center-stack-shrink: 0.05');
+    expect(rules()[':root']).toContain('--cloudlet-center-stack-shrink: 0.06');
     expect(document.querySelectorAll('[style]')).toHaveLength(0);
   });
 
@@ -381,20 +381,21 @@ describe('NotificationCenter groups: places and swipes', () => {
     act(() => { (more() as HTMLButtonElement).click(); });
     // The first frame still shows the stack: each edge where it lay, then they move to the list.
     expect(transform(top!)).toEqual({ y: 0, s: 1 });
-    expect(transform(first!)).toEqual({ y: 8, s: 0.95 });
-    expect(transform(second!)).toEqual({ y: 16, s: 0.9 });
-    await step(64);
+    expect(transform(first!)).toEqual({ y: 10, s: 0.94 });
+    expect(transform(second!)).toEqual({ y: 20, s: 0.88 });
+    // To a frame's own time (the clock stood 8 ms past one), so the click below reads the spring where this frame did.
+    await step(72);
     const midway = transform(second!);
     expect(midway.y).toBeGreaterThan(0);
-    expect(midway.y).toBeLessThan(16);
-    // "Show less" mid-way: the second card is an edge again, its CSS lowers it 16 px and narrows it
-    // to 90 % from its bottom, and its channels pick it up where it looks.
+    expect(midway.y).toBeLessThan(20);
+    // "Show less" mid-way: the second card is an edge again, its CSS lowers it 20 px and narrows it
+    // to 88 % from its bottom, and its channels pick it up where it looks.
     act(() => { (showLess() as HTMLButtonElement).click(); });
     expect(expanded(center)).toBe(false);
-    // (The turn samples the spring at the click, a few ms after the last frame: within a pixel.)
+    // (Within the rounding of the written values.)
     const turned = transform(second!);
-    expect(Math.abs(16 + 0.9 * turned.y - midway.y)).toBeLessThan(1.5);
-    expect(Math.abs(0.9 * turned.s - midway.s)).toBeLessThan(0.01);
+    expect(Math.abs(20 + 0.88 * turned.y - midway.y)).toBeLessThan(0.05);
+    expect(Math.abs(0.88 * turned.s - midway.s)).toBeLessThan(0.001);
     await step(1000);
     for (const card of deployCards()) expect(rules()[`[data-cloudlet-motion-key="${card.getAttribute('data-cloudlet-motion-key')}"]`] ?? '').toBe('');
     // An arrival into the open center still grows in at the top.

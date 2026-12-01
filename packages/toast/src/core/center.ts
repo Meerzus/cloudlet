@@ -1,6 +1,5 @@
 import type {
   NotificationCenterController, NotificationCenterEntry, NotificationCenterGroup, NotificationCenterOptions, NotificationCenterSnapshot,
-  NotificationCenterStoredEntry,
 } from '../contracts/center.js';
 import type { ClearResult, MutationResult } from '../contracts/controller.js';
 import type { ChangeSource, Diagnostic } from '../contracts/events.js';
@@ -12,8 +11,8 @@ import { APPLIED, UNCHANGED, getControllerKernel, reject, type ControllerKernel 
 import { invokeAction, setFormValue } from './actions.js';
 import { copyData, validateSpec } from './validation.js';
 import {
-  checkPersist, createStorageLink, decodeStored, encodeStored, givenByController, inPage, revivedSpec, storedEntry, storedSpec,
-  type StorageRead,
+  checkPersist, createStorageLink, decodeStored, encodeStored, givenByController, inPage, newUid, openTabSignals, pageHidden, revivedSpec,
+  storedEntry, storedSpec, withoutUid, type Decoded, type StorageRead, type StoredRow,
 } from './center-persist.js';
 
 // The notification center's side of a controller. Only the `center` entry imports this module, so
@@ -58,10 +57,19 @@ import {
 // notification has it, and then under a new one. Stored entries that were unseen are unseen again;
 // the others arrive below everything the center has seen. Nothing is written until the reading is
 // over, and then once, only if what the center holds differs from what was read. `clear()` before
-// then drops what is read and removes the key; `dispose()` brings back and writes nothing. What the
-// center writes is taken in the commit itself, so the commit of `dispose()`, which closes every
-// record, writes nothing and the entries written last stay. Without `persist`, or where there is no
-// `document`, no storage is ever touched.
+// then drops what is read and stores it as removed; `dispose()` brings back and writes nothing. A
+// reading that fails holds every later write back: the center does not write over what it could
+// not read. What the center writes is taken in the commit itself, so the commit of `dispose()`,
+// which closes every record, writes nothing and the entries written last stay. Without `persist`,
+// or where there is no `document`, no storage is ever touched.
+//
+// Open tabs keep one center: after another tab wrote (the `storage` event, or a message on the
+// key's `BroadcastChannel`), the center reads again and takes the document in. Each stored entry has
+// a `uid` no other notification has in any tab; the document also lists the entries removed lately,
+// because an entry missing from it may be one another tab removed or one it has not read yet. Entries
+// it lacks arrive as stored entries do, quietly; removed ones close; seen only moves forward. What
+// it writes is the union of what it holds and what the storage held, so two tabs that write at the
+// same moment both keep both, and in one order, so tabs that agree write the same text and stop.
 
 const freeze = Object.freeze;
 const EMPTY: readonly never[] = freeze([]);
@@ -209,20 +217,49 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
   let returning: number | undefined;
   // Stops the bringing back of stored entries that has not finished; `clear()` calls it.
   let dropStored = () => {};
+  // The identifier of each entry in the storage, given when first asked for, or the one a stored
+  // entry comes back with (`incoming` while it is admitted).
+  const uids = new WeakMap<NotificationHandle, string>();
+  const uidOf = (handle: NotificationHandle): string => {
+    let uid = uids.get(handle);
+    if (uid === undefined) {
+      uid = newUid();
+      uids.set(handle, uid);
+    }
+    return uid;
+  };
+  let incoming: string | undefined;
+  // Entries another tab saw, though they arrived after `seen`; and entries that came from another
+  // tab into the open center of a hidden page, which stay unseen until the center opens again.
+  const marked = new WeakSet<NotificationHandle>();
+  let held = new WeakSet<NotificationHandle>();
+  // The center is admitting what another tab stored.
+  let syncing = false;
+  const unseenOf = (handle: NotificationHandle, arrival: Arrival) => (arrival.order > seen || held.has(handle)) && !marked.has(handle);
+  // Hears each record the center closes for its capacity.
+  let evicted: (record: RecordState<Slot>) => void = () => {};
 
   const takes = (record: RecordState<Slot>) => arrivals.has(record) && goesToCenter(record as RecordState<unknown>);
   k.center = freeze({
     admitted(record: RecordState<Slot>) {
       arrivals.set(record, { time: stamp ?? Date.now(), order: returning ?? ++arrived });
+      if (incoming !== undefined) uids.set(record.handle, incoming);
       stamp = undefined;
       returning = undefined;
-      if (open) seen = arrived;
+      incoming = undefined;
+      if (!open) return;
+      if (syncing && pageHidden()) held.add(record.handle);
+      else seen = arrived;
     },
     receives: (spec: NotificationSpec<Slot>, operation: boolean) => open && rule(spec.center, spec, operation),
     // Records admitted before the center connected never reach it.
     takes,
     duration: TOAST_DURATION,
-    excess: () => k.centerRecords.size > CAPACITY ? oldest() : null,
+    excess() {
+      const record = k.centerRecords.size > CAPACITY ? oldest() : null;
+      if (record) evicted(record);
+      return record;
+    },
     // Called only after this function has returned, so every name below is in place by then.
     reader: freeze<CenterReader<Slot>>({
       get owner() { return center; },
@@ -231,7 +268,7 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       unseen(handle) {
         const record = k.records.get(handle.id) ?? k.centerRecords.get(handle.id);
         const arrival = record && record.handle === handle ? arrivals.get(record) : undefined;
-        return arrival !== undefined && arrival.order > seen;
+        return arrival !== undefined && unseenOf(handle, arrival);
       },
       mounted: () => panels > 0,
       memory: () => getMemory(),
@@ -368,7 +405,7 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
       kept.push({ entry: place(own), own, arrival });
     }
     kept.sort((a, b) => b.arrival.time - a.arrival.time || b.arrival.order - a.arrival.order);
-    const unseen = kept.filter(({ arrival }) => arrival.order > seen).length;
+    const unseen = kept.filter(({ own, arrival }) => unseenOf(own.handle, arrival)).length;
     const list = kept.map(({ entry }) => entry);
     const groups = gather(list);
     // An unchanged list keeps its array when only a group changed, and the other way round.
@@ -399,6 +436,7 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     openedBy = by;
     memory = undefined;
     seen = arrived;
+    held = new WeakSet();
     // Every group opens collapsed, by whoever opened the center; closing leaves them as they are
     // while the drawer leaves.
     for (const key of expanded) remember(key, false, by);
@@ -454,14 +492,18 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
     return enter(spec as NotificationSpec<Slot>, time ?? Date.now(), 'app');
   }
 
-  /** Admits a checked spec at `at`, as `add` does; `order` places a stored entry that comes back seen. */
-  function enter(valid: NotificationSpec<Slot>, at: number, by: ChangeSource, order?: number): AdmissionResult {
+  /**
+   * Admits a checked spec at `at`, as `add` does; `order` places a stored entry that comes back
+   * seen, and `uid` is the identifier it was stored with.
+   */
+  function enter(valid: NotificationSpec<Slot>, at: number, by: ChangeSource, order?: number, uid?: string): AdmissionResult {
     if (valid.id !== undefined && (k.records.has(valid.id) || k.centerRecords.has(valid.id))) return reject('id-conflict');
     // A full center takes a newer record in place of its oldest; one older than all it refuses.
     if (k.centerRecords.size >= CAPACITY && at < arrivals.get(oldest()!)!.time) return reject('capacity');
     stamp = at;
     returning = order;
-    try { return k.admitToCenter(valid, by); } finally { stamp = undefined; returning = undefined; }
+    incoming = uid;
+    try { return k.admitToCenter(valid, by); } finally { stamp = undefined; returning = undefined; incoming = undefined; }
   }
 
   /** Closes what the center lists of the group with this key, live toasts that go to it included. */
@@ -615,114 +657,272 @@ export function createNotificationCenter<Slot>(controller: object, options?: unk
   inners.set(center, { setOpen, clear, port });
   // Read after every commit: `groupBy` runs and a shrunk group forgets it was expanded there.
   k.subscribe(() => { getSnapshot(); });
-  /**
-   * Brings back the entries of a stored document. Reports a document that is not one, entries left
-   * out, and a `revive` that throws or gives what is not content, once each. `stopped` tells that
-   * `clear()` or `dispose()` came in between, from `revive` or from a listener.
-   */
-  function bringBack(value: unknown, revive: ((stored: NotificationCenterStoredEntry) => unknown) | undefined, stopped: () => boolean): void {
-    const decoded = decodeStored(value);
-    if (decoded.problem !== undefined) {
-      k.diagnostic({ code: 'invalid-input', source: 'center.persist', message: `Stored notifications ignored: ${decoded.problem}` });
-      return;
-    }
-    let skipped = decoded.skipped;
-    let threw = false;
-    let invalid = false;
-    const taken = (id: string) => k.records.has(id) || k.centerRecords.has(id);
-    const coming: { readonly spec: NotificationSpec<Slot>; readonly time: number; readonly unseen: boolean; readonly id: string; readonly own: boolean }[] = [];
-    for (const entry of decoded.entries) {
-      if (stopped()) return;
-      const own = !givenByController(entry.id);
-      // A live notification with the app's id is the same notification: it wins.
-      if (own && taken(entry.id)) continue;
-      const stored = check(storedSpec(entry, true));
-      if (stored.issues.length) {
-        skipped += 1;
-        continue;
-      }
-      let spec = stored.spec;
-      if (revive) {
-        const frozen = freeze({ ...entry, data: copyData(entry.data) });
-        try {
-          const result = revive(frozen);
-          if (result === null) continue;
-          if (result !== undefined) {
-            const laid = revivedSpec(storedSpec(entry, true), result);
-            const revived = laid && check(laid);
-            if (revived && !revived.issues.length) spec = revived.spec;
-            else if (!invalid) {
-              invalid = true;
-              k.diagnostic({ code: 'invalid-input', source: 'center.revive', message: 'Invalid revived notification content' });
-            }
-          }
-        } catch (error) {
-          if (!threw) {
-            threw = true;
-            k.failure('callback-error', 'center.revive', error);
-          }
-        }
-      }
-      coming.push({ spec: spec as NotificationSpec<Slot>, time: entry.time, unseen: entry.unseen, id: entry.id, own });
-    }
-    if (skipped) {
-      k.diagnostic({ code: 'invalid-input', source: 'center.persist',
-        message: `${skipped} stored ${skipped === 1 ? 'notification' : 'notifications'} skipped` });
-    }
-    // Newest first, as stored: only the newest the center can hold come back, oldest first.
-    const kept = coming.slice(0, CAPACITY).reverse();
-    // Entries that come back seen take places below every arrival, in their stored order.
-    let below = -kept.filter((item) => !item.unseen).length;
-    for (const item of kept) {
-      if (stopped()) return;
-      const order = item.unseen ? undefined : below++;
-      let spec = item.spec;
-      if (!item.own && taken(item.id)) {
-        // The controller gave this id to a live notification: the stored one takes a new one.
-        const copy: { -readonly [Key in keyof NotificationSpec<Slot>]?: NotificationSpec<Slot>[Key] } = { ...spec };
-        delete copy.id;
-        spec = copy as NotificationSpec<Slot>;
-      }
-      enter(spec, item.time, 'system', order);
-    }
-  }
-
   if (persist && inPage()) {
+    const { revive } = persist;
     // After `dispose()` nobody hears a diagnostic: a late promise of the storage reports nothing.
-    const link = createStorageLink(persist.key, persist.storage, (error) => { if (!k.disposed) k.failure('callback-error', 'center.storage', error); });
+    const link = createStorageLink(persist.key, persist.storage, (error) => { if (!k.disposed) k.failure('callback-error', 'center.storage', error); },
+      () => channel?.post());
+    // Tabs of the same origin that keep a center under the same key hear each other's writes.
+    const channel = openTabSignals(`cloudlet-center:${persist.key}`, persist.key, () => reread());
     let reading = true;
     let dropped = false;
     dropStored = () => { if (reading) dropped = true; };
+    // A reading failed: what the storage holds is not known, and the center leaves it as it is for
+    // the rest of its life rather than write its own entries over those it never saw.
+    let unread = false;
+    const stop = () => {
+      unread = true;
+      channel?.close();
+    };
     // What is stored changes with the entries, or with the unseen count: seen only moves forward,
     // so an entry stops being unseen exactly when the count drops.
     let written = snapshot;
+    // The entries the storage holds as far as this tab knows: what it read or wrote last.
+    let known = new Map<string, StoredRow>();
+    // Entries removed lately, here or in another tab, with their time.
+    const removed = new Map<string, number>();
+    // Stored entries this tab leaves out of what it writes: one that is not valid, and the second
+    // identifier of a notification with the app's id that two tabs gave.
+    const ignored = new Set<string>();
+    // The entries of the last commit by identifier, with their time: one that leaves is removed,
+    // unless the center closed it for its capacity.
+    let present = new Map<string, number>();
+    const evicting = new Set<string>();
+    evicted = (record) => { evicting.add(uidOf(record.handle)); };
+    // Entries that came from another tab, and the entry object each record last had when written:
+    // while it stays the same, the stored form stays as the storage holds it, so a text that
+    // differs between tabs is not written back and forth.
+    const adopted = new WeakSet<NotificationHandle>();
+    const wrote = new WeakMap<NotificationHandle, NotificationCenterEntry<Slot>>();
+
+    const track = () => {
+      getSnapshot();
+      const next = new Map<string, number>();
+      for (const { entry } of rows) next.set(uidOf(entry.handle), entry.time);
+      for (const [uid, time] of present) if (!next.has(uid) && !evicting.has(uid)) removed.set(uid, time);
+      evicting.clear();
+      present = next;
+    };
     const store = () => {
       written = getSnapshot();
-      const taken = rows;
-      const last = seen;
-      link.schedule(() => encodeStored(taken.flatMap(({ entry, arrival }) => storedEntry(entry, arrival.order > last) ?? [])));
+      if (unread) return;
+      const taken = rows as readonly { readonly entry: NotificationCenterEntry<Slot>; readonly arrival: Arrival }[];
+      const unseen = taken.map(({ entry, arrival }) => unseenOf(entry.handle, arrival));
+      link.schedule(() => {
+        const list: StoredRow[] = [];
+        const own = new Set<string>();
+        taken.forEach(({ entry }, index) => {
+          const uid = uidOf(entry.handle);
+          const form = storedEntry(entry as NotificationCenterEntry<unknown>, unseen[index]!, uid);
+          if (!form) return;
+          own.add(uid);
+          const stored = known.get(uid);
+          const same = adopted.has(entry.handle) || wrote.get(entry.handle) === entry;
+          adopted.delete(entry.handle);
+          wrote.set(entry.handle, entry);
+          list.push(!stored || !same ? form : stored.unseen === form.unseen ? stored : freeze({ ...stored, unseen: form.unseen }));
+        });
+        // What the storage holds and this tab does not show stays: an entry the center had no room
+        // for, or one whose operation is in progress here.
+        for (const [uid, stored] of known) if (!own.has(uid) && !removed.has(uid) && !ignored.has(uid)) list.push(stored);
+        known = new Map(list.map((entry) => [entry.uid, entry]));
+        return encodeStored(list, [...removed].map(([uid, time]) => ({ uid, time })));
+      });
     };
     k.subscribe(() => {
+      if (k.disposed) {
+        channel?.close();
+        return;
+      }
+      track();
       const next = getSnapshot();
-      if (reading || k.disposed || (next.entries === written.entries && next.unseen === written.unseen)) return;
+      if (reading || (next.entries === written.entries && next.unseen === written.unseen)) return;
       store();
     });
+
+    /** The center's records by identifier: what the snapshot lists. */
+    const listedByUid = () => {
+      const found = new Map<string, RecordState<Slot>>();
+      for (const { entry } of rows) {
+        const record = k.records.get(entry.handle.id) ?? k.centerRecords.get(entry.handle.id);
+        if (record?.handle === entry.handle) found.set(uidOf(entry.handle), record);
+      }
+      return found;
+    };
+
+    /**
+     * Takes in a stored document: at the first reading, its entries come back; at a later one, what
+     * another tab wrote, so entries it removed close here, entries it added arrive quietly and
+     * entries it saw are seen. Reports a document that is not one, and at the first reading entries
+     * left out, and a `revive` that throws or gives what is not content, once each. `stopped` tells
+     * that `clear()` or `dispose()` came in between, from `revive` or from a listener.
+     */
+    function absorb(decoded: Decoded, later: boolean, stopped: () => boolean): void {
+      if (decoded.problem !== undefined) {
+        k.diagnostic({ code: 'invalid-input', source: 'center.persist', message: `Stored notifications ignored: ${decoded.problem}` });
+        return;
+      }
+      for (const { uid, time } of decoded.removed) if (!removed.has(uid)) removed.set(uid, time);
+      known = new Map(decoded.entries.map((entry) => [entry.uid, entry]));
+      if (!later && dropped) return;
+      let listed = listedByUid();
+      if (later) {
+        const closing = [...listed].filter(([uid]) => removed.has(uid)).map(([, record]) => record);
+        if (closing.length) {
+          k.mutate((deliveries) => { for (const record of closing) k.remove(record, 'clear', deliveries, 'system'); });
+          listed = listedByUid();
+        }
+      }
+      let skipped = decoded.skipped;
+      let threw = false;
+      let invalid = false;
+      const taken = (id: string) => k.records.get(id) ?? k.centerRecords.get(id);
+      const coming: { readonly spec: NotificationSpec<Slot>; readonly entry: StoredRow; readonly own: boolean }[] = [];
+      let seeing = false;
+      for (const entry of decoded.entries) {
+        if (stopped()) return;
+        const here = listed.get(entry.uid);
+        if (here) {
+          // Seen only moves forward: an entry another tab saw is seen here too.
+          const arrival = arrivals.get(here);
+          if (!entry.unseen && arrival && unseenOf(here.handle, arrival)) {
+            marked.add(here.handle);
+            held.delete(here.handle);
+            seeing = true;
+          }
+          continue;
+        }
+        if (removed.has(entry.uid) || ignored.has(entry.uid)) continue;
+        const own = !givenByController(entry.id);
+        const live = own ? taken(entry.id) : undefined;
+        if (live) {
+          // A live notification with the app's id is the same notification: it wins, and of the
+          // two identifiers the tabs gave it, both keep the smaller one.
+          const mine = uidOf(live.handle);
+          if (entry.uid < mine) {
+            uids.set(live.handle, entry.uid);
+            ignored.add(mine);
+            const time = present.get(mine);
+            if (time !== undefined) {
+              present.delete(mine);
+              present.set(entry.uid, time);
+            }
+          } else ignored.add(entry.uid);
+          continue;
+        }
+        const stored = check(storedSpec(entry, true));
+        if (stored.issues.length) {
+          skipped += 1;
+          ignored.add(entry.uid);
+          continue;
+        }
+        let spec = stored.spec;
+        if (revive) {
+          const frozen = freeze({ ...withoutUid(entry), data: copyData(entry.data) });
+          try {
+            const result = revive(frozen);
+            if (result === null) {
+              // The app has dropped it: removed, so that no tab keeps writing it back.
+              removed.set(entry.uid, entry.time);
+              continue;
+            }
+            if (result !== undefined) {
+              const laid = revivedSpec(storedSpec(entry, true), result);
+              const revived = laid && check(laid);
+              if (revived && !revived.issues.length) spec = revived.spec;
+              else if (!invalid) {
+                invalid = true;
+                k.diagnostic({ code: 'invalid-input', source: 'center.revive', message: 'Invalid revived notification content' });
+              }
+            }
+          } catch (error) {
+            if (!threw) {
+              threw = true;
+              k.failure('callback-error', 'center.revive', error);
+            }
+          }
+        }
+        coming.push({ spec: spec as NotificationSpec<Slot>, entry, own });
+      }
+      if (skipped && !later) {
+        k.diagnostic({ code: 'invalid-input', source: 'center.persist',
+          message: `${skipped} stored ${skipped === 1 ? 'notification' : 'notifications'} skipped` });
+      }
+      if (seeing) k.mutate(() => {});
+      // Newest first, as stored: only the newest the center can hold come, oldest first.
+      const kept = coming.slice(0, CAPACITY).reverse();
+      // Entries that come seen take places below every arrival, in their stored order.
+      let below = -kept.filter((item) => !item.entry.unseen).length;
+      for (const { spec: valid, entry, own } of kept) {
+        if (stopped()) return;
+        const order = entry.unseen ? undefined : below++;
+        let spec = valid;
+        if (!own && taken(entry.id)) {
+          // The controller gave this id to a live notification: the stored one takes a new one.
+          const copy: { -readonly [Key in keyof NotificationSpec<Slot>]?: NotificationSpec<Slot>[Key] } = { ...spec };
+          delete copy.id;
+          spec = copy as NotificationSpec<Slot>;
+        }
+        syncing = later;
+        let result: AdmissionResult;
+        try { result = enter(spec, entry.time, 'system', order, entry.uid); } finally { syncing = false; }
+        if (later && result.status === 'created') adopted.add(result.handle);
+      }
+    }
+
+    const EMPTY_DOCUMENT: Decoded = freeze({ entries: EMPTY, removed: EMPTY, skipped: 0 });
+    // A tab wrote: read again once whatever reading is under way is over.
+    let rereading = false;
+    let again = false;
+    function reread(): void {
+      if (k.disposed || unread) return;
+      if (reading || rereading) {
+        again = true;
+        return;
+      }
+      rereading = true;
+      link.read(heard);
+    }
+    function heard(read: StorageRead): void {
+      rereading = false;
+      if (k.disposed) return;
+      // A reading that fails stops this tab touching the storage, as the first one does.
+      if (!read) return stop();
+      absorb(read.value === null ? EMPTY_DOCUMENT : decodeStored(read.value), true, () => k.disposed);
+      if (k.disposed) return;
+      store();
+      if (!again) return;
+      again = false;
+      reread();
+    }
+
     // The reading is over: what was read comes back unless `clear()` came first, then the center
-    // writes once. After `dispose()` a late answer of the storage does nothing.
+    // writes once. A reading that gave nothing (it failed, or there is no storage) holds every
+    // write back, unless `clear()` came first: that one empties the storage whatever it holds.
+    // After `dispose()` a late answer of the storage does nothing.
     const done = (read: StorageRead) => {
       if (k.disposed) return;
-      if (!dropped && read && read.value !== null) bringBack(read.value, persist.revive, () => dropped || k.disposed);
+      if (!read && !dropped) stop();
+      const decoded = read && read.value !== null ? decodeStored(read.value) : undefined;
+      // After `clear()` a document that is not one is simply replaced.
+      if (decoded && (!dropped || decoded.problem === undefined)) absorb(decoded, false, () => dropped || k.disposed);
+      // `clear()` came before the reading ended, or from `revive` while it went on: what was read
+      // is removed, in every tab.
+      if (decoded?.problem === undefined && dropped) for (const entry of decoded?.entries ?? []) removed.set(entry.uid, entry.time);
       reading = false;
       dropStored = () => {};
-      if (!k.disposed) store();
+      if (k.disposed) return;
+      store();
+      if (!again) return;
+      again = false;
+      reread();
     };
     // Never inside this call or a render: the first snapshot a page reads is the empty one. A
     // storage that answers at once brings its entries back in this microtask; one that answers with
-    // a promise, when it settles, and whatever the center admitted meanwhile stays.
+    // a promise, when it settles, and whatever the center admitted meanwhile stays. After an early
+    // `clear()` the storage is still read, so that other tabs learn which entries it removed.
     void Promise.resolve().then(() => {
-      if (k.disposed) return;
-      if (dropped) done(undefined);
-      else link.read(done);
+      if (!k.disposed) link.read(done);
     });
   }
   return center;

@@ -20,14 +20,19 @@ const dialog = (page: Page) => page.getByRole('dialog', { name: 'Notifications',
 /** The panel's element, also while it is closing (inert and hidden from the accessibility tree). */
 const panel = (page: Page) => page.locator('[data-cloudlet-center]');
 
-/** The package's numbers: the strongest radius, the reach past the column, the column's width. */
-const BLUR = 24;
-const REACH = 220;
+/** The package's numbers: the strongest radius, the reach past the column, the column's width, the blur layers. */
+const BLUR = 16;
+const REACH = 160;
 const COLUMN = 392;
+const LAYERS = 4;
 /** The zone the blur layers share: the reach and 90 px into the column. */
 const ZONE = REACH + 90;
-/** Share of the background in the tone: over blur layers, and without them (`tint`). */
-const BLUR_TINT = 0.65;
+/**
+ * Share of the background in the tone: over blur layers in a light center (these tests' pages are
+ * light unless one says otherwise) and in a dark one, and without blur layers (`tint`).
+ */
+const BLUR_TINT = 0.38;
+const BLUR_TINT_DARK = 0.58;
 const TINT = 0.7;
 
 async function open(page: Page, query = '') {
@@ -51,8 +56,8 @@ async function closed(page: Page) {
   await expect(panel(page)).toHaveCount(0);
 }
 const isWebKit = (info: TestInfo) => info.project.name === 'webkit';
-/** Blur layers the engine gets by default: one in an Apple engine, five elsewhere. */
-const layerCount = (info: TestInfo) => isWebKit(info) ? 1 : 5;
+/** Blur layers the engine gets by default: one in an Apple engine, four elsewhere. */
+const layerCount = (info: TestInfo) => isWebKit(info) ? 1 : LAYERS;
 
 interface Layer {
   /** `data-cloudlet-layer`: 0 at the edge, the strongest. */
@@ -170,7 +175,7 @@ function expectStill(frames: Frame[], reference: Layer[]) {
 
 test.afterEach(async ({ page }, info) => finishAudit(page, info, 'center-backdrop-audit'));
 
-test('blur draws masked blur layers under the tone — five, one in WebKit — tint only the tone, none no backdrop', async ({ page }, info) => {
+test('blur draws masked blur layers under the tone — four, one in WebKit — tint only the tone, none no backdrop', async ({ page }, info) => {
   await open(page);
   await openCenter(page);
   const width = page.viewportSize()!.width;
@@ -208,8 +213,8 @@ test('blur draws masked blur layers under the tone — five, one in WebKit — t
   await open(page, `&layers=${isWebKit(info) ? 'progressive' : 'single'}`);
   await openCenter(page);
   const switched = await read(page);
-  expect(switched.layers).toHaveLength(isWebKit(info) ? 5 : 1);
-  expect(switched.layersAttr).toBe(isWebKit(info) ? '5' : '1');
+  expect(switched.layers).toHaveLength(isWebKit(info) ? LAYERS : 1);
+  expect(switched.layersAttr).toBe(isWebKit(info) ? String(LAYERS) : '1');
 
   await open(page, '&backdrop=tint');
   await openCenter(page);
@@ -229,28 +234,95 @@ test('blur draws masked blur layers under the tone — five, one in WebKit — t
 });
 
 /**
- * Five layers in boxes no wider than their bands: the zone splits into five steps, the layer `k`
- * steps from the edge starts `4 - k` steps from the band's inner side and spans three, the strongest
+ * Four layers in boxes no wider than their bands: the zone splits into four steps, the layer `k`
+ * steps from the edge starts `3 - k` steps from the band's inner side and spans three, the strongest
  * reaches the screen's edge; the radius doubles towards the edge.
  */
 function expectProgressive(frame: Frame, width: number, side: 'left' | 'right') {
-  const step = ZONE / 5;
+  const step = ZONE / LAYERS;
   const container = frame.container!;
   const fromEdge = (layer: Layer) => side === 'right' ? width - layer.right : layer.left;
   const fromInner = (layer: Layer) => side === 'right' ? layer.left - container.left : container.right - layer.right;
   for (const layer of frame.layers) {
     expect(layer.radius, `layer ${layer.level}`).toBeCloseTo(BLUR / 2 ** layer.level, 2);
-    expect(fromInner(layer), `layer ${layer.level}`).toBeCloseTo((4 - layer.level) * step, 0);
+    expect(fromInner(layer), `layer ${layer.level}`).toBeCloseTo((LAYERS - 1 - layer.level) * step, 0);
     if (layer.level === 0) expect(fromEdge(layer)).toBeCloseTo(0, 0);
     else expect(layer.width, `layer ${layer.level}`).toBeCloseTo(3 * step, 0);
   }
   // Nearer the edge, stronger.
   const byEdge = [...frame.layers].sort((a, b) => fromEdge(a) - fromEdge(b));
   for (let index = 1; index < byEdge.length; index += 1) expect(byEdge[index]!.radius).toBeLessThan(byEdge[index - 1]!.radius);
-  // A third of five full-width layers.
+  // Together the boxes are the container and two steps for each layer but the strongest wide: 927 px,
+  // where four full-width layers would be 2208.
   const area = frame.layers.reduce((sum, layer) => sum + layer.width, 0);
-  expect(area).toBeLessThan(container.width * 5 * 0.4);
+  expect(Math.abs(area - (container.width + 2 * (LAYERS - 1) * step))).toBeLessThan(LAYERS);
+  expect(area).toBeLessThan(container.width * LAYERS * 0.5);
 }
+
+/** The tokens as the center's root computes them. */
+const tokensOf = (page: Page) => panel(page).evaluate(root => {
+  const style = getComputedStyle(root);
+  const token = (name: string) => style.getPropertyValue(name).trim();
+  return { blur: token('--cloudlet-center-blur'), reach: token('--cloudlet-center-backdrop-reach'), blurTint: token('--cloudlet-center-blur-tint'), tint: token('--cloudlet-center-tint') };
+});
+
+test('the tone over the blur follows the center\'s theme, the tone of tint does not; the laboratory\'s Default leaves it to the package and a preset\'s own tone holds in both themes', async ({ page }) => {
+  // A light center: forced, and the system's.
+  for (const query of ['', '&theme=light']) {
+    await open(page, query);
+    await openCenter(page);
+    expect(await tokensOf(page), query).toEqual({ blur: `${BLUR}px`, reach: `${REACH}px`, blurTint: '38%', tint: '70%' });
+    expect((await read(page)).tone, query).toMatchObject({ share: BLUR_TINT });
+  }
+  // A dark one, forced on a light system.
+  await open(page, '&theme=dark');
+  await openCenter(page);
+  expect(await tokensOf(page)).toEqual({ blur: `${BLUR}px`, reach: `${REACH}px`, blurTint: '58%', tint: '70%' });
+  expect((await read(page)).tone).toMatchObject({ share: BLUR_TINT_DARK });
+
+  // The system's dark scheme: `system` follows it, `light` does not.
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await open(page);
+  await openCenter(page);
+  expect(await tokensOf(page)).toMatchObject({ blurTint: '58%', tint: '70%' });
+  expect((await read(page)).tone).toMatchObject({ share: BLUR_TINT_DARK });
+  // The laboratory's knob shows the package's tone for the theme, and its numbers name both.
+  const section = page.getByTestId('center-backdrop');
+  await expect(section).toHaveAttribute('data-preset', 'default');
+  await expect(section.getByRole('slider', { name: /^Tone over the blur/ })).toHaveValue('58');
+  await expect(section.getByTestId('center-backdrop-by-theme')).toHaveText('· the package’s, dark theme');
+  await expect(page.getByTestId('center-backdrop-summary')).toContainText('--cloudlet-center-blur-tint: 58%; /* the package\'s, by theme: 38% light, 58% dark */');
+  await page.emulateMedia({ colorScheme: 'light' });
+  await expect(section.getByRole('slider', { name: /^Tone over the blur/ })).toHaveValue('38');
+  await expect.poll(async () => (await read(page)).tone?.share).toBe(BLUR_TINT);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect.poll(async () => (await read(page)).tone?.share).toBe(BLUR_TINT_DARK);
+  // The tone of tint is one for both themes.
+  await open(page, '&backdrop=tint');
+  await openCenter(page);
+  expect((await read(page)).tone).toMatchObject({ share: TINT });
+  await open(page, '&theme=light');
+  await openCenter(page);
+  expect(await tokensOf(page)).toMatchObject({ blurTint: '38%' });
+
+  // A preset with a tone of its own writes it for both themes; Default gives the tone back to the theme.
+  for (const theme of ['dark', 'light'] as const) {
+    await open(page, `&theme=${theme}`);
+    await page.locator('[data-backdrop-preset="lean"]').click();
+    await expect(page.getByTestId('center-backdrop')).toHaveAttribute('data-preset', 'lean');
+    await openCenter(page);
+    expect(await tokensOf(page), theme).toEqual({ blur: `${BLUR}px`, reach: `${REACH}px`, blurTint: '30%', tint: '45%' });
+    expect((await read(page)).tone, theme).toMatchObject({ share: 0.3 });
+    await page.keyboard.press('Escape');
+    await closed(page);
+    await page.locator('[data-backdrop-preset="default"]').click();
+    await expect(page.getByTestId('center-backdrop')).toHaveAttribute('data-preset', 'default');
+    await openCenter(page);
+    expect(await tokensOf(page), theme).toMatchObject({ blurTint: theme === 'dark' ? '58%' : '38%', tint: '70%' });
+    await page.keyboard.press('Escape');
+    await closed(page);
+  }
+});
 
 // ---------------------------------------------------------------------------------------------
 // Pixels from a video frame.
@@ -350,7 +422,7 @@ test('over a striped page the blur is strongest at the edge and fades out toward
   // σ of each column over σ of the sharp page: 0 is flat, 1 is sharp.
   const profile = stats.slice(1).map(item => Math.round(item.sigma / sharp * 100) / 100);
   await info.attach('profile.json', { body: JSON.stringify({ project: info.project.name, columns: '24 px from the edge inwards', profile }), contentType: 'application/json' });
-  // Flat at the edge, sharp past the band's inner side (612 px from the edge), and every step on the
+  // Flat at the edge, sharp past the band's inner side (552 px from the edge), and every step on the
   // way small: stronger towards the edge, no hard line where one layer gives way to the next.
   expect(Math.max(...profile.slice(0, 2))).toBeLessThan(0.15);
   expect(Math.min(...profile.slice(-2))).toBeGreaterThan(0.85);
@@ -478,8 +550,8 @@ test('the system\'s prefers-reduced-transparency (Chromium) hides the blur layer
   await openCenter(page);
   const frame = await read(page);
   // CSS, not the attribute: the root says blur and the layers stay in the document, undrawn.
-  expect(frame).toMatchObject({ backdrop: 'blur', layersAttr: '5' });
-  expect(frame.layers).toHaveLength(5);
+  expect(frame).toMatchObject({ backdrop: 'blur', layersAttr: String(LAYERS) });
+  expect(frame.layers).toHaveLength(LAYERS);
   expect(frame.layers.every(layer => layer.display === 'none')).toBe(true);
   expect(frame.tone).toMatchObject({ display: 'block', share: TINT });
   expect(await filtered(page)).toEqual([]);

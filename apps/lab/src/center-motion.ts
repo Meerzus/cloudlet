@@ -18,9 +18,9 @@ export const centerBaseline: NotificationCenterMotionConstants = {
   swap: 180, swapBlur: 4,
   reduced: 80,
   stack: {
-    expand: { stiffness: 448, damping: critical(448), mass: 1 },
-    collapse: { stiffness: 448, damping: critical(448), mass: 1 },
-    step: 8, shrink: 0.05, reveal: 160, blur: 4, cascade: 0,
+    expand: { stiffness: 900, damping: 60, mass: 2 },
+    collapse: { stiffness: 900, damping: 45, mass: 1 },
+    step: 10, shrink: 0.06, reveal: 160, blur: 4, cascade: 0,
   },
 };
 
@@ -52,7 +52,7 @@ export interface StackTuning {
   readonly expand: SpringKnob;
   readonly collapse: SpringKnob;
   readonly step: number;
-  /** A share: 0.05 is 5 % narrower per edge. */
+  /** A share: 0.06 is 6 % narrower per edge. */
   readonly shrink: number;
   readonly reveal: number;
   readonly blur: number;
@@ -63,48 +63,52 @@ export interface StackTuning {
 const knob = (stiffness: number, damping: number, mass: number, isCritical: boolean): SpringKnob =>
   ({ stiffness, damping: isCritical ? critical(stiffness, mass) : damping, mass, critical: isCritical });
 
-const stackBench: StackTuning = {
-  expand: knob(448, 0, 1, true), collapse: knob(448, 0, 1, true),
+/** The package's stack: the Island's shape springs over a deck of 10 px steps, 6 % narrower per edge. */
+const stackIsland: StackTuning = {
+  expand: knob(900, 60, 2, false), collapse: knob(900, 45, 1, false),
   step: centerBaseline.stack.step, shrink: centerBaseline.stack.shrink, reveal: centerBaseline.stack.reveal,
   blur: centerBaseline.stack.blur, cascade: centerBaseline.stack.cascade,
 };
 
-const bench: CenterTuning = {
+/** The bench's stack: the reflow's spring, critically damped, over a shallower deck. */
+const stackBench: StackTuning = { ...stackIsland, expand: knob(448, 0, 1, true), collapse: knob(448, 0, 1, true), step: 8, shrink: 0.05 };
+
+/** The package's numbers as the panel edits them: the bench's drawer and the Island's stack. */
+const baseline: CenterTuning = {
   open: knob(320, 0, 1, true),
   close: { ...knob(480, 0, 1, true), linked: true, factor: 1.5 },
   reflow: knob(448, 0, 1, true),
   travel: centerBaseline.travel, lag: centerBaseline.lag,
   enter: centerBaseline.enter, exit: centerBaseline.exit,
   swap: centerBaseline.swap, swapBlur: centerBaseline.swapBlur, reduced: centerBaseline.reduced,
-  stack: stackBench,
+  stack: stackIsland,
 };
 
 /**
- * Three variants side by side for the owner: the bench's numbers (the package's baseline), the
+ * Three variants of the drawer side by side: the bench's numbers (the package's baseline), the
  * Island's shape springs and a softer drawer. Everything they do not name stays at the baseline.
  */
 export const centerPresets = [
-  { id: 'bench', label: 'Bench', note: '320 critical, closing ×1.5, trail 12 %', tuning: bench },
+  { id: 'bench', label: 'Bench', note: 'The package: 320 critical, closing ×1.5, trail 12 %', tuning: baseline },
   { id: 'island', label: 'Island', note: 'open 900/60/2, close 900/45/1, trail 8 %', tuning: {
-    ...bench, open: knob(900, 60, 2, false), close: { ...knob(900, 45, 1, false), linked: false, factor: 1.5 }, lag: 0.08,
+    ...baseline, open: knob(900, 60, 2, false), close: { ...knob(900, 45, 1, false), linked: false, factor: 1.5 }, lag: 0.08,
   } },
   { id: 'soft', label: 'Soft', note: '220 critical, closing ×1.3, trail 18 %', tuning: {
-    ...bench, open: knob(220, 0, 1, true), close: { ...knob(286, 0, 1, true), linked: true, factor: 1.3 }, lag: 0.18,
+    ...baseline, open: knob(220, 0, 1, true), close: { ...knob(286, 0, 1, true), linked: true, factor: 1.3 }, lag: 0.18,
   } },
 ] as const satisfies readonly { id: string; label: string; note: string; tuning: CenterTuning }[];
 export type CenterPresetId = typeof centerPresets[number]['id'];
 
 /**
- * The stack's three variants, apart from the drawer's: the bench's deck (the package's baseline),
- * the Island's shape springs with a deeper deck and a soft FAQ-like spring with a cascade.
+ * The stack's three variants, apart from the drawer's: the bench's deck on the reflow's spring, the
+ * Island's shape springs with a deeper deck (the package's baseline) and a soft FAQ-like spring
+ * with a cascade.
  */
 export const stackPresets = [
   { id: 'bench', label: 'Bench', note: '448 critical, step 8, narrower 5 %, cascade 0', stack: stackBench },
-  { id: 'island', label: 'Island', note: 'expand 900/60/2, collapse 900/45/1, step 10, narrower 6 %', stack: {
-    ...stackBench, expand: knob(900, 60, 2, false), collapse: knob(900, 45, 1, false), step: 10, shrink: 0.06,
-  } },
+  { id: 'island', label: 'Island', note: 'The package: expand 900/60/2, collapse 900/45/1, step 10, narrower 6 %', stack: stackIsland },
   { id: 'soft', label: 'Soft', note: '300/35/1, step 6, narrower 4 %, cascade 6 %', stack: {
-    ...stackBench, expand: knob(300, 35, 1, false), collapse: knob(300, 35, 1, false), step: 6, shrink: 0.04, cascade: 0.06,
+    ...stackIsland, expand: knob(300, 35, 1, false), collapse: knob(300, 35, 1, false), step: 6, shrink: 0.04, cascade: 0.06,
   } },
 ] as const satisfies readonly { id: string; label: string; note: string; stack: StackTuning }[];
 export type StackPresetId = typeof stackPresets[number]['id'];
@@ -203,13 +207,13 @@ export function centerSummary(tuning: CenterTuning, timeScale: number): string {
   ].join('\n');
 }
 
-export const benchTuning = bench;
-export const benchStack = stackBench;
+/** The package's numbers, where the panel starts and what its fields compare with. */
+export const baselineTuning = baseline;
 
 /**
- * A stored tuning back from sessionStorage: every field of the bench's shape must be there with the
- * same type, finite and not negative (stiffness and mass above zero), or the bench comes back. A
- * tuning stored before the stack had knobs keeps its drawer and gets the bench's stack.
+ * A stored tuning back from sessionStorage: every field of the baseline's shape must be there with
+ * the same type, finite and not negative (stiffness and mass above zero), or the package's numbers
+ * come back. A tuning stored before the stack had knobs keeps its drawer and gets the package's stack.
  */
 export function parseTuning(text: string | null): CenterTuning | null {
   if (!text) return null;
@@ -223,6 +227,6 @@ export function parseTuning(text: string | null): CenterTuning | null {
     if (!shape || typeof shape !== 'object' || !candidate || typeof candidate !== 'object') return false;
     return Object.entries(shape).every(([field, entry]) => valid(entry, (candidate as Record<string, unknown>)[field], field));
   };
-  if (value && typeof value === 'object' && !('stack' in value)) value = { ...value, stack: stackBench };
-  return valid(bench, value) ? value as CenterTuning : null;
+  if (value && typeof value === 'object' && !('stack' in value)) value = { ...value, stack: stackIsland };
+  return valid(baseline, value) ? value as CenterTuning : null;
 }

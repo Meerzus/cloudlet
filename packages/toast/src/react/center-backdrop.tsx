@@ -54,11 +54,11 @@ export function useReducedTransparency(rootRef: RefObject<HTMLElement | null>): 
 }
 
 /**
- * The backdrop's constants, the one place to change them: five blur layers (one if the frame budget
+ * The backdrop's constants, the one place to change them: four blur layers (one if the frame budget
  * asks for it) and the blur kept while the page scrolls under the center (`scrollTint: true` shows
  * the tone alone then, see `BACKDROP_SCROLL`).
  */
-export const CENTER_BACKDROP: NotificationCenterBackdropConstants = { layers: 5, scrollTint: false };
+export const CENTER_BACKDROP: NotificationCenterBackdropConstants = { layers: 4, scrollTint: false };
 
 /** The most blur layers the styles place (each has its rule, see styles.css). */
 export const MAX_BACKDROP_LAYERS = 8;

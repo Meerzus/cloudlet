@@ -14,9 +14,23 @@ export function createCancellation() {
   return { signal: controller.signal, abort: (reason?: unknown) => controller.abort(reason) };
 }
 
+// Every controller a harness made, so a test file can dispose them all after each test.
+const made = new Set<Core>();
+
 export function harness(options?: ControllerOptions, clock = new ManualClock()) {
   const controller = createCloudletCore<unknown, AbortSignal>(options, { clock, createCancellation });
+  made.add(controller);
   return { controller, bridge: getRendererBridge(controller), clock };
+}
+
+/**
+ * Disposes every controller a harness made and is still open. A center that keeps its entries
+ * hears the other tabs of its key until its controller is disposed, so one a test leaves open would
+ * answer the next test's writes.
+ */
+export function disposeHarnesses(): void {
+  for (const controller of made) controller.dispose();
+  made.clear();
 }
 
 export function admit(controller: Core, spec: NotificationSpec<unknown> | string): NotificationHandle {

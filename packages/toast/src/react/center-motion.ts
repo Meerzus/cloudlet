@@ -29,15 +29,16 @@ export const CENTER_MOTION: NotificationCenterMotionConstants = {
   /** Reduced motion: opening, closing and the list change opacity only, for this long. */
   reduced: 80,
   /**
-   * A group: its cards move between the stack and the list on `expand` and `collapse` (as the
-   * reflow, critically damped); collapsed, each edge under the top card lies `step` px lower and
-   * `shrink` narrower than the one above; an edge's content shows over `reveal` ms from a `blur` px
-   * blur, as the heading row and the button under the stack swap; `cascade` 0 moves the cards together.
+   * A group: its cards move between the stack and the list on `expand` and `collapse` (the Island's
+   * shape springs, a little under critical: the cards pass their places slightly and settle);
+   * collapsed, each edge under the top card lies `step` px lower and `shrink` narrower than the one
+   * above; an edge's content shows over `reveal` ms from a `blur` px blur, as the heading row and
+   * the button under the stack swap; `cascade` 0 moves the cards together.
    */
   stack: {
-    expand: { stiffness: 448, damping: critical(448), mass: 1 },
-    collapse: { stiffness: 448, damping: critical(448), mass: 1 },
-    step: 8, shrink: 0.05, reveal: 160, blur: 4, cascade: 0,
+    expand: { stiffness: 900, damping: 60, mass: 2 },
+    collapse: { stiffness: 900, damping: 45, mass: 1 },
+    step: 10, shrink: 0.06, reveal: 160, blur: 4, cascade: 0,
   },
 };
 

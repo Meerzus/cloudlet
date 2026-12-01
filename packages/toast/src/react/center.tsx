@@ -40,10 +40,12 @@ import type { PartClass } from './card.js';
 // as fast as they go, so a click mid-way turns them; the heading row and the button under the
 // stack swap with a blur.
 //
-// While it is open the panel owns Escape (focus in it, on the hook's button or on the body) and a
-// primary press outside it and the button closes it, letting the press through to the page. Focus
-// goes to its heading when it opens and back to the hook's button when it closes from inside;
-// a notification that arrives while it is open is spoken in its own polite live region.
+// A center has as many buttons as the app spreads the hook's props on. While it is open the panel
+// owns Escape (focus in it, on one of its buttons or on the body) and a primary press outside it
+// and its buttons closes it, letting the press through to the page. Focus goes to its heading when
+// it opens; when it closes from inside, back to the button that opened it, else to what had focus
+// before, else to its first button. A notification that arrives while it is open is spoken in its
+// own polite live region.
 
 type Center = NotificationCenterController<ReactNode>;
 
@@ -86,8 +88,8 @@ export const defaultCenterLabels: NotificationCenterLabels = {
   clearAll: toasterLabels.clearAll, clearAllConfirm: toasterLabels.clearAllConfirm,
 };
 
-// The hook and the panel meet through the center: the panel's id for `aria-controls`, and the
-// button that opened it, for focus to come back to.
+// The hook and the panel meet through the center: the panel's id for `aria-controls`, the center's
+// buttons, and the one whose click opened it, for focus to come back to.
 const panelIds = new WeakMap<object, string>();
 let nextPanel = 0;
 function panelId(center: Center): string {
@@ -95,11 +97,75 @@ function panelId(center: Center): string {
   if (id === undefined) panelIds.set(center, id = `cloudlet-center-${++nextPanel}`);
   return id;
 }
-const triggers = new WeakMap<object, HTMLElement>();
-/** The connected button of `useNotificationCenter` for this center, if any. */
-export function centerTrigger(center: Center): HTMLElement | null {
-  const element = triggers.get(center);
-  return element?.isConnected ? element : null;
+const buttons = new WeakMap<object, Set<HTMLElement>>();
+const openers = new WeakMap<object, HTMLElement>();
+/** The center's buttons: the elements a hook's ref holds. One that left the document is not a button. */
+function centerButtons(center: Center): HTMLElement[] {
+  return [...buttons.get(center) ?? []].filter(element => element.isConnected);
+}
+/** The same, in the document's order. */
+function buttonsInOrder(center: Center): HTMLElement[] {
+  return centerButtons(center).sort((a, b) => a.compareDocumentPosition(b) & a.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+}
+
+/**
+ * The ref and the click of one `useNotificationCenter(center)`. Every element the ref is given is a
+ * button of the center until the ref lets it go, so the same props work on several buttons.
+ *
+ * React takes an element back by calling the ref with `null`, which does not say which element, and
+ * a ref function of the app that changes at every render lets the button go and gives it back in
+ * the same commit. So a `null` is settled once the commit is over: the elements that came back
+ * stay; else the hook's only button goes, or all of them when as many `null`s came as it holds
+ * buttons (the hook was given another center); short of that the one that left is told from the
+ * others by having left the document. A ref of the app that never passes `null` on leaves its
+ * element to that last rule alone.
+ */
+function connectButtons(center: Center) {
+  const own = new Set<HTMLElement>();
+  /** `null`s heard in this commit that no element has come back for. */
+  let released = 0;
+  let settling = false;
+  const forget = (element: HTMLElement) => {
+    own.delete(element);
+    buttons.get(center)?.delete(element);
+  };
+  const settle = () => {
+    settling = false;
+    for (const element of [...own]) {
+      if (element.isConnected) continue;
+      forget(element);
+      released -= 1;
+    }
+    if (released > 0 && released >= own.size) for (const element of [...own]) forget(element);
+    released = 0;
+  };
+  const ref = (element: HTMLElement | null) => {
+    if (!element) {
+      released += 1;
+      if (!settling) queueMicrotask(settle);
+      settling = true;
+      return;
+    }
+    let all = buttons.get(center);
+    if (!all) buttons.set(center, all = new Set());
+    // A button that is out of a live document has left for good: the center holds on to none.
+    if (element.isConnected) for (const other of [...all]) if (!other.isConnected) all.delete(other);
+    if (own.has(element)) released = Math.max(0, released - 1);
+    own.add(element);
+    all.add(element);
+  };
+  // React hands the click its event; a call without one is the hook's only button's.
+  const onClick = (event?: { readonly currentTarget: EventTarget | null }) => {
+    const actions = port(center);
+    if (center.getSnapshot().open) { actions.setOpen(false); return; }
+    const pressed = event?.currentTarget as HTMLElement | null | undefined;
+    const opener = pressed ? own.has(pressed) ? pressed : null : own.size === 1 ? [...own][0]! : null;
+    // Who opens it, for the panel to read as it opens: only a click of the hook opens as the person.
+    if (opener) openers.set(center, opener);
+    else openers.delete(center);
+    actions.setOpen(true);
+  };
+  return { ref, onClick };
 }
 
 const port = (center: Center): CenterPort => getCenterPort(center as NotificationCenterController<unknown>);
@@ -107,10 +173,7 @@ const port = (center: Center): CenterPort => getCenterPort(center as Notificatio
 /** The center's state and the props of the app's button that opens and closes it. */
 export function useNotificationCenter(center: Center): UseNotificationCenterResult {
   const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
-  const ref = useCallback((element: HTMLElement | null) => {
-    if (element) triggers.set(center, element);
-  }, [center]);
-  const onClick = useCallback(() => { port(center).setOpen(!center.getSnapshot().open); }, [center]);
+  const { ref, onClick } = useMemo(() => connectButtons(center), [center]);
   return {
     open: snapshot.open,
     unseen: snapshot.unseen,
@@ -1029,9 +1092,10 @@ function inertCopy(copy: HTMLElement) {
 
 /**
  * Escape, a press outside and focus in and out of the panel while it is open. Focus goes to the
- * heading at each opening (unless an agent opened it) and, when the center closes while focus is inside the panel or on the
- * body, back to the hook's button or else to what had focus before it opened, if a person can
- * reach it. A closing panel (its drawer still leaving) hears nothing.
+ * heading at each opening (unless an agent opened it) and, when the center closes while focus is
+ * inside the panel or on the body, to the first of these a person can reach: the button whose click
+ * opened it, what had focus before it opened, the center's first button in the document. A closing
+ * panel (its drawer still leaving) hears nothing.
  */
 function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, rootRef: RefObject<HTMLDivElement | null>, headingRef: RefObject<HTMLHeadingElement | null>) {
   const restored = useRef<HTMLElement | null>(null);
@@ -1042,12 +1106,12 @@ function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, 
     const view = doc.defaultView!;
     const active = doc.activeElement;
     const previous = active instanceof view.HTMLElement && active !== doc.body && !root.contains(active) ? active : null;
+    // The hook's click alone opens the center as the person; the app and an agent open it with no button.
+    const opener = actions.openedBy() === 'user' ? openers.get(center) ?? null : null;
     // An agent opens the center for the person to look, not to take their focus from where it is.
     if (actions.openedBy() !== 'agent') headingRef.current?.focus({ preventScroll: true });
-    const owned = (target: EventTarget | null) => {
-      const trigger = centerTrigger(center);
-      return target instanceof view.Node && (root.contains(target) || !!trigger?.contains(target));
-    };
+    const owned = (target: EventTarget | null) =>
+      target instanceof view.Node && (root.contains(target) || centerButtons(center).some(button => button.contains(target)));
     // Captured on the document, so the center hears Escape first and nothing behind it does.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
@@ -1056,12 +1120,12 @@ function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, 
       event.stopPropagation();
       actions.setOpen(false);
     };
-    // A primary press outside the panel and the hook's button; the press itself goes on to the page.
+    // A primary press outside the panel and every button of the center (each of them toggles it with
+    // its click); the press itself goes on to the page.
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || event.ctrlKey) return;
-      const trigger = centerTrigger(center);
       const path = event.composedPath();
-      if (path.includes(root) || (trigger && path.includes(trigger))) return;
+      if (path.includes(root) || centerButtons(center).some(button => path.includes(button))) return;
       actions.setOpen(false);
     };
     doc.addEventListener('keydown', onKeyDown, true);
@@ -1072,8 +1136,7 @@ function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, 
       // A layout cleanup runs while the panel is still in the document (closing or unmounting).
       const focused = doc.activeElement;
       if (focused && focused !== doc.body && !root.contains(focused)) return;
-      const trigger = centerTrigger(center);
-      restored.current = focusIfVisible(trigger) ? trigger : focusIfVisible(previous) ? previous : null;
+      restored.current = [opener, previous, ...buttonsInOrder(center)].find(element => focusIfVisible(element)) ?? null;
     };
   }, [open, center, actions, rootRef, headingRef]);
   // React puts focus back where it was before a commit when that element is still in the document:
@@ -1081,9 +1144,11 @@ function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, 
   useLayoutEffect(() => {
     const target = restored.current;
     restored.current = null;
+    // The button that opened the center is remembered for as long as it is open.
+    if (!open) openers.delete(center);
     if (open || !target) return;
     if (rootRef.current?.contains(target.ownerDocument.activeElement)) focusIfVisible(target);
-  }, [open, rootRef]);
+  }, [open, center, rootRef]);
 }
 
 /**

@@ -77,8 +77,8 @@ export interface NotificationCenterMotionConstants {
   readonly reduced: number;
   /**
    * A group of two notifications or more. Collapsed, up to two edges lie under its top card, each
-   * `step` px lower than the one above and narrower by `shrink` of the card's width (0.05 = 5 %, so
-   * 0.95 and 0.90). Its cards move between the stack and the list on `expand` and `collapse`; an
+   * `step` px lower than the one above and narrower by `shrink` of the card's width (0.06 = 6 %, so
+   * 0.94 and 0.88). Its cards move between the stack and the list on `expand` and `collapse`; an
    * edge's content shows over `reveal` ms from a `blur` px blur, as the group's heading row and the
    * button under the stack swap; the n-th card of the group starts once the first has covered
    * n × `cascade` of its way (0.06 = 6 % per card, up to the eighth; 0 moves them together).
@@ -105,7 +105,7 @@ export interface NotificationCenterMotionConstants {
  * one fades them back (at once under reduced motion).
  */
 export interface NotificationCenterBackdropConstants {
-  /** An integer from 1 to 8; 5 by default. */
+  /** An integer from 1 to 8; 4 by default. */
   readonly layers: number;
   /** `false` by default. */
   readonly scrollTint: boolean;
@@ -173,7 +173,10 @@ export interface NotificationCenterProps {
   readonly nonce?: string;
 }
 
-/** Spread on the app's own button: it opens and closes the center as the person. */
+/**
+ * Spread on the app's own button: it opens and closes the center as the person. A center takes as
+ * many buttons as these props are spread on; focus returns to the one that opened it.
+ */
 export interface NotificationCenterTriggerProps {
   readonly ref: (element: HTMLElement | null) => void;
   readonly 'aria-expanded': boolean;
