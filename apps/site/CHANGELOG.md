@@ -5,6 +5,14 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
+## Unreleased
+
+### Website
+
+- On `/color-picker` the page's paint no longer jumps when, while you drag the page color, its
+  lightness passes another palette color's: two colors of nearly the same lightness now trade places
+  on the paint smoothly, blending as they pass, instead of swapping in one frame.
+
 ## 2026-12-01
 
 ### Website
