@@ -2,7 +2,7 @@
 
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { describeTarget, resolveTarget, targetShown } from './geometry';
+import { describeTarget, resolveTarget, targetShown, type ResolveOptions } from './geometry';
 import { useOnboardingReminder, type OnboardingFinish, type OnboardingProps, type OnboardingStep, type OnboardingWait } from './onboarding';
 import { isFinished, localStore, markFinished, nextShowAt, readRecord, remindEndsAt, resolveRemind, watchRecord, writeRecord } from './storage';
 
@@ -460,9 +460,9 @@ const DEFAULT_NAME = 'onboarding';
 const DEFAULT_LABEL = 'Tour';
 
 /** The step's target, when it is on the page and shown, as the tour looks for it. */
-function targetOnPage(step: OnboardingStep): boolean {
+function targetOnPage(step: OnboardingStep, options: ResolveOptions): boolean {
   if (typeof document === 'undefined') return false;
-  const element = resolveTarget(step.target, document);
+  const element = resolveTarget(step.target, document, options);
   return element !== null && targetShown(element);
 }
 
@@ -475,10 +475,10 @@ const noTime = (step: OnboardingStep) => step.timeout !== undefined && (Number.i
  * there through `before` — except for the current step that shows without its target: after its
  * `timeout` ran out (`missed`), or with no time to wait. The tour gives that one Next.
  */
-function waitsForPerson(step: OnboardingStep, current: boolean, missed: string | null): boolean {
+function waitsForPerson(step: OnboardingStep, current: boolean, missed: string | null, options: ResolveOptions): boolean {
   if (step.advanceOn === undefined || step.target === undefined) return false;
   if (!current) return true;
-  return missed !== step.id && !(noTime(step) && !targetOnPage(step));
+  return missed !== step.id && !(noTime(step) && !targetOnPage(step, options));
 }
 
 const sameSteps = (a: readonly OnboardingEntryStep[], b: readonly OnboardingEntryStep[]) =>
@@ -557,7 +557,9 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
   props: Props,
   options: OnboardingAgentOptions = {},
 ): Props {
-  const { steps, open, defaultOpen = false, onOpenChange, step, defaultStep, onStepChange, onFinish, storageKey, remind } = props;
+  const { steps, open, defaultOpen = false, onOpenChange, step, defaultStep, onStepChange, onFinish, storageKey, remind, testIdAttribute } = props;
+  /** How the tour finds its targets: the agent reads them the same way. */
+  const finding: ResolveOptions = { testIdAttribute };
   const initialStep = defaultStep ?? steps[0]?.id ?? '';
   /** The hook holds a tour that reminds: it opens when a reminder is due, as the tour itself does. */
   const reminds = open === undefined && defaultOpen && storageKey !== undefined && remind !== undefined;
@@ -762,11 +764,11 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
     // The step that missed its target is no longer current: it waits again when it comes back.
     if (missed.current !== null && missed.current !== currentStep?.id) missed.current = null;
     const shownSteps: OnboardingEntryStep[] = steps.map((item) => ({
-      id: item.id, title: item.title, body: item.body ?? null, waitsForPerson: waitsForPerson(item, item === currentStep, missed.current),
+      id: item.id, title: item.title, body: item.body ?? null, waitsForPerson: waitsForPerson(item, item === currentStep, missed.current, finding),
     }));
     const current = currentStep ? shownSteps[steps.indexOf(currentStep)]! : null;
     const freshWaiting: OnboardingEntryWaiting | null = currentStep && wait && wait.step === currentStep.id
-      ? { step: wait.step, for: wait.for, target: currentStep.target === undefined ? null : describeTarget(currentStep.target) }
+      ? { step: wait.step, for: wait.for, target: currentStep.target === undefined ? null : describeTarget(currentStep.target, finding) }
       : null;
     const keptWaiting = old && sameWaiting(old.waiting, freshWaiting) ? old.waiting : freshWaiting && freeze(freshWaiting);
     const actions: OnboardingAction[] = [];
@@ -854,7 +856,7 @@ export function useOnboardingAgent<Props extends OnboardingProps>(
     if (next) missed.current = null;
     else if (previous && committed.current?.entry.step === previous.step) {
       const shown = steps.find((item) => item.id === previous.step);
-      if (shown && shown.target !== undefined && !targetOnPage(shown)) missed.current = previous.step;
+      if (shown && shown.target !== undefined && !targetOnPage(shown, finding)) missed.current = previous.step;
     }
     setWait(next);
     props.onWaitChange?.(next);

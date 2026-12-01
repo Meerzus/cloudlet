@@ -685,6 +685,81 @@ describe('Onboarding steps that wait for the target', () => {
   });
 });
 
+describe('Onboarding target forms', () => {
+  /** The step found its target when a press on it moves the tour on (the listener sits on the element found). */
+  const pressMovesOn = async (name: string) => {
+    fireEvent.click(screen.getByRole('button', { name }));
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  };
+  const one = (target: OnboardingStep['target']): OnboardingStep[] => [{ id: 'press', target, title: 'Press it', advanceOn: 'click', timeout: 0 }, { id: 'after', title: 'After' }];
+
+  it('finds { id }, even one a selector would need escaping for', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<><button id="1st:new" type="button">New</button><Onboarding steps={one({ id: '1st:new' })} defaultOpen reducedMotion /></>);
+    await screen.findByRole('dialog', { name: 'Press it' });
+    expect(warn).not.toHaveBeenCalled();
+    await pressMovesOn('New');
+  });
+
+  it('finds { testId } by data-testid, escaping the value', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(<><button data-testid='say "new"' type="button">New</button><Onboarding steps={one({ testId: 'say "new"' })} defaultOpen reducedMotion /></>);
+    await screen.findByRole('dialog', { name: 'Press it' });
+    expect(warn).not.toHaveBeenCalled();
+    await pressMovesOn('New');
+  });
+
+  it('finds { testId } by the attribute testIdAttribute names, and not by data-testid then', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    render(
+      <>
+        <button data-testid="new" type="button">Wrong</button>
+        <button data-cy="new" type="button">New</button>
+        <Onboarding steps={one({ testId: 'new' })} testIdAttribute="data-cy" defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Press it' });
+    fireEvent.click(screen.getByRole('button', { name: 'Wrong' }));
+    await passed();
+    expect(dialog()).toHaveAccessibleName('Press it');
+    await pressMovesOn('New');
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('takes an element itself', async () => {
+    const element = document.createElement('button');
+    element.type = 'button';
+    element.textContent = 'New';
+    document.body.append(element);
+    try {
+      render(<Onboarding steps={one(element)} defaultOpen reducedMotion />);
+      await screen.findByRole('dialog', { name: 'Press it' });
+      await pressMovesOn('New');
+    } finally {
+      element.remove();
+    }
+  });
+
+  it('warns in development about targets that can never point at anything, once each', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps = [
+      { id: 'empty', target: { id: '' }, title: 'Empty id' },
+      { id: 'broken', target: '##', title: 'Broken' },
+      { id: 'odd', target: 42, title: 'Odd' },
+    ] as unknown as OnboardingStep[];
+    const { rerender } = render(<Onboarding steps={steps} testIdAttribute="not an attribute" />);
+    rerender(<Onboarding steps={[...steps]} testIdAttribute="not an attribute" />);
+    const messages = warn.mock.calls.map(([message]) => String(message));
+    expect(messages).toEqual([
+      'Onboarding: testIdAttribute "not an attribute" is not an attribute name; { testId } targets find nothing.',
+      'Onboarding: the target of step "empty" is an { id } without a value; the step can never point at it.',
+      'Onboarding: the target of step "broken" is selector "##", which does not parse; the step can never point at it.',
+      'Onboarding: the target of step "odd" is number, which is not a selector, { id }, { testId }, an element, a ref or a function; the step can never point at it.',
+    ]);
+  });
+});
+
 describe('Onboarding steps that wait for their target to appear', () => {
   const LATE: readonly OnboardingStep[] = [
     { id: 'create', target: '#create', title: 'Create a project' },

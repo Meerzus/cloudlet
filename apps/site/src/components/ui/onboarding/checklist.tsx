@@ -3,8 +3,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { springEasing, type SpringConfig } from '@/lib/spring';
-import { resolveTarget, targetShown } from './geometry';
-import { MOTION, Onboarding, prefersStill, snapshot, useControllable, type OnboardingFinish, type OnboardingStep, type OnboardingWait } from './onboarding';
+import { resolveTarget, targetShown, type ResolveOptions } from './geometry';
+import { MOTION, Onboarding, prefersStill, snapshot, useControllable, useTargetWarnings, type OnboardingFinish, type OnboardingStep, type OnboardingWait } from './onboarding';
 import { SPRING_STEP, SpringChannel } from './spring-channel';
 import {
   checklistProgress,
@@ -112,6 +112,8 @@ export interface OnboardingChecklistProps {
   readonly labels?: Partial<OnboardingChecklistLabels>;
   /** Moves without growth, like the system's reduced motion or a `data-reduced-motion` ancestor of `<body>`. */
   readonly reducedMotion?: boolean;
+  /** The attribute a `{ testId }` target is found by, as in the tour: `data-testid` by default. */
+  readonly testIdAttribute?: string | undefined;
   /** Class on the checklist; set `--onboarding-*` and `--onboarding-checklist-*` variables through it. */
   readonly className?: string;
 }
@@ -297,8 +299,8 @@ const focusLost = (document: Document) => {
 const NO_DONE: readonly string[] = [];
 
 /** The step's target is on the page and shown, as the tour looks for it. */
-function targetThere(step: OnboardingStep, document: Document): boolean {
-  const element = resolveTarget(step.target, document);
+function targetThere(step: OnboardingStep, document: Document, options: ResolveOptions): boolean {
+  const element = resolveTarget(step.target, document, options);
   return element !== null && targetShown(element);
 }
 
@@ -370,9 +372,11 @@ export function OnboardingChecklist({
   overlay = 'none',
   labels: partial,
   reducedMotion = false,
+  testIdAttribute,
   className,
 }: OnboardingChecklistProps) {
   const labels = { ...DEFAULT_CHECKLIST_LABELS, ...partial };
+  useTargetWarnings(steps, testIdAttribute);
   const [open, setOpen, setOwnOpen] = useControllable(openProp, defaultOpen, onOpenChange);
   const [expanded, setExpanded, setOwnExpanded] = useControllable(expandedProp, defaultExpanded, onExpandedChange);
   const [active, setActive, setOwnActive] = useControllable<string | null>(activeProp, null, onActiveChange);
@@ -654,8 +658,8 @@ export function OnboardingChecklist({
   /** The task whose show the person ended: the change of `active` it asked for is not asked again. */
   const released = useRef<string | null>(null);
   const activeKey = showing && active !== null && !doneSet.has(active) && steps.some((step) => step.id === active) ? active : null;
-  const current = useRef({ steps, show, active, showing, doneSet });
-  current.current = { steps, show, active, showing, doneSet };
+  const current = useRef({ steps, show, active, showing, doneSet, testIdAttribute });
+  current.current = { steps, show, active, showing, doneSet, testIdAttribute };
   useLayoutEffect(() => {
     if (activeKey === null) {
       setArming(null);
@@ -686,13 +690,13 @@ export function OnboardingChecklist({
   useLayoutEffect(() => {
     const step = current.current.show?.step;
     if (showId === null || !step || step.target === undefined || !waitsNot(step)) return;
-    if (!targetThere(step, document)) lost.current = true;
+    if (!targetThere(step, document, { testIdAttribute: current.current.testIdAttribute })) lost.current = true;
   }, [showId]);
   const onShowWait = (wait: OnboardingWait | null) => {
     const now = current.current.show;
     // The wait ended: the target came, or the timeout ran out without it.
     if (wait !== null || !now?.open || now.step.target === undefined) return;
-    lost.current = !targetThere(now.step, document);
+    lost.current = !targetThere(now.step, document, { testIdAttribute: current.current.testIdAttribute });
   };
   const onShowFinish = ({ reason, step: id }: OnboardingFinish) => {
     setShow((now) => (now ? { ...now, open: false } : now));
@@ -714,6 +718,7 @@ export function OnboardingChecklist({
       exit={show?.exit ?? 'collapse'}
       labels={{ skip: labels.close }}
       reducedMotion={reducedMotion}
+      testIdAttribute={testIdAttribute}
       className={`onboarding-checklist-show${shownStep?.target === undefined ? '' : ' onboarding-checklist-show-aimed'}${className ? ` ${className}` : ''}`}
     />
   );

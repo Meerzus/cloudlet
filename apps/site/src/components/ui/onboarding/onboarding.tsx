@@ -15,11 +15,13 @@ import {
   placePill,
   resolveTarget,
   roundedRectPath,
+  targetProblem,
   targetShown,
   type OnboardingPlacement,
   type OnboardingTarget,
   type PillLayout,
   type Rect,
+  type ResolveOptions,
   type Size,
 } from './geometry';
 import { SPRING_STEP, SpringChannel } from './spring-channel';
@@ -200,6 +202,11 @@ export interface OnboardingProps {
   readonly labels?: Partial<OnboardingLabels>;
   /** Moves without flight, like the system's reduced motion or a `data-reduced-motion` ancestor of `<body>`. */
   readonly reducedMotion?: boolean;
+  /**
+   * The attribute a `{ testId }` target is found by: `data-testid` by default; `data-test`, `data-cy`
+   * or `data-qa` to match the app's tests.
+   */
+  readonly testIdAttribute?: string | undefined;
   /** Class on the tour's layer; set `--onboarding-*` variables through it. */
   readonly className?: string;
 }
@@ -945,8 +952,8 @@ function waitLimit(step: OnboardingStep): number {
 }
 
 /** The step's target, when it is on the page and shown. */
-function shownTarget(step: OnboardingStep, document: Document): Element | null {
-  const element = resolveTarget(step.target, document);
+function shownTarget(step: OnboardingStep, document: Document, options: ResolveOptions): Element | null {
+  const element = resolveTarget(step.target, document, options);
   return element && targetShown(element) ? element : null;
 }
 
@@ -1102,6 +1109,32 @@ export function useOnboardingReminder({ enabled, storageKey, remind, onDue }: On
   }, [enabled, storageKey, every, span]);
 }
 
+/**
+ * Development warnings for targets that can never point at anything — an empty or broken selector,
+ * an `{ id }` or `{ testId }` without a value, a value of no known form — and for a `testIdAttribute`
+ * that is not an attribute name. Each one once per component.
+ * Shared with the checklist.
+ */
+export function useTargetWarnings(steps: readonly OnboardingStep[], testIdAttribute: string | undefined): void {
+  const warned = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'production' || typeof document === 'undefined') return;
+    warned.current ??= new Set();
+    const warn = (message: string) => {
+      if (warned.current!.has(message)) return;
+      warned.current!.add(message);
+      console.warn(message);
+    };
+    if (testIdAttribute !== undefined && !/^[A-Za-z_][\w.:-]*$/.test(testIdAttribute)) {
+      warn(`Onboarding: testIdAttribute ${JSON.stringify(testIdAttribute)} is not an attribute name; { testId } targets find nothing.`);
+    }
+    for (const step of steps) {
+      const problem = targetProblem(step.target, document);
+      if (problem) warn(`Onboarding: the target of step "${step.id}" is ${problem}; the step can never point at it.`);
+    }
+  });
+}
+
 // --- Component ------------------------------------------------------------------------------------
 
 /**
@@ -1152,9 +1185,11 @@ export function Onboarding({
   exit = 'collapse',
   labels: partial,
   reducedMotion = false,
+  testIdAttribute,
   className,
 }: OnboardingProps) {
   const labels = { ...DEFAULT_LABELS, ...partial };
+  const finding: ResolveOptions = { testIdAttribute };
   const initialStep = defaultStep ?? steps[0]?.id ?? '';
   /** The tour opens on its own when a reminder is due rather than once: it starts closed and asks the schedule. */
   const reminds = openProp === undefined && defaultOpen && storageKey !== undefined && remind !== undefined;
@@ -1206,6 +1241,7 @@ export function Onboarding({
       console.warn(`Onboarding: remind.${field} (${JSON.stringify(given[field])}) is not a positive duration such as '6h' or '7d'; the default is used.`);
     }
   }, [remindGiven, keyGiven, remindEvery, remindFor]);
+  useTargetWarnings(steps, testIdAttribute);
   const showing = mounted && open && step !== undefined;
   // The layer stays while it closes: `exiting` holds it until the stage has settled.
   const [wasShowing, setWasShowing] = useState(showing);
@@ -1278,8 +1314,8 @@ export function Onboarding({
   const shownId = useRef<string | null>(null);
   const copy = useRef<HTMLElement | null>(null);
   const placement = step?.placement ?? 'auto';
-  const latest = useRef({ steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit, placement, onWaitChange });
-  latest.current = { steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit, placement, onWaitChange };
+  const latest = useRef({ steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit, placement, onWaitChange, finding });
+  latest.current = { steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit, placement, onWaitChange, finding };
   /** The last press on the page (see `pressedOutside`). */
   const press = useRef<Press | null>(null);
   /** The tour is showing as of the last commit: an unmount then returns focus. */
@@ -1325,7 +1361,7 @@ export function Onboarding({
     const s = stage.current;
     const element = root.current;
     if (controller.signal.aborted || run.current?.controller !== controller || waitFor.current !== 'before' || !s || !element) return;
-    const found = shownTarget(current, element.ownerDocument);
+    const found = shownTarget(current, element.ownerDocument, latest.current.finding);
     if (current.target !== undefined && !found) {
       waitFor.current = 'target';
       setWait((now) => (now ? { ...now, for: 'target' } : now));
@@ -1415,12 +1451,12 @@ export function Onboarding({
     gate.current = null;
     // A step that became current: the previous step's `before` is over, this step's runs now.
     const preparing = same ? false : prepare(current);
-    const resolved = preparing ? null : shownTarget(current, document);
+    const resolved = preparing ? null : shownTarget(current, document, latest.current.finding);
     // A target that is not on the page yet is waited for (the watch below); with no time to wait the step shows in the centre now.
     const waiting = preparing || (current.target !== undefined && resolved === null && waitLimit(current) > 0);
     const lost = current.target !== undefined && resolved === null && !waiting;
     if (lost && process.env.NODE_ENV !== 'production') {
-      console.warn(`Onboarding: the target of step "${current.id}" (${describeTarget(current.target!)}) is not on the page; the step shows in the centre.`);
+      console.warn(`Onboarding: the target of step "${current.id}" (${describeTarget(current.target!, latest.current.finding)}) is not on the page; the step shows in the centre.`);
     }
     setMissing(lost);
     if (waiting) {
@@ -1480,7 +1516,7 @@ export function Onboarding({
         console.warn(
           preparing
             ? `Onboarding: before of step "${current.id}" did not finish within ${limit} ms; its signal is aborted and the step shows${current.target === undefined ? '' : ' in the centre'}.`
-            : `Onboarding: the target of step "${current.id}" (${describeTarget(current.target!)}) did not appear within ${limit} ms; the step shows in the centre.`,
+            : `Onboarding: the target of step "${current.id}" (${describeTarget(current.target!, latest.current.finding)}) did not appear within ${limit} ms; the step shows in the centre.`,
         );
       }
       s.show(found, latest.current.placement, false);
@@ -1490,7 +1526,7 @@ export function Onboarding({
       cancel = null;
       if (done) return;
       // While `before` runs the target is not looked for yet; a previous target leaving still closes the cutout where it is.
-      const found = waitFor.current === 'before' ? null : shownTarget(current, document);
+      const found = waitFor.current === 'before' ? null : shownTarget(current, document, latest.current.finding);
       if (found) settle(found);
       else s.recheck();
     };
@@ -1498,7 +1534,7 @@ export function Onboarding({
       if (done) return;
       const preparing = waitFor.current === 'before';
       if (preparing) run.current?.controller.abort();
-      settle(current.target === undefined ? null : shownTarget(current, document), preparing);
+      settle(current.target === undefined ? null : shownTarget(current, document, latest.current.finding), preparing);
     };
     const schedule = () => {
       if (done || cancel) return;

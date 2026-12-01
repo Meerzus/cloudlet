@@ -603,6 +603,18 @@ describe('useOnboardingAgent with steps that wait', () => {
     vi.useRealTimers();
   });
 
+  it('names an { id } or { testId } target it waits for, with the tour\'s testIdAttribute', async () => {
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [STEPS[0]!, { id: 'by-id', target: { id: 'later' }, title: 'By id' }, { id: 'by-test-id', target: { testId: 'later' }, title: 'By test id' }];
+    render(<LaterPage agent={agent} steps={steps} testIdAttribute="data-cy" />);
+    expect((await run(agent, 'start', ['by-id'])).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toEqual({ step: 'by-id', for: 'target', target: 'id "later"' });
+    expect((await run(agent, 'go', ['by-test-id'])).ok).toBe(true);
+    await settle();
+    expect(waitingOf(agent)).toEqual({ step: 'by-test-id', for: 'target', target: 'test id "later" ([data-cy])' });
+  });
+
   it('says the current step is waiting for its target until it appears, and refuses next meanwhile', async () => {
     const agent = createAgent();
     const changes = recorder(agent);
