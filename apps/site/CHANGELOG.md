@@ -9,6 +9,10 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 
 ### Website
 
+- The install section's component switch on `/` and the device switch on `/toaster` show the active
+  choice readably from the first frame: until the sliding highlight is in place (before the page's
+  script runs, or without it), the active segment carries the highlight itself instead of showing a
+  light label on the light row.
 - On `/`, the Toaster scene ("Same toasts. Softer landing.") says that Toaster shows the
   notifications one at a time, each for its full time, so after Send three its phone empties later
   than the plain stack: in the text above the phones and in the Toaster phone's caption.

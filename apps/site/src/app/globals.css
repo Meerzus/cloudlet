@@ -1002,8 +1002,16 @@ html[data-device='foldable'] .fs-status {
 .device-switch-option:hover {
   color: var(--foreground);
 }
+/* Until the sliding highlight has landed (no JS yet, before hydration), the active option carries the
+   highlight itself, so its light label never stands on the glass. */
 .device-switch-option.is-active {
   color: var(--background);
+  background: var(--foreground);
+}
+[data-segment-ready] .device-switch-option.is-active {
+  background: transparent;
+  /* Kept under the highlight while it fades in (150 ms), then dropped. */
+  transition: color 200ms ease, background-color 0s linear 150ms;
 }
 .device-switch-indicator {
   inset-block: 0.25rem;
