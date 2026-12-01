@@ -38,6 +38,9 @@ function note(error: unknown): void {
 const NO_CHANGES: readonly AgentChange[] = Object.freeze([]);
 // One commit of a component changes a handful of records; a longer list is a broken component.
 const MOST_CHANGES = 1_000;
+// One cloudlet_act result carries at most this many changes, the newest: a call that waits for allow
+// beside a busy component would otherwise hand the model thousands of records.
+const MOST_ACT_CHANGES = 200;
 const SOURCES: readonly unknown[] = ['user', 'agent', 'app', 'system'];
 const optionalText = (value: unknown): value is string | undefined => value === undefined || typeof value === 'string';
 
@@ -308,7 +311,13 @@ export function createAgent(options?: AgentOptions): Agent {
     answered = true;
     stop?.();
     stop = undefined;
-    return Object.freeze({ ...result, changes: changes.length ? Object.freeze(changes) : NO_CHANGES });
+    const dropped = Math.max(0, changes.length - MOST_ACT_CHANGES);
+    const kept = dropped ? changes.slice(dropped) : changes;
+    return Object.freeze({
+      ...result,
+      changes: kept.length ? Object.freeze(kept) : NO_CHANGES,
+      ...(dropped ? { changesDropped: dropped } : {}),
+    });
   };
 
   const callTool = ((name: unknown, input?: unknown, options?: unknown): Promise<AgentToolResult> => {

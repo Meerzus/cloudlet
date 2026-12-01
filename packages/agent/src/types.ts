@@ -347,13 +347,14 @@ export interface AgentSnapshotToolResult {
 }
 
 /**
- * What `cloudlet_act` answers: the call's {@link ActResult} and every change {@link Agent.subscribe}
+ * What `cloudlet_act` answers: the call's {@link ActResult} and the changes {@link Agent.subscribe}
  * heard from the moment the call started running (after the calls queued before it) until it
- * answered, whoever made it. An invalid call ran nothing and has no changes.
+ * answered, whoever made it — the newest 200; `changesDropped` counts the older ones left out and
+ * is there only when some were. An invalid call ran nothing and has no changes.
  *
  * @experimental The protocol may change in any 0.x release.
  */
-export type AgentActToolResult = ActResult & { readonly changes: readonly AgentChange[] };
+export type AgentActToolResult = ActResult & { readonly changes: readonly AgentChange[]; readonly changesDropped?: number };
 
 /**
  * What a tool answers when it could not run: an unknown name, input `cloudlet_snapshot` does not
