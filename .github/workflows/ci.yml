@@ -41,7 +41,13 @@ jobs:
       # The landing consumes the built package dist, so it builds after pack:local.
       - run: npm run build:site
       - run: npm run notices && git diff --exit-code -- packages/toast/LICENSE packages/toast/THIRD_PARTY_NOTICES.md
-      - run: npx playwright install --with-deps chromium firefox webkit
+      # apt on a runner now and then cannot reach its mirror; the install is safe to repeat.
+      - run: |
+          for attempt in 1 2 3; do
+            npx playwright install --with-deps chromium firefox webkit && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 30
+          done
       - run: npm run test:e2e -- --workers=3
       - uses: actions/upload-artifact@v7
         if: always()
@@ -64,7 +70,13 @@ jobs:
       - run: npm install --global npm@11.12.1
       - run: npm ci
       - run: npm run pack:local
-      - run: npx playwright install --with-deps chromium firefox webkit
+      # apt on a runner now and then cannot reach its mirror; the install is safe to repeat.
+      - run: |
+          for attempt in 1 2 3; do
+            npx playwright install --with-deps chromium firefox webkit && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 30
+          done
       - run: npm run test:consumers
       - uses: actions/upload-artifact@v7
         if: always()
@@ -102,7 +114,13 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix registry/tooling --ignore-scripts --no-audit --no-fund
       - run: npm run pack:local
-      - run: npx playwright install --with-deps chromium firefox webkit
+      # apt on a runner now and then cannot reach its mirror; the install is safe to repeat.
+      - run: |
+          for attempt in 1 2 3; do
+            npx playwright install --with-deps chromium firefox webkit && break
+            [ "$attempt" -lt 3 ] || exit 1
+            sleep 30
+          done
       - run: npm run test:registry
       - uses: actions/upload-artifact@v7
         if: always()
