@@ -124,7 +124,12 @@ const textTargets = (page, scope = null) =>
         const { overflowX, overflowY } = getComputedStyle(element);
         if (overflowX === 'visible' && overflowY === 'visible') continue;
         const r = element.getBoundingClientRect();
-        clip = { left: Math.max(clip.left, r.left), top: Math.max(clip.top, r.top), right: Math.min(clip.right, r.right), bottom: Math.min(clip.bottom, r.bottom) };
+        // A scroller whose hidden side fades out (`data-more-start` / `data-more-end`, a 2.5rem mask in kit.css)
+        // hints at more segments there: the fading band is cut off like the scrolled-away part, not scored.
+        const fade = 2.5 * parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const fadeLeft = element.hasAttribute('data-more-start') ? fade : 0;
+        const fadeRight = element.hasAttribute('data-more-end') ? fade : 0;
+        clip = { left: Math.max(clip.left, r.left + fadeLeft), top: Math.max(clip.top, r.top), right: Math.min(clip.right, r.right - fadeRight), bottom: Math.min(clip.bottom, r.bottom) };
       }
       const inHeader = Boolean(parent.closest('.site-header'));
       if (!inHeader) clip.top = Math.max(clip.top, under);
