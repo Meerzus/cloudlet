@@ -61,11 +61,16 @@ export interface OnboardingStep {
   /** Side of the target for the pill; `auto` (the default) picks the side where it fits. */
   readonly placement?: OnboardingPlacement;
   /**
-   * Go on when the person acts on the target: `'click'` on a press, an `OnboardingAdvance` on its
-   * event. The step waits for the person: the pill has no Next and → does nothing (a step without a
-   * target, or a target that is not found, keeps Next).
+   * Also go on when the person acts on the target: `'click'` on a press, an `OnboardingAdvance` on its
+   * event. Next and → still go on as well, unless the step has `requireAction`.
    */
   readonly advanceOn?: 'click' | OnboardingAdvance;
+  /**
+   * The step goes on only when the person acts on its target: the pill has no Next, → does nothing,
+   * and an agent's `next` is refused. It goes on by `advanceOn`, or by a press on the target without
+   * one. A step without a target, or one whose target is not found, keeps Next.
+   */
+  readonly requireAction?: boolean;
   /**
    * How long, in ms, the step waits for a target that is not on the page (or not shown) when it
    * becomes current: the pill already shows the step with Next off, the cutout holds where it was,
@@ -951,6 +956,11 @@ function waitLimit(step: OnboardingStep): number {
   return Number.isNaN(limit) || limit < 0 ? 0 : limit;
 }
 
+/** How the step goes on by the person's action: its `advanceOn`, or a press for a step that requires the action without one. */
+function advanceOf(step: OnboardingStep): OnboardingStep['advanceOn'] {
+  return step.advanceOn ?? (step.requireAction === true ? 'click' : undefined);
+}
+
 /** The step's target, when it is on the page and shown. */
 function shownTarget(step: OnboardingStep, document: Document, options: ResolveOptions): Element | null {
   const element = resolveTarget(step.target, document, options);
@@ -1160,8 +1170,8 @@ export function useTargetWarnings(steps: readonly OnboardingStep[], testIdAttrib
  * takes arrows. A live region speaks "Step 2 of 5. Title. Text". Closing (or unmounting while open)
  * returns focus to the element that had it when the tour opened, or to the control pressed to open it
  * where the browser does not focus a pressed button. The app closing it through `open` folds it back,
- * or opens it away like Done with `exit="complete"`. A step with `advanceOn` goes on when
- * the target is pressed, or on its event there. With `storageKey` the tour remembers that it was completed or skipped and
+ * or opens it away like Done with `exit="complete"`. A step with `advanceOn` also goes on when
+ * the target is pressed, or on its event there; with `requireAction` only so, without Next. With `storageKey` the tour remembers that it was completed or skipped and
  * does not open on its own again; with `remind` as well it opens on its own again every so often for
  * a while — at mount or when the person comes back to the tab, never while they type in a field or
  * have a modal dialog open.
@@ -1278,8 +1288,9 @@ export function Onboarding({
    */
   const [wait, setWait] = useState<{ readonly step: string; readonly generation: number; readonly for: OnboardingWait['for'] } | null>(null);
   const pending = showing && wait !== null;
-  // A step without a target has nothing to act on: it keeps Next.
-  const waits = step?.advanceOn !== undefined && step.target !== undefined && !missing;
+  // A step that requires the person to act on its target has no Next; one without a target, or whose
+  // target was not found, has nothing to act on and keeps it.
+  const waits = step?.requireAction === true && step.target !== undefined && !missing;
 
   const ids = useId();
   const titleId = `${ids}-title`;
@@ -1699,16 +1710,17 @@ export function Onboarding({
     element.animate({ opacity: [opacity, 1] }, { duration: (PULSE.settle * (1 - opacity)) / (1 - PULSE.low), easing: 'ease-out' });
   }, [pending]);
 
-  // A step that waits for the person: a press on its target, or its `advanceOn` event there that
-  // `when` lets through, goes on (the target's own handlers run as usual). Listens once the target is
+  // A step with `advanceOn` (or `requireAction`, which goes on by a press without one): a press on its
+  // target, or its `advanceOn` event there that `when` lets through, goes on — next to Next, unless
+  // the step requires the action (the target's own handlers run as usual). Listens once the target is
   // there: a step still waiting for it has none yet. `when` is read when the event comes, so a new
   // function on every render does not re-attach the listener. The tour moves on once the event has
   // reached every listener: a browser renders between listeners of a real press, so moving on at
   // once would run the next step's `before` before the app's own handler — a File button that
   // toggles its menu would close the menu that `before` just opened.
-  const advance = step?.advanceOn;
+  const advance = step ? advanceOf(step) : undefined;
   const advanceEvent = advance === undefined ? undefined : advance === 'click' ? 'click' : advance.event;
-  const waitsKey = waits ? stepKey : undefined;
+  const waitsKey = advance !== undefined && step?.target !== undefined && !missing ? stepKey : undefined;
   const when = useRef(advance);
   when.current = advance;
   useEffect(() => {

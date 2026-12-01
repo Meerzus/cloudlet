@@ -473,6 +473,30 @@ describe('OnboardingChecklist task shows', () => {
     expect(onDoneChange).toHaveBeenCalledWith(['name']);
   });
 
+  it('gives the show of a task whose step says requireAction: false a Done that marks it, beside the press on its target', async () => {
+    const steps: OnboardingStep[] = [
+      { id: 'create', target: '#create', title: 'Create a project', requireAction: false },
+      { id: 'search', target: '#search', title: 'Find anything', requireAction: false },
+      { id: 'invite', title: 'Invite your team' },
+    ];
+    const onDoneChange = vi.fn<(done: readonly string[]) => void>();
+    render(<Page steps={steps} open defaultExpanded onDoneChange={onDoneChange} />);
+    pick('Create a project');
+    await settle();
+    expect(tourLayer()).not.toHaveClass('onboarding-checklist-show-lost');
+    expect(within(dialog()).getAllByRole('button').map((button) => button.textContent)).toEqual(['Close', 'Done']);
+    fireEvent.click(showButton('Done'));
+    expect(onDoneChange).toHaveBeenLastCalledWith(['create']);
+    await settle(500);
+    // The press on the target still marks it as well.
+    fireEvent.click(pill());
+    pick('Find anything');
+    await settle();
+    fireEvent.click(document.querySelector('#search')!);
+    act(() => vi.advanceTimersByTime(0));
+    expect(onDoneChange).toHaveBeenLastCalledWith(['create', 'search']);
+  });
+
   it('shows a task without a target in the centre, where Done marks it', async () => {
     const onDoneChange = vi.fn<(done: readonly string[]) => void>();
     render(<Page open defaultExpanded onDoneChange={onDoneChange} />);
@@ -504,7 +528,8 @@ describe('OnboardingChecklist task shows', () => {
     expect(tourLayer()).not.toHaveAttribute('data-pending');
     expect(dialog()).toHaveAccessibleName('Open the inspector');
     // The tour gives a step whose target was not found its Done back; the checklist's show hides it.
-    expect(tourLayer()).toHaveClass('onboarding-checklist-show-aimed');
+    expect(tourLayer()).toHaveClass('onboarding-checklist-show-aimed', 'onboarding-checklist-show-lost');
+    expect(readFileSync(resolve('apps/site/src/components/ui/onboarding/checklist.css'), 'utf8')).toContain('.onboarding.onboarding-checklist-show-lost .onboarding-primary { display: none; }');
     fireEvent.keyDown(document, { key: 'ArrowRight' });
     expect(onActiveChange).toHaveBeenLastCalledWith(null);
     expect(onDoneChange).not.toHaveBeenCalled();

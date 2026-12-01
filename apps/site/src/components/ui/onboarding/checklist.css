@@ -267,5 +267,5 @@
   :is(.onboarding-checklist-pill, .onboarding-checklist-task, .onboarding-checklist-button):focus-visible { outline: 2px solid Highlight; outline-offset: -2px; box-shadow: none; }
 }
 
-/* A task's show is the tour's layer (checklist.tsx). A task with a target is marked by acting on it, so its pill has no Done — nor where the target was not found: Close alone. */
-.onboarding.onboarding-checklist-show-aimed .onboarding-primary { display: none; }
+/* A task's show is the tour's layer (checklist.tsx). A task whose target was not found is not marked, so its pill has no Done: Close alone. (A task with a target has no Done anyway unless its step says requireAction: false.) */
+.onboarding.onboarding-checklist-show-lost .onboarding-primary { display: none; }

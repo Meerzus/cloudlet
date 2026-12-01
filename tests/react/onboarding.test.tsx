@@ -437,9 +437,49 @@ describe('Onboarding from the keyboard', () => {
 
 describe('Onboarding steps that wait for the target', () => {
   const WAITING: readonly OnboardingStep[] = [
-    { id: 'create', target: '#create', title: 'Press New project', advanceOn: 'click' },
-    { id: 'search', target: '#search', title: 'Now search', advanceOn: 'click' },
+    { id: 'create', target: '#create', title: 'Press New project', advanceOn: 'click', requireAction: true },
+    { id: 'search', target: '#search', title: 'Now search', advanceOn: 'click', requireAction: true },
   ];
+
+  it('keeps Next and → on a step with advanceOn alone, and a press on the target goes on as well', async () => {
+    const onCreate = vi.fn();
+    const steps: OnboardingStep[] = [
+      { id: 'create', target: '#create', title: 'Press New project', advanceOn: 'click' },
+      { id: 'search', target: '#search', title: 'Now search', advanceOn: 'click' },
+      { id: 'done', title: 'Done' },
+    ];
+    render(
+      <>
+        <button id="create" type="button" onClick={onCreate}>New project</button>
+        <button id="search" type="button">Search</button>
+        <Onboarding steps={steps} defaultOpen reducedMotion />
+      </>,
+    );
+    await screen.findByRole('dialog', { name: 'Press New project' });
+    // The press goes on, and the target's own handler runs.
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
+    await passed();
+    expect(onCreate).toHaveBeenCalledTimes(1);
+    expect(dialog()).toHaveAccessibleName('Now search');
+    // Next goes on too.
+    expect(button('Next')).toBeEnabled();
+    fireEvent.click(button('Next'));
+    expect(dialog()).toHaveAccessibleName('Done');
+    fireEvent.click(button('Back'));
+    // And →.
+    dialog().focus();
+    key('ArrowRight');
+    expect(dialog()).toHaveAccessibleName('Done');
+  });
+
+  it('goes on by a press on the target of a step with requireAction and no advanceOn', async () => {
+    render(<Page><Onboarding steps={[{ id: 'create', target: '#create', title: 'Press it', requireAction: true }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion /></Page>);
+    await screen.findByRole('dialog', { name: 'Press it' });
+    expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'New project' }));
+    await passed();
+    expect(dialog()).toHaveAccessibleName('After');
+  });
 
   it('has no Next, goes on when the target is pressed and still runs the target', async () => {
     const onCreate = vi.fn();
@@ -522,7 +562,7 @@ describe('Onboarding steps that wait for the target', () => {
     render(
       <>
         <input id="name" aria-label="Project name" />
-        <Onboarding steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input', when } }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion onFinish={onFinish} />
+        <Onboarding steps={[{ id: 'name', target: '#name', title: 'Name it', advanceOn: { event: 'input', when }, requireAction: true }, { id: 'after', title: 'After' }]} defaultOpen reducedMotion onFinish={onFinish} />
       </>,
     );
     await screen.findByRole('dialog', { name: 'Name it' });
@@ -982,7 +1022,7 @@ describe('Onboarding steps that wait for their target to appear', () => {
 
   it('gives a step with advanceOn its Next back after the timeout, and takes its own timeout', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const steps: OnboardingStep[] = [{ id: 'press', target: '#settings', title: 'Press Settings', advanceOn: 'click', timeout: 1500 }, { id: 'after', title: 'After' }];
+    const steps: OnboardingStep[] = [{ id: 'press', target: '#settings', title: 'Press Settings', advanceOn: 'click', requireAction: true, timeout: 1500 }, { id: 'after', title: 'After' }];
     render(<Page><Onboarding steps={steps} defaultOpen reducedMotion /></Page>);
     expect(layer()).toHaveAttribute('data-pending');
     expect(within(dialog()).queryByRole('button', { name: 'Next' })).toBeNull();
@@ -1638,7 +1678,7 @@ describe('Onboarding focus and announcements', () => {
     const steps: readonly OnboardingStep[] = [
       { id: 'create', target: '#create', title: 'Create a project' },
       { id: 'search', target: '#search', title: 'Find anything' },
-      { id: 'wait', target: '#create', title: 'Press it', advanceOn: 'click' },
+      { id: 'wait', target: '#create', title: 'Press it', advanceOn: 'click', requireAction: true },
     ];
     render(<Page><Onboarding steps={steps} defaultOpen reducedMotion /></Page>);
     await screen.findByRole('dialog');
@@ -1767,7 +1807,7 @@ describe('Onboarding focus and announcements', () => {
   });
 
   it('gives a one-step tour that waits for a press on its target only Skip', async () => {
-    render(<Page><Onboarding steps={[{ ...STEPS[0]!, advanceOn: 'click' }]} defaultOpen reducedMotion /></Page>);
+    render(<Page><Onboarding steps={[{ ...STEPS[0]!, requireAction: true }]} defaultOpen reducedMotion /></Page>);
     await screen.findByRole('dialog');
     expect(within(dialog()).getAllByRole('button').map((element) => element.textContent)).toEqual(['Skip']);
     expect(document.querySelector('.onboarding-count')).toBeNull();

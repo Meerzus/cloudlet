@@ -339,10 +339,11 @@ export type OnboardingEntryStep = {
   /** The step's text; `null` when it has none. */
   readonly body: string | null;
   /**
-   * The step goes on only when the person acts on its target (`advanceOn`: a press or another event
-   * there), whether or not the target is on the page yet: no step of an agent moves past it. The one
-   * exception is the current step shown without its target after its `timeout` ran out — the tour
-   * gives it Next, and so does the agent.
+   * The step goes on only when the person acts on its target (`requireAction`: a press, or its
+   * `advanceOn` event there), whether or not the target is on the page yet: no step of an agent
+   * moves past it. A step with `advanceOn` alone does not wait: Next goes on too. The one exception
+   * is the current step shown without its target after its `timeout` ran out — the tour gives it
+   * Next, and so does the agent.
    */
   readonly waitsForPerson: boolean;
 };
@@ -470,13 +471,13 @@ function targetOnPage(step: OnboardingStep, options: ResolveOptions): boolean {
 const noTime = (step: OnboardingStep) => step.timeout !== undefined && (Number.isNaN(step.timeout) || step.timeout <= 0);
 
 /**
- * Whether a step waits for the person: it goes on by a press or another event on its target
- * (`advanceOn`). Whether its target is on the page now does not matter — a step on another page gets
- * there through `before` — except for the current step that shows without its target: after its
+ * Whether a step waits for the person: it goes on only by a press or another event on its target
+ * (`requireAction`; a step with `advanceOn` alone also goes on by Next). Whether its target is on
+ * the page now does not matter — a step on another page gets there through `before` — except for the current step that shows without its target: after its
  * `timeout` ran out (`missed`), or with no time to wait. The tour gives that one Next.
  */
 function waitsForPerson(step: OnboardingStep, current: boolean, missed: string | null, options: ResolveOptions): boolean {
-  if (step.advanceOn === undefined || step.target === undefined) return false;
+  if (step.requireAction !== true || step.target === undefined) return false;
   if (!current) return true;
   return missed !== step.id && !(noTime(step) && !targetOnPage(step, options));
 }
@@ -523,7 +524,7 @@ interface Committed {
  * step it shows, and every step's id, title and text, so the agent can read it as a map of the app.
  * It takes the steps `start [id?]`, `next`, `back`, `go [id]` and `close`, all allowed by default;
  * each answers with `{ open, step }` after it. No step moves forward past a step that waits for the
- * person to act on its target (`advanceOn`), even one on another page: `next` on it, and `go` or
+ * person to act on its target (`requireAction`), even one on another page: `next` on it, and `go` or
  * `start` beyond it, answer with an error — unless the tour shows it without its target after its
  * `timeout`, with Next. While the current step waits for its `before` or its target, the record's
  * `waiting` says which and `next` answers with an error; `back`, `go` and `close` work, and `go` or

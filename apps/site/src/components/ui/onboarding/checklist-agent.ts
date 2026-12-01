@@ -69,7 +69,7 @@ const EMPTY: readonly never[] = freeze([]);
 const UNAVAILABLE: AgentRunOutcomeShape = freeze({ status: 'unavailable' });
 
 const RESULT = 'The result is { expanded, active, done } after it (done: how many tasks are done).';
-const PERSON = 'No step marks a task done or puts the checklist away: a task gets done only when the person acts on what it shows (or the app marks it), and only the person or the app dismisses the checklist.';
+const PERSON = 'No step marks a task done or puts the checklist away: a task gets done only when the person acts on what it shows or presses Done in a show that has one (or the app marks it), and only the person or the app dismisses the checklist.';
 /** The checklist's verbs for an agent; exported for the tests. */
 export const ONBOARDING_CHECKLIST_VERBS: AgentVerbsShape = freeze({
   'onboarding-checklist': freeze({
@@ -134,7 +134,7 @@ interface Committed {
  * default; each answers with `{ expanded, active, done }` after it. `show` shows a task the way the
  * person's press on it does — the panel folds and the task's show opens — and `hide` ends the show
  * without marking it. No step marks a task done or puts the checklist away: a task gets done only
- * when the person acts on its target in its show (or presses Done on a task without one), or when
+ * when the person acts on its target in its show (or presses Done on a task without one, or on one whose step says `requireAction: false`), or when
  * the app marks it; only the person (Dismiss) or the app closes the checklist, and only the app opens
  * it.
  *
