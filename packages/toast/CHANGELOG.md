@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 — 2026-12-01
 
 The notification center. A new subpath, `@cloudlet/toast/center`, keeps the notifications the
 Toaster let go: a panel at the edge of the page that lists them newest first, gathered into groups,
@@ -14,7 +14,8 @@ https://cloudlet.dev/docs/components/notification-center. In a shadcn/ui project
 `notification-center` (`npx shadcn@latest add @cloudlet/notification-center`) adds the panel and a
 bell button with the unseen count on your theme's tokens, on top of this package. New for every app:
 `show` and `track` take `data`, `group` and `center`, and `toasterAgent`'s `subscribe` gets two
-fixes.
+fixes. This release also carries the Island's fix for CSS `zoom` from 1.4.1, which was never
+published to npm: upgrading from 1.4.0 needs nothing else.
 
 ### The center
 
@@ -369,24 +370,16 @@ fixes.
 
 ### Fixes
 
-- `toasterAgent`'s `subscribe`: every listener that throws reaches the controller's diagnostics as
-  its own `listener-error`, not only the first, and a second subscriber that subscribes while a
-  change is still being delivered no longer hears that change again (it gets an empty array, as the
-  first subscriber always did).
-
-## 1.4.1 — 2026-11-29
-
-A fix for apps that scale their interface with CSS `zoom`: the Island now fits its content under any
-zoom on an ancestor. No API changes; upgrading from 1.4.0 needs nothing else.
-
-### Fixes
-
 - The Island fits its content under a CSS `zoom` on an ancestor, such as `html { zoom: 1.5 }`, a
   `zoom` below 1 or two nested ones. The shell used to be measured in viewport pixels and drawn in
   CSS pixels inside the same zoom, so it grew by the zoom (at 2.4 an open Island covered the page);
   the room the host takes in the viewport had the same mistake. The heading's morph between the
   pill and the Island now starts where the title was, and a swipe of the pill or the slides follows
   the finger, with its thresholds scaled with the interface. Without a `zoom` nothing changes.
+- `toasterAgent`'s `subscribe`: every listener that throws reaches the controller's diagnostics as
+  its own `listener-error`, not only the first, and a second subscriber that subscribes while a
+  change is still being delivered no longer hears that change again (it gets an empty array, as the
+  first subscriber always did).
 
 ## 1.4.0 — 2026-11-29
 
