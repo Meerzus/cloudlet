@@ -525,7 +525,8 @@ try {
       await page.screenshot({ path: resolve(evidencePath, `${name}-bridge.png`), fullPage: true });
       // The installed checklist (registry/consumer/app/onboarding-checklist-demo.tsx): the pill grows
       // into the list, a press on a task folds it and rings the task's target with the page live, a
-      // press on the target marks it ("1/2"), and after a reload the record keeps it done.
+      // press on the target marks it ("1/2") and the list comes back with focus on the next task, and
+      // after a reload the record keeps it done and the list open as the person left it.
       await page.goto(baseURL);
       const checklistPill = page.getByRole('button', { name: 'Get started, 0 of 2 done', exact: true });
       await checklistPill.waitFor();
@@ -543,11 +544,10 @@ try {
       await page.getByRole('button', { name: 'Get started, 1 of 2 done', exact: true }).waitFor();
       await page.waitForFunction(() => document.querySelector('.onboarding-checklist-count')?.textContent === '1/2');
       assert.equal(await page.locator('[data-registry-checklist-projects]').textContent(), '1');
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
+      await page.waitForFunction(() => document.activeElement?.matches('.onboarding-checklist-task[data-next]') && document.activeElement.textContent.includes('Read the basics'));
       await page.reload();
-      const reloadedPill = page.getByRole('button', { name: 'Get started, 1 of 2 done', exact: true });
-      await reloadedPill.waitFor();
-      assert.equal(await page.locator('.onboarding-checklist-count').textContent(), '1/2');
-      await reloadedPill.click();
+      await page.waitForFunction(() => document.querySelector('.onboarding-checklist-count')?.textContent === '1/2');
       await page.waitForFunction(() => document.querySelector('.onboarding-checklist-pill')?.getAttribute('aria-expanded') === 'true');
       const doneTask = checklistPanel.getByRole('button', { name: 'Create a project, done', exact: true });
       assert.equal(await doneTask.getAttribute('aria-disabled'), 'true');
