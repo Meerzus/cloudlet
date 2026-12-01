@@ -1,33 +1,26 @@
 'use client';
 
-import { useEffect, useState, type ReactNode } from 'react';
-import { createCloudlet, type ReactCloudletController } from '@cloudlet/toast';
-import { createNotificationCenter, type NotificationCenterController } from '@cloudlet/toast/center';
-import { Toaster } from '@/components/ui/toaster';
-import { NotificationCenter, NotificationCenterButton } from '@/components/ui/notification-center';
+import { useState } from 'react';
+import { NotificationCenter, NotificationCenterButton, useNotificationCenter, type NotificationItem } from '@/components/ui/notification-center';
 
-interface Owner {
-  readonly controller: ReactCloudletController;
-  readonly center: NotificationCenterController<ReactNode>;
-}
+/** What the app's server would send: here a button stands in for a WebSocket message. */
+const invoice = (): NotificationItem => ({ id: 'invoice-42', title: 'Invoice paid', description: 'Your server sent this one.', time: Date.now(), read: false });
 
 export function NotificationCenterDemo() {
-  // null on the server and in the first client render: the bell renders disabled, the panel waits.
-  const [owner, setOwner] = useState<Owner | null>(null);
-  useEffect(() => {
-    const controller = createCloudlet();
-    // Right after the controller: notifications admitted before never reach the center.
-    const center = createNotificationCenter(controller);
-    setOwner({ controller, center });
-    return () => { controller.dispose(); };
-  }, []);
-  const center = owner?.center ?? null;
+  const center = useNotificationCenter();
+  // The app's own list: the center shows it and asks the app to change it.
+  const [items, setItems] = useState<NotificationItem[]>([]);
+  const unread = items.filter((item) => item.read === false).length;
   return <section>
-    <Toaster controller={owner?.controller ?? null} theme="light">
-      <NotificationCenterButton center={center} />
-      <button type="button" disabled={!owner} onClick={() => { owner?.controller.show({ title: 'Export ready', description: { kind: 'text', text: 'Your report is ready to download.' } }); }}>Show a toast with a description</button>
-      <button type="button" disabled={!center} onClick={() => { center?.add({ id: 'invoice-42', title: 'Invoice paid', description: { kind: 'text', text: 'Your server kept this one.' } }); }}>Add from your backend</button>
-    </Toaster>
-    <NotificationCenter center={center} theme="light" />
+    <NotificationCenterButton center={center} count={unread} />
+    <button type="button" onClick={() => setItems((list) => list.some((item) => item.id === 'invoice-42') ? list : [invoice(), ...list])}>Receive a notification</button>
+    <NotificationCenter
+      center={center}
+      notifications={items}
+      theme="light"
+      onDismiss={(id) => setItems((list) => list.filter((item) => item.id !== id))}
+      onClear={(ids) => setItems((list) => list.filter((item) => !ids.includes(item.id)))}
+      onRead={(ids) => setItems((list) => list.map((item) => (ids.includes(item.id) ? { ...item, read: true } : item)))}
+    />
   </section>;
 }

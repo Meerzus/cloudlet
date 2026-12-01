@@ -27,12 +27,15 @@ export interface CenterPreviewSettings {
 
 export const centerPreviewKey = ({ side, backdrop }: CenterPreviewSettings) => `${side}-${backdrop}`;
 
-/** `<NotificationCenter />` with the props that differ from the defaults (`side="right"`, `backdrop="blur"`). */
+/** The props every code has: the app's list and its callbacks. */
+const LIST_PROPS = ['center={center}', 'notifications={notifications}', 'onDismiss={dismiss}', 'onClear={clear}', 'onRead={markRead}'];
+
+/** `<NotificationCenter />` over the app's list, with the props that differ from the defaults (`side="right"`, `backdrop="blur"`). */
 export function notificationCenterCode({ side, backdrop }: CenterPreviewSettings): string {
-  const props = ['center={center}'];
+  const props = [...LIST_PROPS];
   if (side !== 'right') props.push(`side="${side}"`);
   if (backdrop !== 'blur') props.push(`backdrop="${backdrop}"`);
-  return `<NotificationCenter ${props.join(' ')} />`;
+  return `<NotificationCenter\n${props.map((prop) => `  ${prop}\n`).join('')}/>`;
 }
 
 /** Every code the controls can make, by `centerPreviewKey`. */
@@ -44,15 +47,15 @@ export function notificationCenterCodes(): Record<string, string> {
   return codes;
 }
 
-/** The Preview in the Markdown for agents: where it lives, what its buttons send, a code it makes and what the controls set. */
+/** The Preview in the Markdown for agents: where it lives, what its buttons do, a code it makes and what the controls set. */
 export function notificationCenterPreviewMarkdown(url: string): string {
   return [
-    `Live preview at ${url}: a bell button that opens the center over the page, with a badge counting what arrived while it was closed, and three buttons. Send a notification shows a toast with a description and a button, which goes to the center when it leaves the Toaster; Send a group shows three toasts with one \`group\`, a stack in the center that expands; From your backend calls \`center.add\` with a \`time\` 15 minutes ago, with no toast. The page keeps its center with \`persist\`, so the notifications are still there after a reload. Controls set the panel's side and backdrop. The code they make:`,
+    `Live preview at ${url}: a bell button with a badge of unread notifications, and three buttons that change the Preview's own list, as an app changes its own. Send a notification adds one unread notification with a Remind me action, as a socket message would; Send a group adds three with one \`group\`, a stack in the panel that expands; Load from the server adds two older ones a moment later, as a REST answer would. The panel's clear buttons, swipes and Clear all call \`onDismiss\` and \`onClear\`, which take the notifications out of the list, and the unread ones the open panel shows go to \`onRead\`, which marks them read. Controls set the panel's side and backdrop. The code they make:`,
     `\`\`\`tsx\n${notificationCenterCode({ side: 'left', backdrop: 'tint' })}\n\`\`\``,
     [
       '- `side`: `right` (the default), `left`; physical, so the panel stays at that edge in RTL too.',
       '- `backdrop`: `blur` (the default: the page blurred under the panel), `tint` (a tone, no blur), `none` (nothing under the panel).',
     ].join('\n'),
-    `A prop at its default is left out; with every default the code is \`${notificationCenterCode({ side: 'right', backdrop: 'blur' })}\`.`,
+    'A prop at its default is left out; with every default the code has only the list and its callbacks.',
   ].join('\n\n');
 }

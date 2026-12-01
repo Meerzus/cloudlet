@@ -802,7 +802,7 @@ for (const fixture of ['no-reset', 'hostile', 'long-text', 'zoom', 'portal', 'in
 test('the center page\'s frame meter counts the frames of a motion and sleeps at rest', async ({ page }) => {
   await installAudit(page);
   await page.goto('/?fixture=center&meter=1');
-  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center memory');
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Center on the app\'s list');
   const meter = page.getByTestId('center-frame-meter');
   await expect(meter).toHaveAttribute('data-run', '0');
   await expect(page.getByTestId('center-backdrop').getByRole('checkbox', { name: 'Frame meter' })).toBeChecked();

@@ -20,11 +20,12 @@ import {
 const root = fileURLToPath(new URL('../../', import.meta.url));
 
 describe('site notification center preview code', () => {
-  it('writes the panel with every default left out', () => {
-    expect(notificationCenterCode({ side: 'right', backdrop: 'blur' })).toBe('<NotificationCenter center={center} />');
-    expect(notificationCenterCode({ side: 'left', backdrop: 'blur' })).toBe('<NotificationCenter center={center} side="left" />');
-    expect(notificationCenterCode({ side: 'right', backdrop: 'none' })).toBe('<NotificationCenter center={center} backdrop="none" />');
-    expect(notificationCenterCode({ side: 'left', backdrop: 'tint' })).toBe('<NotificationCenter center={center} side="left" backdrop="tint" />');
+  it('writes the panel over the app\'s list with every default left out', () => {
+    const list = '  center={center}\n  notifications={notifications}\n  onDismiss={dismiss}\n  onClear={clear}\n  onRead={markRead}\n';
+    expect(notificationCenterCode({ side: 'right', backdrop: 'blur' })).toBe(`<NotificationCenter\n${list}/>`);
+    expect(notificationCenterCode({ side: 'left', backdrop: 'blur' })).toBe(`<NotificationCenter\n${list}  side="left"\n/>`);
+    expect(notificationCenterCode({ side: 'right', backdrop: 'none' })).toBe(`<NotificationCenter\n${list}  backdrop="none"\n/>`);
+    expect(notificationCenterCode({ side: 'left', backdrop: 'tint' })).toBe(`<NotificationCenter\n${list}  side="left"\n  backdrop="tint"\n/>`);
   });
 
   it('offers every side and backdrop, the defaults first', () => {
@@ -45,15 +46,14 @@ describe('site notification center preview code', () => {
     }
   });
 
-  it('describes the Preview for agents: the address, what the buttons send, a code, and what each control sets', () => {
+  it('describes the Preview for agents: the address, what the buttons do, a code, and what each control sets', () => {
     const markdown = notificationCenterPreviewMarkdown('https://cloudlet.dev/docs/components/notification-center#preview');
     expect(markdown).toContain('Live preview at https://cloudlet.dev/docs/components/notification-center#preview:');
-    expect(markdown).toContain('`center.add`');
-    expect(markdown).toContain('`persist`');
-    expect(markdown).toContain('```tsx\n<NotificationCenter center={center} side="left" backdrop="tint" />\n```');
+    for (const name of ['`onDismiss`', '`onClear`', '`onRead`', '`group`']) expect(markdown).toContain(name);
+    expect(markdown).toContain(`\`\`\`tsx\n${notificationCenterCode({ side: 'left', backdrop: 'tint' })}\n\`\`\``);
     expect(markdown).toContain('- `side`: `right` (the default), `left`;');
     expect(markdown).toContain('- `backdrop`: `blur` (the default');
-    expect(markdown).toContain('with every default the code is `<NotificationCenter center={center} />`.');
+    expect(markdown).not.toMatch(/persist|center\.add|Toaster/u);
   });
 
   it('types every code against the installed wrapper', async () => {
@@ -62,11 +62,13 @@ describe('site notification center preview code', () => {
     const dir = await mkdtemp(`${root}artifacts/center-preview-`);
     const check = async (codes: readonly string[]) => {
       const source = [
-        "import type { ReactNode } from 'react';",
-        "import type { NotificationCenterController } from '@cloudlet/toast/center';",
-        "import { NotificationCenter } from '@/components/ui/notification-center';",
+        "import { NotificationCenter, type NotificationItem, type UseNotificationCenterResult } from '@/components/ui/notification-center';",
         '',
-        'declare const center: NotificationCenterController<ReactNode>;',
+        'declare const center: UseNotificationCenterResult;',
+        'declare const notifications: NotificationItem[];',
+        'declare const dismiss: (id: string) => void;',
+        'declare const clear: (ids: readonly string[]) => void;',
+        'declare const markRead: (ids: readonly string[]) => void;',
         '',
         'export const codes = [',
         ...codes.map((code) => `  ${code},`),

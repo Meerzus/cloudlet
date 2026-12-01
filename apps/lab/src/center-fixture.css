@@ -153,38 +153,7 @@ main.center-fixture .center-measure td[data-budget="slow"] { color: #d70015; fon
 :root[data-center-page="dark"] main.center-fixture .center-measure td[data-budget="slow"] { color: #ff6961; }
 @media (prefers-color-scheme: dark) { :root[data-center-page="system"] main.center-fixture .center-measure td[data-budget="slow"] { color: #ff6961; } }
 main.center-fixture .center-measure-json { max-height: 18rem; overflow: auto; white-space: pre; }
-main.center-fixture .center-persist output { display: block; }
-main.center-fixture .center-diagnostics { margin-block: 0.5rem; }
-main.center-fixture .center-diagnostics ol { margin: 0.25rem 0 0; }
-main.center-fixture .center-stored-text { margin: 0.5rem 0 0; padding: 0.75rem 1rem; border-radius: 0.75rem; background: var(--page-soft); white-space: pre-wrap; overflow-wrap: anywhere; font: 0.8125rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
 
-/* "Agent" (`agent=1`): the steps reuse the main page's panel, one column here. */
-main.center-fixture .center-agent h3 { margin: 1.25rem 0 0.5rem; font-size: 1rem; }
-main.center-fixture .center-agent output { display: block; font-variant-numeric: tabular-nums; }
-main.center-fixture .center-agent-entries { display: grid; gap: 0.25rem; margin: 0; padding: 0; list-style: none; max-height: 24rem; overflow: auto; font-size: 0.875rem; line-height: 1.45; overflow-wrap: anywhere; }
-main.center-fixture .center-agent-entries > li { padding: 0.35rem 0; border-block-end: 1px solid var(--page-soft); }
-main.center-fixture .center-agent-entries > li[data-component="center"],
-main.center-fixture .center-agent-entries > li[data-component="center-group"] { font-weight: 600; }
-main.center-fixture .center-agent-entries code { color: var(--page-muted); }
-main.center-fixture .center-agent pre { overflow: auto; max-height: 24rem; margin: 0.5rem 0 0; padding: 0.75rem 1rem; border-radius: 0.75rem; background: var(--page-soft); font: 0.75rem/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
-main.center-fixture .center-agent summary { cursor: pointer; margin-block: 0.75rem 0.25rem; }
-main.center-fixture .lab-agent-steps { display: grid; gap: 1rem; }
-main.center-fixture .lab-agent-presets { display: flex; flex-wrap: wrap; gap: 0.375rem; margin-bottom: 0.75rem; }
-main.center-fixture .lab-agent-presets button { min-height: 36px; padding: 0.3rem 0.65rem; font: 0.75rem/1.3 ui-monospace, SFMono-Regular, Menlo, monospace; }
-main.center-fixture .lab-agent-label { display: block; margin-bottom: 0.375rem; font-size: 0.8125rem; font-weight: 600; }
-main.center-fixture .lab-agent-call { box-sizing: border-box; width: 100%; resize: vertical; margin-bottom: 0.625rem; padding: 0.75rem; border: 1px solid var(--control-line); border-radius: 0.625rem; background: var(--control-bg); color: var(--page-ink); font: 0.75rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
-main.center-fixture .lab-agent-call[aria-invalid="true"] { border-color: #c4314b; }
-main.center-fixture .lab-agent-invalid { font-size: 0.8125rem; color: #b0233c; }
 main.center-fixture .lab-buttons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
-main.center-fixture .lab-agent-pending { margin-top: 0.75rem; font-size: 0.8125rem; }
-main.center-fixture .lab-agent-pending code { overflow-wrap: anywhere; }
 main.center-fixture .lab-hint { font-size: 0.8125rem; color: var(--page-muted); }
-main.center-fixture .lab-agent-results h3 { margin-top: 0; }
-main.center-fixture .lab-agent-log { margin: 0; padding: 0; list-style: none; max-height: 26rem; overflow: auto; border: 1px solid var(--page-line); border-radius: 0.625rem; }
-main.center-fixture .lab-agent-log > li { padding: 0.625rem 0.75rem; border-bottom: 1px solid var(--page-line); }
-main.center-fixture .lab-agent-log > li:last-child { border-bottom: 0; }
-main.center-fixture .lab-agent-log > li[data-status="error"] .lab-agent-badge { color: #b0233c; }
-main.center-fixture .lab-agent-badge { font: 600 0.75rem ui-monospace, SFMono-Regular, Menlo, monospace; }
 main.center-fixture button.lab-primary { border-color: var(--page-accent); background: var(--page-accent); color: var(--page-accent-ink); }
-:root[data-center-page="dark"] main.center-fixture :is(.lab-agent-invalid, .lab-agent-log > li[data-status="error"] .lab-agent-badge) { color: #ff9cad; }
-@media (prefers-color-scheme: dark) { :root[data-center-page="system"] main.center-fixture :is(.lab-agent-invalid, .lab-agent-log > li[data-status="error"] .lab-agent-badge) { color: #ff9cad; } }

@@ -70,8 +70,8 @@ Full documentation: **https://cloudlet.dev/docs/components/toaster**
 - Guides: Notifications & time, Operations & cancellation, Forms, Positioning & offsets, Styling,
   SSR & Next.js, Content Security Policy, Accessibility (including what is and is not tested).
 - Reference: `createCloudlet`, the controller, Toaster props, labels & announcements, types.
-- Notification center: `@cloudlet/toast/center` keeps the notifications the Toaster let go in a
-  panel that your own button opens, in groups and across reloads, at
+- Notification center: `@cloudlet/toast/center` shows your app's own notifications (an array from
+  your server, a socket or local state) in a panel that your own button opens, in groups, at
   **https://cloudlet.dev/docs/components/notification-center**.
 - Agents: how an AI agent in your app reads and drives the Toaster, at
   **https://cloudlet.dev/docs/agents**.

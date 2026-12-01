@@ -1,593 +1,258 @@
 ---
 title: Notification center
-description: A panel at the edge of the screen that keeps the notifications your Toaster let go, in groups that expand into stacks, with a bell that counts what is new. Part of @cloudlet/toast, with a shadcn registry item for the bell.
+description: A panel at the edge of the screen for your app's own notifications, from your server, a socket or local state, in groups that expand into stacks, with a bell that counts what is unread. Part of @cloudlet/toast, with a shadcn registry item for the bell.
 ---
 
-`NotificationCenter` keeps what your Toaster lets go. A toast with a description, an action or an operation moves to the center when its time in the Toaster is up, and a notification your server kept arrives there directly with `center.add`. The center opens as a panel over the page, at its edge, where notifications of one `group` stand as a stack that expands. `useNotificationCenter` gives your own button the count of what arrived while the center was closed.
+`NotificationCenter` shows your app's own array of notifications in a panel at the edge of the screen. It never changes the array: clearing, actions and reading call your callbacks, you update the array, and the panel animates the difference.
 
 ## Preview
-
-The bell opens this page's own center. A notification you send moves into it after eight seconds, or straight away while the center is open. This page keeps its center in your browser's storage: reload, and the notifications are still there.
 
 <NotificationCenterPreview />
 
 ## Installation
 
-The center ships in `@cloudlet/toast`, at its own entry `@cloudlet/toast/center`: with the Toaster installed, there is nothing new to add. It needs `@cloudlet/toast` 1.5.0 or newer.
+The center ships in `@cloudlet/toast` 1.5.0 or newer, at its own entry `@cloudlet/toast/center`; it needs no Toaster.
 
 ### From npm
 
 <InstallCommand command="npm install @cloudlet/toast" />
 
-Import `createNotificationCenter`, `NotificationCenter` and `useNotificationCenter` from `@cloudlet/toast/center`. The panel's styles are in the same `@cloudlet/toast/styles.css` as the Toaster's ([Import the styles](/docs/components/toaster#import-the-styles)).
+Import `NotificationCenter` and `useNotificationCenter` from `@cloudlet/toast/center`, and the styles from `@cloudlet/toast/styles.css` ([Import the styles](/docs/components/toaster#import-the-styles)).
 
 ### The shadcn registry item
 
 <InstallCommand command="npx shadcn@latest add https://cloudlet.dev/r/notification-center.json" />
 
-The `notification-center` item copies two files into your project and adds `@cloudlet/toast` as a dependency:
+It copies two files and adds `@cloudlet/toast` as a dependency:
 
-- **`components/ui/notification-center.tsx`**: `NotificationCenter`, the package's panel with every prop as it is and a `center` that may be `null` until you create it, and `NotificationCenterButton`, a bell button with a badge of new notifications.
-- **`components/ui/notification-center.css`**: the bridge from your shadcn tokens to the panel's, and the bell's styles.
-
-Neither file creates the center: the client component that creates your controller creates the center too, right after it, since notifications admitted before never reach the center. With the `toaster` item already installed, its files stay as they are and `package.json` does not change: both items use the same package.
+- **`components/ui/notification-center.tsx`**: `NotificationCenter`, `NotificationCenterButton` (a bell with a badge of your count), and `useNotificationCenter` with the types.
+- **`components/ui/notification-center.css`**: your shadcn tokens mapped onto the panel's, and the bell's styles.
 
 ## Usage
 
-The client component that owns your controller creates the center in the same effect, right after the controller, and renders the [`NotificationCenter`](#notificationcenter-props) panel next to the Toaster. The center lives as long as its controller and nothing disconnects it, so disposing the controller is the only cleanup. The bell lives wherever your header is; a context hands it the center:
+Give the panel your array and update it in the callbacks. Each notification needs a stable `id` and a `time`; the panel shows the newest first.
 
-```tsx title="components/notification-owner.tsx"
+```tsx title="components/notifications.tsx"
 'use client';
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { CloudletProvider, createCloudlet, Toaster, type ReactCloudletController } from '@cloudlet/toast';
-import { createNotificationCenter, type NotificationCenterController } from '@cloudlet/toast/center';
-import { NotificationCenter } from '@/components/ui/notification-center';
+import { useState } from 'react';
+import {
+  NotificationCenter,
+  NotificationCenterButton,
+  useNotificationCenter,
+  type NotificationItem,
+} from '@/components/ui/notification-center';
 
-type Center = NotificationCenterController<ReactNode>;
+export function Notifications({ initial }: { initial: NotificationItem[] }) {
+  const center = useNotificationCenter();
+  const [notifications, setNotifications] = useState(initial);
+  const remove = (ids: readonly string[]) => setNotifications((list) => list.filter((item) => !ids.includes(item.id)));
+  const markRead = (ids: readonly string[]) =>
+    setNotifications((list) => list.map((item) => (ids.includes(item.id) ? { ...item, read: true } : item)));
 
-const CenterContext = createContext<Center | null>(null);
-
-/** The application's center: null on the server and until the owner's effect has run. */
-export function useCenter() {
-  return useContext(CenterContext);
-}
-
-export function NotificationOwner({ children }: { children: ReactNode }) {
-  const [owner, setOwner] = useState<{ controller: ReactCloudletController; center: Center } | null>(null);
-
-  useEffect(() => {
-    const controller = createCloudlet();
-    // Right after the controller: notifications admitted before never reach the center.
-    setOwner({ controller, center: createNotificationCenter(controller) });
-    // The center goes with its controller. Dispose this instance, not whichever is current.
-    return () => controller.dispose();
-  }, []);
-
-  const center = owner?.center ?? null;
   return (
-    <CloudletProvider controller={owner?.controller ?? null}>
-      <CenterContext.Provider value={center}>
-        {children}
-        <Toaster />
-        <NotificationCenter center={center} />
-      </CenterContext.Provider>
-    </CloudletProvider>
+    <>
+      <NotificationCenterButton center={center} count={notifications.filter((item) => item.read === false).length} />
+      <NotificationCenter
+        center={center}
+        notifications={notifications}
+        onDismiss={(id) => remove([id])}
+        onClear={remove}
+        onRead={markRead}
+      />
+    </>
   );
 }
 ```
 
-`NotificationCenterButton` opens and closes the center as the person and counts what arrived while it was closed:
+Without `onDismiss` and `onClear` there are no clear buttons and no swipes. A card you keep after `onDismiss`, while your server confirms, springs back and leaves once your array drops it.
 
-```tsx title="components/site-header.tsx"
-'use client';
-import { NotificationCenterButton } from '@/components/ui/notification-center';
-import { useCenter } from './notification-owner';
+### From a REST API
 
-export function SiteHeader() {
-  return (
-    <header>
-      <a href="/">Weather station</a>
-      <NotificationCenterButton center={useCenter()} />
-    </header>
-  );
-}
-```
+Fetch the list, put it in state, and send your requests from the callbacks; the example updates the list optimistically.
 
-```tsx title="app/layout.tsx"
-import '@cloudlet/toast/styles.css';
-import type { ReactNode } from 'react';
-import { NotificationOwner } from '../components/notification-owner';
-import { SiteHeader } from '../components/site-header';
+<Example name="notification-center/rest" />
 
-export default function RootLayout({ children }: { children: ReactNode }) {
-  return (
-    <html lang="en">
-      <body>
-        <NotificationOwner>
-          <SiteHeader />
-          {children}
-        </NotificationOwner>
-      </body>
-    </html>
-  );
-}
-```
+### From a WebSocket
 
-Your components keep showing notifications through the Toaster's controller, as in [SSR & Next.js](/docs/components/toaster/ssr#nextjs-app-router): a toast with a description, an action or an operation reaches the center on its own.
+Add each message to the same state. A notification that arrives while the panel is open grows in at the top.
 
-### Your own button
-
-Without the registry item, spread the `triggerProps` of [`useNotificationCenter`](#usenotificationcenter) on your own button and give it a name that carries the count. The hook needs a center, so until the owner creates one, render the same button disabled. `NotificationCenter` of `@cloudlet/toast/center` needs one too: render it once the center exists.
-
-```tsx title="components/bell.tsx"
-'use client';
-import type { ReactNode } from 'react';
-import { useNotificationCenter, type NotificationCenterController } from '@cloudlet/toast/center';
-
-type Center = NotificationCenterController<ReactNode>;
-
-function LiveBell({ center }: { center: Center }) {
-  const { unseen, triggerProps } = useNotificationCenter(center);
-  return (
-    <button type="button" {...triggerProps} aria-label={unseen > 0 ? `Notifications, ${unseen} new` : 'Notifications'}>
-      Inbox{unseen > 0 && <span aria-hidden="true"> {unseen}</span>}
-    </button>
-  );
-}
-
-export function Bell({ center }: { center: Center | null }) {
-  if (center) return <LiveBell center={center} />;
-  // Before the center exists: the markup the live button has while closed, so hydration agrees.
-  return (
-    <button type="button" disabled aria-label="Notifications" aria-expanded={false} aria-haspopup="dialog">
-      Inbox
-    </button>
-  );
-}
-```
-
-A center takes as many buttons as you spread `triggerProps` on, a bell in the header and another in a menu. A press on any of them toggles the center rather than counting as a press outside the panel, and when the center closes, focus returns to the button that opened it.
-
-### What goes to the center
-
-A notification goes to the center when it has a description, an action or an operation: "Saved" stays a toast and is gone when it closes. `center: true` sends any notification, `center: false` keeps one out; [`attention`](/docs/components/toaster/notifications#attention) does not decide. A toast and its entry in the center are one notification with one handle:
-
-- With a center connected, a toast that goes to it and has no `duration` stays 8 seconds in the Toaster, then moves to the center. That move is not a close: there is no `closed` event and no `onClose`. `duration: null` keeps it in the Toaster until the center opens, and a toast whose operation is still running waits for the outcome.
-- Opening the center takes every live toast that goes to it, persistent ones included; a form takes its draft along. While it is open, a new notification that goes to the center appears there at once, without a toast.
-- A toast the person closes in the Toaster is closed for good and never reaches the center. `controller.clear()` and Clear all in the Island close only toasts, live ones that go to the center included; the notifications that already left the Toaster stay. `center.clear()` closes them all.
-- The center keeps up to 100 notifications that left the Toaster; the next one closes the oldest.
-
-`handle` keeps working after the move: `update` changes the entry in the center and `dismiss` removes it.
+<Example name="notification-center/socket" />
 
 ### Groups
 
-Notifications with the same `group` stand as one stack: the newest on top, up to two edges under it, and a button that expands the stack into its cards. A new notification of the group lifts the stack to the top. Every stack folds again when the center opens.
-
-```ts title="lib/deploys.ts"
-import type { ReactCloudletController } from '@cloudlet/toast';
-
-export function deployFinished(controller: ReactCloudletController, service: string) {
-  controller.show({
-    title: `${service} is live`,
-    description: { kind: 'text', text: 'Deployed to production.' },
-    group: 'Deploys',
-  });
-}
-```
-
-To group by your own rule instead, give [`groupBy`](#notificationcenteroptions) to the first `createNotificationCenter` call: it receives each entry and returns its key, or `null` to let it stand alone. It is asked once for a new or changed entry, and a later call on the same controller keeps the first settings.
-
-```ts title="lib/connect-grouped.ts"
-import type { ReactCloudletController } from '@cloudlet/toast';
-import { createNotificationCenter } from '@cloudlet/toast/center';
-
-export function connectGrouped(controller: ReactCloudletController) {
-  // Entries with a group keep it; the rest gather by their kind, errors stand alone.
-  return createNotificationCenter(controller, {
-    groupBy: (entry) => entry.group ?? (entry.kind === 'error' ? null : entry.kind),
-  });
-}
-```
-
-Clearing a whole group takes two presses: Clear in an expanded group's heading, or the × of a collapsed stack, arms the button, and a second press within 3 seconds clears every notification of the group. Clear all in the panel's header, shown from two notifications, works the same way for the whole center.
-
-### Notifications from your backend
-
-[`center.add`](#notificationcentercontroller) puts a notification straight into the center, open or closed, without a toast. It takes the fields of `show` ([`NotificationCenterSpec`](#notificationcenterspec)) and the notification's own `time`, in milliseconds since the epoch; without `time` it is the moment of the call. Give each one your server's stable `id`: adding the same list again returns `id-conflict` for the ones already there and changes nothing.
-
-```ts title="lib/load-notifications.ts"
-import type { ReactNode } from 'react';
-import type { NotificationCenterController } from '@cloudlet/toast/center';
-
-type ServerNotification = { id: string; title: string; body: string; createdAt: string };
-
-export async function loadNotifications(center: NotificationCenterController<ReactNode>) {
-  const response = await fetch('/api/notifications');
-  const notifications = (await response.json()) as ServerNotification[];
-  for (const notification of notifications) {
-    center.add({
-      id: notification.id,
-      title: notification.title,
-      description: { kind: 'text', text: notification.body },
-      time: Date.parse(notification.createdAt),
-    });
-  }
-}
-```
-
-The entries stand by their time, newest first, and count as new while the center is closed. `add` answers like `show`: `created` with a handle, or `rejected` with the reason.
-
-### Keep notifications across reloads
-
-[`persist`](#notificationcenterpersist) keeps the center in the browser's storage under your key: after a reload the entries come back with their time, group and new mark. It goes to the first `createNotificationCenter` call; without it the center never touches storage.
-
-```ts title="lib/connect-center.ts"
-import type { CommandAction, ReactCloudletController } from '@cloudlet/toast';
-import { createNotificationCenter } from '@cloudlet/toast/center';
-
-function remindMe(controller: ReactCloudletController): CommandAction {
-  return { kind: 'command', label: 'Remind me', run: () => void controller.show({ title: 'Reminder set', kind: 'success' }) };
-}
-
-export function showForecast(controller: ReactCloudletController) {
-  controller.show({
-    title: 'Rain on the way',
-    description: { kind: 'text', text: 'Showers reach the coast around 4 pm.' },
-    action: remindMe(controller),
-    // Storage keeps the button's label only: `data` tells `revive` which command to give back.
-    data: 'forecast',
-  });
-}
-
-/** Called in the owner's effect in place of `createNotificationCenter(controller)`. */
-export function connectCenter(controller: ReactCloudletController, userId: string) {
-  return createNotificationCenter(controller, {
-    persist: {
-      // One key per user, in your app's namespace.
-      key: `acme:notifications:${userId}`,
-      revive: (stored) => (stored.data === 'forecast' ? { action: remindMe(controller) } : undefined),
-    },
-  });
-}
-```
-
-- **What is stored** ([`NotificationCenterStoredEntry`](#notificationcenterstoredentry)). The id, time, kind, priority, title, the text of the description (of rich content, its announcement), the `group`, a link in full, the label of a button or a form, `data` and the new mark. Icons, rich content, functions, a form's fields and the values typed into them are never stored, and neither is a notification whose operation is still running.
-- **`revive`** runs once for each entry coming back and returns what storage could not keep ([`NotificationCenterRevived`](#notificationcenterrevived)): `description`, `icon` or `action`. Return `undefined` to take the entry as stored (a link still works; a button or a form is gone, rich content shows its announcement as text) or `null` to drop it. An entry that came back without its button is stored again that way, so recognise entries by `data`, as above, not by their action.
-- **Your own storage.** [`storage`](#notificationcenterstorage) takes anything with `getItem` and `setItem` (and `removeItem`): `sessionStorage` keeps the entries for the tab only. Each method may return a promise, for a storage over IndexedDB or your server: the center brings its entries back when `getItem` fulfils and writes one value at a time, the latest last. A promise that never settles holds back every write after it.
-- **Privacy.** The text of stored notifications stays in the browser, where the next person on a shared computer can read it. Keep secrets out of them, use a key per user, and call `center.clear()` when the person signs out: the cleared center keeps no text, only random identifiers that tell other tabs what to remove. Disposing the controller alone leaves the stored entries in place.
-- **Tabs.** Open tabs of one origin with the same key keep one center. A notification that reaches the center in one tab appears in the others quietly — no toast, counted on the bell, through `revive`. Clearing one entry, a group or everything clears it in every tab, and opening the center in one tab marks its entries seen in all of them; an entry that arrives into an open center of a hidden tab stays unseen there until it is opened again. Whether the center is open, which groups are expanded and operations in progress stay with each tab, and a later change to an entry's text (`update`) is stored but not shown in the other tabs. A tab hears the others through the `storage` event of `localStorage` and a `BroadcastChannel`, so your own storage syncs too where the browser has `BroadcastChannel`; `sessionStorage` belongs to one tab and has nothing to sync.
-- **Server notifications.** With a stable `id`, a stored entry and the same notification from `center.add` are one: whichever reaches the center first stays, and the other is left out (`add` answers `id-conflict`).
-
-Failed reads and writes, and stored text the center cannot read, come as diagnostics from `center.storage` and `center.persist`; the center goes on in memory.
-
-### SSR and Next.js
-
-The center works in the browser only, and nothing about it reaches the server's HTML:
-
-- On the server, and anywhere without a `document`, the center never calls the storage.
-- `NotificationCenter` renders nothing on the server and in the first client render, even for an open center, so hydration never mismatches. The server snapshot is empty and closed, with `unseen: 0`; stored entries arrive right after hydration.
-- In the App Router, create the center in the owner's effect together with the controller, as in [Usage](#usage). `@cloudlet/toast/center` can be imported on the server, but a center belongs to one controller, and a controller to one browser session.
-- Until the effect runs, the button has no center: `NotificationCenterButton` renders the same button disabled, closed and without a count, and so does [your own button](#your-own-button).
-
-React Strict Mode replays the owner's effect: the first controller is disposed with its center, and the second gets a center of its own. In the Pages Router the same owner wraps the pages in `pages/_app.tsx`, which also takes the registry item's two CSS imports, in their order ([SSR & Next.js](/docs/components/toaster/ssr#nextjs-pages-router)).
-
-### Backdrop and performance
-
-[`backdrop`](#notificationcenter-props) decides what lies under the panel's column and a band past it. `blur`, the default, blurs the page progressively, strongest at the screen's edge, under a tone of the panel's background. Its cost depends on where it runs:
-
-- **Chrome, Edge and Firefox** draw the progressive blur from several layers. It is the richest look and the most work: the browser blurs the page under each layer again whenever that part of the page changes, as it scrolls or animates under the open center.
-- **Safari and every browser on iOS and iPadOS** draw one blur layer.
-- **A window narrower than 48rem**, and a browser without `backdrop-filter`, get the tone of `tint` and no blur.
-
-`tint` draws only the tone, even under the column and fading out across the band: no blur to compute, and the better choice for a heavy page or a slow machine. `none` draws nothing: the panel's header and the "No notifications" line then stand on your page, and their contrast is yours to keep. The backdrop does not slide with the drawer, it fades in and out with it, and a closed center blurs nothing. Changing `backdrop` redraws it without reopening the panel.
-
-### Reduced motion and transparency
-
-The center follows the system's settings and lets your app ask for the same:
-
-- **Reduced motion.** Under `prefers-reduced-motion: reduce`, with [`reducedMotion`](#notificationcenter-props), or with `data-reduced-motion` on `<body>` or `<html>`, the drawer does not slide: the panel fades in and out, the list jumps into place, cards fade, and swipes are off while the buttons and the keyboard do everything. The panel is portalled into `<body>`, so the attribute on a wrapper inside your app does not reach it. Its root then carries `data-reduced-motion="true"`.
-- **Reduced transparency.** Under `prefers-reduced-transparency: reduce`, the blur gives way to the tone of `tint`. Chrome and Edge report that setting; Safari does not give it to pages, so an app with its own setting puts `data-reduced-transparency` on `<body>` or `<html>`, with any value and live. `backdrop="none"` stays as it is. The panel's root says the app's result in `data-backdrop`: `tint` under the attribute.
-
-Your app cannot bring motion or the blur back against the system's setting. In forced-colors mode the column is solid `Canvas` with system colors, and with `backdrop="none"` nothing is drawn under it.
-
-### Content Security Policy
-
-The center runs under the same strict policy as the Toaster ([Content Security Policy](/docs/components/toaster/csp)): it writes its motion as CSSOM rules in its own `<style>` block and sets no style attributes. Pass the request's nonce to `NotificationCenter` as [`nonce`](#notificationcenter-props), the same one your Toaster gets; it is read when the panel opens. The panel's styles are in the external `@cloudlet/toast/styles.css`, and the registry item's `notification-center.css` is one more external stylesheet.
-
-### Styling
-
-The panel is a Cloudlet host, `.cloudlet-host.cloudlet-center` in a portal in `<body>`, so the Toaster's color, font, radius and `--cloudlet-z-index` tokens style it too ([Tokens](/docs/components/toaster/styling#tokens)), and its cards are the Island's surface. The center adds its own tokens on `.cloudlet-host`:
-
-- `--cloudlet-center-width` (`392px`): the column's width, within the viewport;
-- `--cloudlet-center-tint` (`70%`): how much of `--cloudlet-background` the tone of `tint` has under the column;
-- `--cloudlet-center-blur-tint` (`38%` in the light theme, `58%` in the dark one): the same for the tone over the blur;
-- `--cloudlet-center-blur` (`16px`): the strongest blur radius, at the edge;
-- `--cloudlet-center-backdrop-reach` (`160px`): how far the band reaches past the column.
-
-The tones keep the header and the lines on the backdrop readable over a busy page; lowering them makes that contrast yours. The tone over the blur has a value per theme, so set it as you set dark colors ([Overriding tokens](/docs/components/toaster/styling#overriding-tokens)): on `.cloudlet-host[data-theme]` for both themes, since `.cloudlet-host` alone changes only the light one. `classNames` adds your classes per part (`center`, `header`, `card`, `group`, `clear-all` and [the rest](#notificationcenterpart)) next to the own `cloudlet-*` classes. `theme` takes `system`, `light` or `dark`: pass your app's resolved theme, as to the Toaster; the root keeps it in `data-theme` and the active one in `data-resolved-theme`. `dir` follows the document's `dir` unless you give one. `side` is physical: the panel stays at the right edge in right-to-left pages too, until you pass `side="left"`.
-
-The registry item's `notification-center.css` maps your shadcn tokens (`--popover`, `--popover-foreground`, `--muted-foreground`, `--border`, `--ring`, `--accent`, `--font-sans`) onto the panel's. The bell takes a `className`, and `--notification-center-button-radius`, `--notification-center-badge` and `--notification-center-badge-foreground` on it change its corners and its badge.
-
-## Examples
-
-Each example takes the controller and the center that this page's owner created, as a component of your app takes them from yours ([Usage](#usage)). What they send goes to the same center as the Preview's.
-
-### Connect
-
-A component that has the controller only shows notifications: one with a description moves into the center when its eight seconds in the Toaster are up, or at once when you open the center. `center.open()` opens it from any button.
-
-<Example name="notification-center/connect" />
-
-### A group as a stack
-
-Three notifications with one `group` stand as one stack. Open the center and press the stack: it expands into three cards.
+Notifications with the same `group` stand as one stack that expands. Clear on a group and Clear all take two presses and pass the ids to `onClear`.
 
 <Example name="notification-center/groups" />
 
-### From your backend
+### Read state and badge
 
-`center.add` with each notification's own `id` and `time`: no toast, and the entries stand by their time. Load them again, and the same ids answer `id-conflict`.
+`read: false` marks a notification unread. The open panel reports the unread ids it shows to `onRead`, once per opening; the badge is your own `count`.
 
-<Example name="notification-center/backend" />
+<Example name="notification-center/read" />
 
-### Keep across reloads
+### Custom cards
 
-This page creates its center with `persist`, and its `revive` calls `reviveDelivery` from this file. Order a cloud, open the center, then reload the page: the entry and its Track button are still there, and Track works.
+`renderNotification` draws a card from the default parts ([`NotificationParts`](#notificationparts)); the panel keeps the card's motion, swipe and keyboard order. `actions` call `onAction(id, actionId)`.
 
-<Example name="notification-center/keep" />
+<Example name="notification-center/render" />
 
-### A form in a notification
+### Controlled open
 
-Open the center while the question is in the Toaster: it moves there with what you typed. Send answers from the card, and the reply appears in the center at once.
+`useNotificationCenter({ open, onOpenChange })` lets your state decide. Without a button, give the same props to `NotificationCenter` and leave out `center`.
 
-<Example name="notification-center/form" />
+<Example name="notification-center/controlled" />
 
-### A button of your own
+### Your own button
 
-`useNotificationCenter` gives your button the count and the props that open the center. A center takes several buttons, and the focus returns to the one that opened it when it closes. This inbox is not another button of the page's center: it owns a controller and a center of its own, so what you send to it stays out of the Preview's bell. Before the center exists the button is the disabled twin of [Your own button](#your-own-button) in Usage.
+Spread `triggerProps` on any button; several buttons can share one center, and focus returns to the one that opened it.
 
-<Example name="notification-center/button" />
-
-## Agent
-
-An agent in your app reads the center and acts on it through the [agent bridge](/docs/agents), experimental for now. The Toaster's adapter covers both: give `toasterAgent` the center of the same controller. Render this component inside the owner from [Usage](#usage), next to `NotificationCenter`:
-
-```tsx title="components/notification-agent.tsx"
+```tsx title="components/inbox.tsx"
 'use client';
-import { createAgent } from '@cloudlet/agent';
-import { useOptionalCloudlet } from '@cloudlet/toast';
-import { toasterAgent } from '@cloudlet/toast/agent';
-import { useEffect } from 'react';
-import { useCenter } from './notification-owner';
+import { NotificationCenter, useNotificationCenter, type NotificationItem } from '@cloudlet/toast/center';
 
-const agent = createAgent();
-
-export function ConnectNotificationAgent() {
-  const cloudlet = useOptionalCloudlet();
-  const center = useCenter();
-  useEffect(() => {
-    if (!cloudlet || !center) return;
-    // One adapter for the Toaster and its center; the cleanup disconnects it.
-    return agent.connect(toasterAgent(cloudlet, { center }));
-  }, [cloudlet, center]);
-  return null;
+export function Inbox({ notifications, onClear }: { notifications: NotificationItem[]; onClear: (ids: readonly string[]) => void }) {
+  const center = useNotificationCenter();
+  const unread = notifications.filter((item) => item.read === false).length;
+  return (
+    <>
+      <button type="button" {...center.triggerProps} aria-label={unread > 0 ? `Inbox, ${unread} unread` : 'Inbox'}>
+        Inbox{unread > 0 && <span aria-hidden="true"> {unread}</span>}
+      </button>
+      <NotificationCenter center={center} notifications={notifications} onClear={onClear} />
+    </>
+  );
 }
 ```
 
-It takes the place of `toasterAgent(cloudlet)`: the bridge connects one component per name, and both are `toaster` unless you name them.
+### Swipes
 
-The snapshot then holds the Toaster and its toasts, each with its place in the center, then the center, a record for each `group` and each notification that has left the Toaster. A notification keeps one `ref` for its whole life: the toast `toaster:3` stays `toaster:3` in the center. Neither a form's values nor the notifications' `data` reach the agent.
+A card swiped away from the edge asks `onDismiss` past 40 % of its width or after a flick of at least 60 px; a swipe towards the edge closes the drawer. Speed is measured over the last 100 ms, so a burst of trackpad events is no flick.
 
-On its own, unless your `allow` says no, the agent opens and closes the center, expands and collapses a group in the open center, and on a notification in the center takes `dismiss`, `show`, `fill`, `cancel` and `retry`. `open` and `show` need a mounted `NotificationCenter` and are refused while the person uses the Toaster. Nothing the agent does goes over what the person typed: `close`, `dismiss` and `fill` are refused there.
+### Backdrop
 
-A person is needed for the rest. `press` and `submit` follow the action's `agent` marker, as on a toast: `confirm`, the default, runs only with your approval, `deny` never. Clearing a group or the whole center always needs your approval, and nothing is cleared when a notification came or went since the agent looked. A step nobody approved opens the center for the person: on the notification, with its group expanded, or for the group or the whole center. Focus stays where it was, and while they use the Toaster the center opens once they stop. The Toaster's own `clear` still closes only its toasts; the center's notifications stay. Records, verbs, refusals and changes: [toasterAgent](/docs/agents/api/toast#notification-center).
+[`backdrop`](#notificationcenter-props) is `blur` (default; one layer in Safari, the tone of `tint` below 48rem), `tint` (a tone, no blur, cheaper on heavy pages) or `none`. Reduced motion turns the drawer into a fade and turns swipes off; reduced transparency draws `tint` in place of `blur`.
+
+### SSR and Next.js
+
+`NotificationCenter` renders nothing on the server and in the first client render, so hydration never mismatches; the hook renders the same on both sides.
+
+### Content Security Policy
+
+The panel writes its motion as CSSOM rules in its own `<style>`; pass your request's nonce as [`nonce`](#notificationcenter-props) ([Content Security Policy](/docs/components/toaster/csp)).
+
+### Styling
+
+The panel is `.cloudlet-host.cloudlet-center`, styled by the Toaster's tokens ([Tokens](/docs/components/toaster/styling#tokens)) plus `--cloudlet-center-width` (`392px`), `--cloudlet-center-tint` (`70%`), `--cloudlet-center-blur-tint` (`38%` light, `58%` dark), `--cloudlet-center-blur` (`16px`) and `--cloudlet-center-backdrop-reach` (`160px`). `classNames` adds classes per [part](#notificationcenterpart); a card carries `data-kind` and, while unread, `data-read="false"`. The bell takes `--notification-center-button-radius`, `--notification-center-badge` and `--notification-center-badge-foreground`.
 
 ## API Reference
 
-Everything here is exported from `@cloudlet/toast/center`, except the [registry item](#registry-item)'s two components. With React the center's slot is `ReactNode`: `NotificationCenterController<ReactNode>` is the center of a `ReactCloudletController`.
+Everything here is exported from `@cloudlet/toast/center`, except the [registry item](#registry-item)'s `NotificationCenterButton`.
 
 | Export | What it is |
 | --- | --- |
-| [`createNotificationCenter`](#createnotificationcenter) | Connects a center to a controller and returns it. |
-| [`NotificationCenterOptions`](#notificationcenteroptions) | The settings of the first call: `groupBy` and `persist`. |
-| [`NotificationCenterController`](#notificationcentercontroller) | The center: its snapshot, `open`, `close`, `add` and `clear`. |
-| [`NotificationCenterSpec`](#notificationcenterspec) | What `add` takes: a notification without a toast. |
-| [`NotificationCenterSnapshot`](#notificationcentersnapshot), [`NotificationCenterEntry`](#notificationcenterentry), [`NotificationCenterGroup`](#notificationcentergroup) | What the center holds, as entries and as groups. |
-| [`NotificationCenterPersist`](#notificationcenterpersist), [`NotificationCenterStorage`](#notificationcenterstorage), [`NotificationCenterStoredEntry`](#notificationcenterstoredentry), [`NotificationCenterRevived`](#notificationcenterrevived) | Keeping the entries across page loads. |
 | [`NotificationCenter`](#notificationcenter-props), `NotificationCenterProps`, `NotificationCenterComponent` | The panel. |
-| [`useNotificationCenter`](#usenotificationcenter), `UseNotificationCenter`, `UseNotificationCenterResult`, `NotificationCenterTriggerProps` | The hook for your own button. |
+| [`NotificationItem`](#notificationitem), [`NotificationItemAction`](#notificationitemaction) | A notification of your list, and its buttons. |
+| [`NotificationParts`](#notificationparts) | The default parts of a card, for `renderNotification`. |
+| [`useNotificationCenter`](#usenotificationcenter), `UseNotificationCenter`, `UseNotificationCenterResult`, `NotificationCenterOpenOptions`, `NotificationCenterTriggerProps` | The open state and the props of your buttons. |
 | [`NotificationCenterLabels`](#notificationcenterlabels) | The panel's texts. |
 | [`NotificationCenterPart`](#notificationcenterpart) | The parts `classNames` styles. |
 | [`NotificationCenterMotion`](#notificationcentermotion), `NotificationCenterMotionConstants`, `NotificationCenterMotionOverrides`, `NotificationCenterBackdropConstants` | The panel's debugging channel for motion and the backdrop. |
 
-### createNotificationCenter
-
-`createNotificationCenter(controller, options?)` connects a center to a controller and returns its `NotificationCenterController`. Call it right after `createCloudlet`: notifications admitted before never reach the center. A second call on the same controller returns the same center with the settings of the first call, so a remount or a hot reload with new options changes nothing. Nothing disconnects a center; it lives as long as its controller, and disposing the controller ends it.
-
-It throws a `TypeError` for a controller this copy of the package did not create, for options that are not a plain object or name an unknown field, for a `groupBy` that is not a function, and for a `persist` that is not a plain object with a non-empty `key`, an optional `storage` with `getItem` and `setItem` functions (and `removeItem`, if given, a function) and an optional `revive` function.
-
-### NotificationCenterOptions
-
-| Option | Type | Default | Description |
-| --- | --- | --- | --- |
-| `groupBy` | `(entry: NotificationCenterEntry) => string \| null \| undefined` | the spec's `group` | The key of the group an entry stands in, in place of the spec's `group` (which `entry.group` carries). Anything but a non-empty string lets the entry stand alone. Asked once for a new or changed entry; if it throws, the spec's `group` stands and a `callback-error` diagnostic comes from `center.groupBy`. |
-| `persist` | `NotificationCenterPersist` | — | Keeps the entries in the browser's storage under your key ([below](#notificationcenterpersist)); without it the center touches no storage. |
-
-### NotificationCenterController
-
-| Method | Returns | Description |
-| --- | --- | --- |
-| `getSnapshot()` | `NotificationCenterSnapshot` | The center's state: the same object until it changes, so it fits `useSyncExternalStore`. |
-| `getServerSnapshot()` | `NotificationCenterSnapshot` | A frozen empty, closed snapshot with `unseen: 0`, for server rendering and hydration. |
-| `subscribe(listener)` | `Unsubscribe` | Calls `listener` after every controller commit that changed the center's snapshot. A `listener` that is not a function throws a `TypeError`. |
-| `open()` | `MutationResult` | Opens the center: every live toast that goes to it leaves the Toaster in one commit, form drafts included, and new ones go straight to it. Every group folds again. |
-| `close()` | `MutationResult` | Closes the center. Nothing goes back to the Toaster. |
-| `add(spec)` | `AdmissionResult` | Adds a notification straight to the center, open or closed, without a toast ([`NotificationCenterSpec`](#notificationcenterspec)). |
-| `clear()` | `ClearResult` | Closes every notification of the center, live toasts that go to it included, with the close reason `clear`. With `persist`, the stored key goes too. |
-
-`open()` and `close()` answer `applied`, `unchanged` when the center already is open or closed, or `rejected` with `disposed` after the controller is disposed ([`MutationResult`](/docs/components/toaster/api/controller#mutationresult)). The app's `open()` moves focus to the panel's heading, as the person's bell does.
-
-`add(spec)` answers like [`show`](/docs/components/toaster/api/controller#admissionresult), but never `deduplicated`:
-
-| Status | Fields | Meaning |
-| --- | --- | --- |
-| `'created'` | `handle` | The notification is in the center and counts in `unseen` while the center is closed. When the center already keeps 100 notifications that left the Toaster, the oldest by time closes. |
-| `'rejected'` | `reason`, `issues?` | Nothing was added. `invalid-input`: a field is invalid, listed in `issues`, with a diagnostic from `center.add`. `id-conflict`: a live notification of the Toaster or the center has the `id`, a stored one that came back included. `capacity`: the center is full and `time` is older than all its notifications. `disposed`: the controller was disposed. |
-
-`clear()` answers `{ status: 'cleared', count }` with how many notifications it closed, `0` included, or `rejected` with `disposed` ([`ClearResult`](/docs/components/toaster/api/controller#clear)). The Toaster's own `controller.clear()` closes only toasts, live ones that go to the center included: the notifications that left the Toaster stay.
-
-### NotificationCenterSpec
-
-The fields of [`show`](/docs/components/toaster/api/controller#show), without `dedupeKey` and `center`, plus the notification's own time. `id`, `group` and `data` mean what they mean in `show`.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `time` | `number` | the moment of the call | Wall-clock time in milliseconds since the epoch; the entries stand by it, newest first. A value that is not a finite number is `invalid-input`. |
-| `dedupeKey`, `center` | `never` | — | Not allowed: `add` rejects either with `invalid-input`. |
-
-### NotificationCenterSnapshot
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `open` | `boolean` | The center is open: the Toaster shows nothing that goes to it. |
-| `entries` | `readonly NotificationCenterEntry[]` | Newest first by `time`; of two with the same time, the one that came later is first. Live toasts that go to the center are here too, with `toast: true`. |
-| `groups` | `readonly NotificationCenterGroup[]` | The entries gathered by their `group`, in the order the panel shows them: each group where its newest entry stands in `entries`. |
-| `unseen` | `number` | Entries that arrived while the center was closed, since it was last opened. Entries that come back from storage unseen count again. |
-
-### NotificationCenterEntry
-
-One notification the center keeps: a live toast that goes to the center, or one that has left the Toaster. The fields it shares with [`NotificationSnapshot`](/docs/components/toaster/api/types#notificationsnapshot) mean the same.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `handle` | `NotificationHandle` | The notification's handle: `update` and `dismiss` keep working on it in the center. |
-| `kind` | `NotificationKind` | Its current kind. |
-| `content` | `NotificationContent` | What it shows. |
-| `priority` | `Priority` | Its metadata priority. |
-| `occurrences` | `number` | 1, plus each deduplicated repeat while it was a toast. |
-| `operation` | `OperationSnapshot \| null` | The tracked operation, or `null`. |
-| `action` | `ActionSnapshot` | The state of its command or form action. |
-| `group` | `string \| null` | The key of the group it stands in: the spec's `group`, or what `groupBy` gave; `null` when it stands alone. |
-| `time` | `number` | When the controller admitted it, or the `time` given to `add`, in milliseconds since the epoch. |
-| `data` | `NotificationData \| null` | A frozen copy of the spec's `data`; `null` without it. |
-| `toast` | `boolean` | Its toast is still in the Toaster. |
-
-### NotificationCenterGroup
-
-Entries that share a group key, or one entry that stands alone. The same object until its entries or `expanded` change.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `key` | `string \| null` | The entries' `group`; `null` for a single entry without one. |
-| `entries` | `readonly NotificationCenterEntry[]` | In the order of the snapshot's `entries`: newest first. |
-| `expanded` | `boolean` | The person expanded the stack. Only a group of two entries or more is ever expanded, and every group folds again when the center opens. |
-
-### NotificationCenterPersist
-
-`persist` keeps the entries in the browser only: where there is no `document`, the storage is never called. Each failure below arrives through the controller's [`onDiagnostic`](/docs/components/toaster/api/create-cloudlet#ondiagnostic), and the center goes on in memory.
-
-| Field | Type | Default | Description |
-| --- | --- | --- | --- |
-| `key` | `string` | — | Required, non-empty, used as it is: name it in your app's namespace, such as `'acme:notifications'`. Two centers with one key write over each other. |
-| `storage` | `NotificationCenterStorage` | `globalThis.localStorage` | Where the entries live ([below](#notificationcenterstorage)). Where reading `localStorage` throws, the center keeps nothing and reports a `callback-error` from `center.storage`. |
-| `revive` | `(stored: NotificationCenterStoredEntry) => NotificationCenterRevived \| null \| undefined` | — | Called once, synchronously, for each entry coming back, with the entry as stored. Return the parts to lay over it ([`NotificationCenterRevived`](#notificationcenterrevived)), `undefined` or `{}` to take it as stored, or `null` to drop it. If it throws, the entry comes back as stored with a `callback-error` from `center.revive`; content that is not valid does the same with `invalid-input`. |
-
-**Reading.** In a microtask after `createNotificationCenter`, never inside the call or a render, the center reads `key` and brings its entries back the way `add` admits one: with their id, time, kind, group and unseen mark, through `revive`, and with the system as the source of their `admitted` event. A hydrating page reads the empty server snapshot first and gets the entries right after.
-
-- A notification already shown or added with the same `id` wins, and the stored one is left out; an `id` the controller generated comes back as it was, or under a new one when a live notification has it.
-- Of more stored entries than the center keeps, the newest 100 come back.
-- Text that is not a stored document leaves the center empty with one `invalid-input` diagnostic from `center.persist`; invalid entries are left out with one such diagnostic for all of them.
-- A `getItem` that throws or rejects brings nothing back, with a `callback-error` from `center.storage`; the center then goes on in memory until the page is loaded again, writes nothing and no longer reads what other tabs write, so the entries it could not read stay stored. Only a `clear()` that came before the reading ended still removes the key. A later reading, after another tab wrote, that fails does the same.
-- `clear()` before the entries are back drops them and stores them as removed, so other tabs remove them too. After the controller's `dispose()`, nothing comes back and nothing is written.
-
-**Writing.** After every change of its entries the center writes them under `key` as `{"version":1,"entries":[…],"removed":[…]}`: the entries newest first (at most 100), each with a random `uid` of its own, and the entries removed lately as `{ uid, time }` (at most 200), which tell other tabs what to remove. It writes once per microtask, and only when the text would differ; tabs that hold the same entries write the same text, so they stop once they agree. Nothing is written before the stored entries are back; then once, if what the center holds differs from what it read.
-
-- A cleared center keeps the key with no entries and its removals, which carry no text; disposing the controller leaves the last written entries in place. A center with nothing to keep, not even a removal, removes the key.
-- A notification whose operation is still running, or of the kind `loading`, is not stored; a settled one is stored as it ended, and stays stored that way while a retry runs. Values typed into a form are never stored.
-- An entry that came back without its command, form or rich content is written again that way: without that `action` and with `rich: false`, but with its `data`, so a later `revive` can still recognise it.
-- A failed write (the quota, a blocked storage, a rejected promise) reports one `callback-error` from `center.storage` until a write succeeds again.
-- After another tab wrote, the center reads `key` again and takes in what changed: new entries arrive with the system as the source of their `admitted` event, removed ones close with the reason `clear` and the system as the source, and seen ones are seen. What it holds that the stored text lacks it writes back, so two tabs writing at the same moment lose nothing. One notification with the same app `id` in two tabs is one entry. An entry `revive` drops with `null` is removed in every tab. An older version of the package does not read a newer format.
-
-### NotificationCenterStorage
-
-Anything with these methods: `localStorage`, `sessionStorage` and storages shaped like localforage fit as they are. Values are strings.
-
-| Method | Returns | Description |
-| --- | --- | --- |
-| `getItem(key)` | `string \| null \| PromiseLike<string \| null>` | Reads the stored text, or `null` when there is none. |
-| `setItem(key, value)` | `void \| PromiseLike<unknown>` | Writes the center's entries as text. |
-| `removeItem(key)` | `void \| PromiseLike<unknown>` | Optional. Called when the center is empty; without it the center writes an empty list instead. |
-
-Each method may return a promise, as a storage over IndexedDB or your server does. The center brings its entries back when the promise of `getItem` fulfils, keeping what it admitted meanwhile, and writes nothing until then. Writes go one at a time: while one is pending the next waits, and a newer one takes the place of the one waiting, so the storage receives the latest entries last. What a write's promise fulfils with is ignored, and a rejection counts as a failed read or write. A promise that never settles holds back the reading, or every write after it.
-
-### NotificationCenterStoredEntry
-
-One entry as the center stores it, and as `revive` receives it: data only. The stored text also gives each entry a `uid` for other tabs; `revive` does not receive it.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `id` | `string` | The notification's id: the spec's `id`, or the one the controller generated. `revive` sees the stored id even when the entry comes back under a new one. |
-| `time` | `number` | The entry's time, in milliseconds since the epoch. |
-| `kind` | `NotificationKind` | The kind it ended with. |
-| `priority` | `Priority` | Its metadata priority. |
-| `title` | `string` | Its title. |
-| `description` | `string` | Optional. The description's `text`, or the `announcement` of rich content. |
-| `rich` | `boolean` | The description was rich content, and `description` holds its announcement. |
-| `group` | `string` | Optional. The spec's `group`; `groupBy` is asked again. |
-| `action` | `NavigationAction \| { kind: 'command' \| 'form'; label: string }` | Optional. A link in full; of a command or a form, only its kind and label. |
-| `data` | `NotificationData \| null` | The spec's `data`; `null` without it. |
-| `unseen` | `boolean` | The entry counted as unseen. |
-
-### NotificationCenterRevived
-
-What `revive` gives back, laid over the stored content. A form comes back with its fields' default values.
-
-| Field | Type | Description |
-| --- | --- | --- |
-| `description` | `Description` | Rich content, or any description, in place of the stored text. |
-| `icon` | `ReactNode` | The icon storage could not keep. |
-| `action` | `PrimaryAction` | The command or form to show, such as the one your `data` names. |
-
 ### NotificationCenter props
 
-`<NotificationCenter center={center} />` renders the panel. Mount it once, anywhere under your app: it portals itself into `<body>`. It renders nothing on the server and in the first client render, even for an open center, and nothing once a closed center's drawer has left. `NotificationCenterProps` are its props, and `NotificationCenterComponent` is its signature.
+`<NotificationCenter center={center} notifications={notifications} />` renders the panel. Mount it once, anywhere under your app: it portals itself into `<body>`. It renders nothing on the server and in the first client render, even for an open center, and nothing once a closed center's drawer has left. `NotificationCenterProps` are its props, and `NotificationCenterComponent` is its signature.
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `center` | `NotificationCenterController<ReactNode>` | — | Required. The center from `createNotificationCenter`; one another copy of the package created throws a `TypeError`. |
+| `notifications` | `readonly NotificationItem[]` | — | Required. Your list, in any order ([below](#notificationitem)); the panel shows the newest first and animates what changed from the previous array. |
+| `center` | `UseNotificationCenterResult` | — | The open state and the buttons from `useNotificationCenter()`. Without it the panel keeps its own state from `open`, `defaultOpen` and `onOpenChange`. |
+| `open`, `defaultOpen`, `onOpenChange` | `NotificationCenterOpenOptions` | — | Used without `center`: as the [hook's options](#usenotificationcenter). |
+| `onDismiss` | `(id: string) => void` | — | A card's clear button or a swipe asks to dismiss it. Without it, and without `onClear`, a card has no clear button and does not swipe. |
+| `onClear` | `(ids: readonly string[]) => void` | — | A group's two-step Clear or the header's Clear all asks to clear these ids, newest first. Without it they call `onDismiss` for each id; with neither there are no two-step buttons. |
+| `onAction` | `(id: string, actionId: string) => void` | — | A press of one of a notification's `actions`. The card stays. |
+| `onRead` | `(ids: readonly string[]) => void` | — | Unread notifications the open panel shows on a visible page, each id once per opening. |
+| `renderNotification` | `(item: NotificationItem, parts: NotificationParts) => ReactNode` | — | Draws a card's content from the default parts ([below](#notificationparts)); the panel keeps the card, its motion and swipe. |
 | `side` | `'left' \| 'right'` | `'right'` | The edge the panel stands at. Physical: it stays there in right-to-left pages too. |
 | `theme` | `'system' \| 'light' \| 'dark'` | `'system'` | Colour scheme; `system` follows the user's preference. The root keeps it in `data-theme` and the active one in `data-resolved-theme`. |
 | `dir` | `'ltr' \| 'rtl'` | the document's `dir` | Text direction. |
 | `labels` | `Partial<NotificationCenterLabels>` | English labels | The panel's texts ([below](#notificationcenterlabels)). |
 | `classNames` | `Partial<Record<NotificationCenterPart, string>>` | — | Your classes per part, added to the own `cloudlet-*` classes, never replacing them ([parts](#notificationcenterpart)). |
-| `backdrop` | `'blur' \| 'tint' \| 'none'` | `'blur'` | What lies under the column and a band past it ([Backdrop and performance](#backdrop-and-performance)). Any other value is `blur`; under reduced transparency `blur` draws the tone of `tint`. The root says the app's result in `data-backdrop`, and with `blur` the number of blur layers in `data-backdrop-layers`. Read on every render. |
+| `backdrop` | `'blur' \| 'tint' \| 'none'` | `'blur'` | What lies under the column and a band past it ([Backdrop](#backdrop)). Any other value is `blur`; under reduced transparency `blur` draws the tone of `tint`. The root says the app's result in `data-backdrop`, and with `blur` the number of blur layers in `data-backdrop-layers`. Read on every render. |
 | `motion` | `NotificationCenterMotion` | — | Debugging channel for the motion ([below](#notificationcentermotion)). Read on every render. |
 | `reducedMotion` | `boolean` | `false` | `true` removes motion whatever the system says; `false` follows the system and `data-reduced-motion` on `<body>` or `<html>`. Read on every render. |
 | `nonce` | `string` | — | The nonce of the panel's own `<style>` block, for a strict Content Security Policy. Read when the panel opens. |
 
+### NotificationItem
+
+One notification of your list.
+
+| Field | Type | Default | Description |
+| --- | --- | --- | --- |
+| `id` | `string` | — | Required. Stable and unique in the list: the panel follows a notification by its id from one array to the next. |
+| `title` | `ReactNode` | — | Required. The card's heading. |
+| `description` | `ReactNode` | — | The text under the title; a string becomes a paragraph. |
+| `time` | `Date \| number` | — | Required. When it happened, a `Date` or milliseconds since the epoch; the list shows the newest first. A time that is not one shows no time and stands last. |
+| `group` | `string` | — | Notifications with the same non-empty `group` stand as one stack; without it a notification stands alone. |
+| `kind` | `string` | — | `success`, `error`, `info`, `warning` or `loading` draw the Toaster's status icon and tint and a hidden word for screen readers; any other string is your own kind, in `data-kind`, with no icon of its own. |
+| `read` | `boolean` | read | `false` marks it unread: a dot, "Unread" for screen readers, and `onRead` once the open panel shows it. |
+| `icon` | `ReactNode` | the kind's icon | Replaces the status icon. |
+| `actions` | `readonly NotificationItemAction[]` | — | The card's buttons ([below](#notificationitemaction)). |
+| `data` | `unknown` | — | Your own data, passed back untouched in `renderNotification`. |
+
+### NotificationItemAction
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `id` | `string` | Unique among the notification's actions; `onAction` receives it. |
+| `label` | `string` | The button's text. |
+
+### NotificationParts
+
+What `renderNotification` receives besides the item: the default card, cut into parts to place as you like.
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `icon` | `ReactNode` | The status icon or `item.icon`; `null` without either. |
+| `title` | `ReactElement` | The title as the card's heading, `h3` (`h4` in an expanded group), with the id `titleId`. |
+| `description` | `ReactNode` | The description in its part; `null` without one. |
+| `actions` | `ReactNode` | The row of action buttons; `null` without actions. |
+| `time` | `ReactElement` | The time and, in its place on hover and focus, the clear button. Leave it out and the card has no clear button. |
+| `titleId` | `string` | The id of the title's heading, for your own `aria-labelledby`. |
+| `dismiss` | `() => void` | Asks to dismiss this notification, as its clear button does. |
+| `action` | `(actionId: string) => void` | Runs an action of this notification, as its button does. |
+| `content` | `ReactElement` | The default content: the head (icon, title, time) and the body (description, actions). |
+
 ### useNotificationCenter
 
-`useNotificationCenter(center)` returns a `UseNotificationCenterResult` for your own button, re-rendering it when the center's state changes; `UseNotificationCenter` is its signature. It needs a center: until one exists, render a disabled button of your own, as in [Your own button](#your-own-button).
+`useNotificationCenter(options?)` returns a `UseNotificationCenterResult` for your buttons and the panel; `UseNotificationCenter` is its signature. Its `options` are `NotificationCenterOpenOptions`:
+
+| Option | Type | Default | Description |
+| --- | --- | --- | --- |
+| `open` | `boolean` | — | Controls the open state; pair it with `onOpenChange`. |
+| `defaultOpen` | `boolean` | `false` | The first open state of an uncontrolled center. |
+| `onOpenChange` | `(open: boolean) => void` | — | Called with the next state when a button, Escape, a press outside, the close button or a swipe asks to open or close. |
+
+`UseNotificationCenterResult`:
 
 | Field | Type | Description |
 | --- | --- | --- |
 | `open` | `boolean` | The center is open. |
-| `unseen` | `number` | Notifications that arrived while the center was closed, since it was last opened. Put the count in the button's accessible name. |
-| `triggerProps` | `NotificationCenterTriggerProps` | Spread on your button: it opens and closes the center as the person. |
+| `setOpen` | `(open: boolean) => void` | Opens or closes the center from your code; a controlled center asks through `onOpenChange`. The same function on every render. |
+| `triggerProps` | `NotificationCenterTriggerProps` | Spread on your button: it opens and closes the center. |
 
 `NotificationCenterTriggerProps`:
 
 | Field | Type | Description |
 | --- | --- | --- |
-| `ref` | `(element: HTMLElement \| null) => void` | Makes the element a button of the center: a press on it is not a press outside the panel, and focus returns to it when it opened the center. A center takes several buttons, from several hooks or from one hook's props spread on each; a button is the center's until its `ref` lets it go or it leaves the document. |
+| `ref` | `(element: HTMLElement \| null) => (() => void) \| undefined` | Makes the element a button of the center: a press on it is not a press outside the panel, and focus returns to it when it opened the center. A center takes several buttons, one hook's props spread on each; a button is the center's until its `ref` lets it go or it leaves the document. |
 | `aria-expanded` | `boolean` | The center is open. |
 | `aria-controls` | `string \| undefined` | The panel's id while it is open. |
 | `aria-haspopup` | `'dialog'` | The panel is a dialog. |
-| `onClick` | `() => void` | Opens or closes the center. The button it opened the center from is the one focus returns to. |
+| `onClick` | `(event?) => void` | Opens or closes the center. The button it opened the center from is the one focus returns to. |
 
 ### NotificationCenterLabels
 
-Every label is optional in `labels`; anything left out keeps its English default. A formatter that throws or returns something other than a string gives the default text and one `formatter-error` diagnostic from `NotificationCenter.labels`.
+Every label is optional in `labels`; anything left out keeps its English default. A formatter that throws or returns something other than a string gives the default text.
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
@@ -595,10 +260,9 @@ Every label is optional in `labels`; anything left out keeps its English default
 | `close` | `string` | `'Close notifications'` | The panel's close button. |
 | `clear` | `string` | `'Clear notification'` | The button that clears one card, in place of its time. |
 | `empty` | `string` | `'No notifications'` | The line of an open center without notifications. |
-| `kind` | `(kind: NotificationKind) => string` | `'Success'`, `'Error'`, `'Info'`, `'Warning'`, `'In progress'` | The hidden word before a card's title that tells a screen reader its kind; an empty string says nothing. |
+| `kind` | `(kind: string) => string` | `'Success'`, `'Error'`, `'Info'`, `'Warning'`, `'In progress'` | The hidden word before a card's title that tells a screen reader its kind; an empty string, the default for your own kinds, says nothing. |
+| `unread` | `string` | `'Unread'` | The hidden word before the title of an unread notification. |
 | `time` | `(time: number, now: number) => string` | `'now'`, `'2m'`, `'1h'`, `'3d'`, then a date | A card's time, both in milliseconds since the epoch. From seven days the default is a short date in the document's language, such as `'Nov 23'`. |
-| `retry` | `string` | `'Retry'` | The retry button of a failed operation. |
-| `cancel` | `string` | `'Request cancellation'` | The cancel button of a pending operation. |
 | `group` | `(key: string) => string` | the key | A group's name from its key. |
 | `more` | `(label: string, count: number) => string` | `'Deploys · 2 more'` | The button under a folded stack that expands it; `count` is the notifications under the top one. |
 | `stack` | `(label: string, count: number) => string` | `'Deploys, 3 notifications'` | The accessible name of a group of `count` notifications. |
@@ -606,12 +270,12 @@ Every label is optional in `labels`; anything left out keeps its English default
 | `clearGroup` | `string` | `'Clear'` | The two-step button in an expanded group's heading row that clears the group. |
 | `clearGroupConfirm` | `(count: number) => string` | `'Clear 3'` | That button armed, and the polite status then; also the armed clear button of a folded stack. |
 | `clearStack` | `(label: string) => string` | `'Clear Deploys'` | The accessible name of a folded stack's clear button, in place of its top card's time. |
-| `clearAll` | `string` | `'Clear all'` | The two-step button in the panel's header that clears the whole center, shown from two notifications. |
-| `clearAllConfirm` | `(count: number) => string` | `'Clear 5'` | That button armed, and the polite status then; `count` is every notification of the center. |
+| `clearAll` | `string` | `'Clear all'` | The two-step button in the panel's header that clears the whole list, shown from two notifications. |
+| `clearAllConfirm` | `(count: number) => string` | `'Clear 5'` | That button armed, and the polite status then; `count` is every notification of the list. |
 
 ### NotificationCenterPart
 
-The parts `classNames` takes. The card's own parts are the Toaster's ([`CloudletPart`](/docs/components/toaster/api/toaster#classnames)), and its title is an `h3`.
+The parts `classNames` takes.
 
 | Part | Element |
 | --- | --- |
@@ -621,7 +285,8 @@ The parts `classNames` takes. The card's own parts are the Toaster's ([`Cloudlet
 | `clear-all` | The two-step Clear all button; `data-armed="true"` after the first press. |
 | `dismiss` | The panel's close button. |
 | `list` | The list of cards and groups, `ul`. |
-| `card` | Each card, `li.cloudlet-card` with `data-kind`. |
+| `card` | Each card, `li.cloudlet-card` with `data-kind` and, while unread, `data-read="false"`. |
+| `unread` | The dot of an unread card. |
 | `time` | A card's time, `time`. |
 | `clear` | A card's clear button, in place of its time. |
 | `empty` | The line of an empty center. |
@@ -634,7 +299,7 @@ The parts `classNames` takes. The card's own parts are the Toaster's ([`Cloudlet
 | `edge` | Each of up to two cards that show under a folded stack's top card. |
 | `stack-clear` | A folded stack's two-step clear button, in place of its top card's time. |
 | `more` | The button under a folded stack that expands it. |
-| `icon`, `title`, `body`, `description`, `actions`, `action`, `form`, `field`, `field-error` | The parts of a card, as in the Toaster. |
+| `icon`, `title`, `body`, `description`, `actions`, `action` | The parts of a card, as in the Toaster. |
 
 ### NotificationCenterMotion
 
@@ -649,36 +314,30 @@ The parts `classNames` takes. The card's own parts are the Toaster's ([`Cloudlet
 
 ### Keyboard and screen readers
 
-The panel is a non-modal `role="dialog"` named by its heading. Opening moves focus to the heading, unless an agent opened it; the focus on a named dialog announces it. Tab goes through Clear all and the close button, then the cards: each with its actions, its form and its clear button, which shows in place of the time while focus is in the card. A folded stack is a group named "Deploys, 3 notifications" with two stops, its clear button and the button under it that expands it; an expanded group offers the name button, Show less and Clear, then its cards.
+The panel is a non-modal `role="dialog"` named by its heading. Opening moves focus to the heading, whose focus announces the dialog. Tab goes through Clear all and the close button, then the cards: each with its actions and its clear button, which shows in place of the time while focus is in the card. A folded stack is a group named "Deploys, 3 notifications" with two stops, its clear button and the button under it that expands it; an expanded group offers the name button, Show less and Clear, then its cards.
 
-Escape closes the center while focus is in the panel, a form field of a card included, on one of the center's buttons or on the page's body; Escape in a field of your page is left alone. A primary press outside the panel and the center's buttons closes it and still reaches your page. On closing, focus returns to the button that opened the center, or else to what had it before the center opened, or else to the center's first button on the page; focus elsewhere on the page stays where it is. A card that leaves with focus in it hands focus to the first control of the next item, or to the heading.
+Escape closes the center while focus is in the panel, on one of the center's buttons or on the page's body; Escape in a field of your page is left alone. A primary press outside the panel and the center's buttons closes it and still reaches your page. On closing, focus returns to the button that opened the center, or else to what had it before the center opened, or else to the center's first button on the page; focus elsewhere on the page stays where it is. A card that leaves with focus in it hands focus to the first control of the next item, or to the heading.
 
-A notification that arrives while the center is open is spoken in the panel's own polite live region, with the Toaster's default text, a moment after it shows; several are spoken together, and `announcementPriority: 'off'` stays silent. The entries already there when the center opens are not read out. The first press on a two-step clear button arms it and its text, "Clear 3", is spoken as a status; the second press within 3 seconds clears, silently, and focus moves to the next item, or to the heading after Clear all. With a pointer, a swipe toward the panel's edge closes it and a swipe of a card away from the edge clears the card; under reduced motion swipes are off and the buttons do everything.
+A notification that arrives while the center is open is spoken in the panel's own polite live region, its title and description, a moment after it shows; several are spoken together. The notifications already there when the center opens are not read out. The first press on a two-step clear button arms it and its text, "Clear 3", is spoken as a status; the second press within 3 seconds clears, silently, and focus moves to the next item, or to the heading after Clear all. With a pointer, a swipe toward the panel's edge closes it and a swipe of a card away from the edge dismisses the card; under reduced motion swipes are off and the buttons do everything.
 
 ### Registry item
 
-The item's `components/ui/notification-center.tsx` exports two components; everything else stays in `@cloudlet/toast/center`.
-
-`NotificationCenter` takes every prop of the package's panel as it is, with one difference in its own `NotificationCenterProps`:
-
-| Prop | Type | Default | Description |
-| --- | --- | --- | --- |
-| `center` | `NotificationCenterController<ReactNode> \| null` | — | Required. The center your owner creates with the controller; `null` until then, and nothing renders. |
+The item's `components/ui/notification-center.tsx` exports `NotificationCenter`, the package's panel with every prop as it is, `NotificationCenterButton`, and `useNotificationCenter` with the types `NotificationCenterProps`, `NotificationItem` and `UseNotificationCenterResult`, passed through from `@cloudlet/toast/center`.
 
 #### NotificationCenterButton
 
-`NotificationCenterButton` is a bell button that opens and closes the center as the person, built on `useNotificationCenter`. Its badge counts the notifications that arrived while the center was closed, up to `99+`, and is hidden from screen readers: the exact count is in the button's accessible name. It sets `data-slot="notification-center-button"`, and `NotificationCenterButtonProps` take every `<button>` prop except `type`, `children`, `onClick`, `aria-label`, `aria-expanded`, `aria-controls` and `aria-haspopup`, which the button sets itself; it takes no `ref`.
+`NotificationCenterButton` is a bell button that opens and closes the center, built on the hook's `triggerProps`. Its badge shows your `count`, up to `99+`, and is hidden from screen readers: the exact count is in the button's accessible name. It sets `data-slot="notification-center-button"`, and `NotificationCenterButtonProps` take every `<button>` prop except `type`, `children`, `onClick`, `aria-label`, `aria-expanded`, `aria-controls` and `aria-haspopup`, which the button sets itself; it takes no `ref`.
 
 | Prop | Type | Default | Description |
 | --- | --- | --- | --- |
-| `center` | `NotificationCenterController<ReactNode> \| null` | — | Required. The center the button opens and closes. `null` until the owner creates it: the same button, disabled, closed and without a count, so the server's HTML and the first client frame agree. |
+| `center` | `UseNotificationCenterResult` | — | Required. The center the button opens and closes, from `useNotificationCenter()`. Several buttons may share one. |
+| `count` | `number` | `0` | The badge: your own count, such as your unread notifications. 0 or less shows none. |
 | `labels` | `Partial<NotificationCenterButtonLabels>` | English labels | The button's accessible name. |
 | `className` | `string` | — | Added after the button's own `notification-center-button` class. |
-| `disabled` | `boolean` | `false` | Disables the button, as it is without a center. |
 
 `NotificationCenterButtonLabels`:
 
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
-| `name` | `string` | `'Notifications'` | The accessible name with nothing new. |
-| `unseen` | `(count: number) => string` | `'Notifications, 3 new'` | The accessible name with `count` new notifications. |
+| `name` | `string` | `'Notifications'` | The accessible name with nothing to count. |
+| `unread` | `(count: number) => string` | `'Notifications, 3 unread'` | The accessible name with `count` in the badge. |

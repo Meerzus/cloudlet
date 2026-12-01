@@ -16,7 +16,6 @@ import type {
   CreateCloudlet,
   ToasterMotion,
   NotificationController,
-  NotificationData,
   NotificationHandle,
   NotificationSpec,
   OperationAdmissionResult,
@@ -100,23 +99,6 @@ export function verifyPublicContracts(factory: CreateCloudlet, slot: ReactNode) 
   void marker;
   // @ts-expect-error Track does not deduplicate independent operations.
   controller.track(Promise.resolve(1), { pending: { title: 'Loading' }, success: { title: 'Done' }, error: { title: 'Failed' }, dedupeKey: 'same' });
-  controller.show({ title: 'Mail', group: 'mail', center: true });
-  controller.track(Promise.resolve(1), { pending: { title: 'Loading' }, success: { title: 'Done' }, error: { title: 'Failed' }, group: 'jobs', center: false });
-  // @ts-expect-error A group is a string.
-  controller.show({ title: 'Mail', group: 1 });
-  // @ts-expect-error The center flag is a boolean.
-  controller.show({ title: 'Mail', center: 'yes' });
-  // @ts-expect-error A patch never moves a notification between groups.
-  controller.update(controller.getHandle('a')!, { group: 'mail' });
-  const invite: NotificationData = { kind: 'invite', id: 9, tags: ['team', null], seen: false };
-  controller.show({ title: 'Invite', data: invite });
-  controller.track(Promise.resolve(1), { pending: { title: 'Loading' }, success: { title: 'Done' }, error: { title: 'Failed' }, data: 'job:7' });
-  // @ts-expect-error Data is JSON: no functions.
-  controller.show({ title: 'Invite', data: { run: () => undefined } });
-  // @ts-expect-error Data is JSON: no Date.
-  controller.show({ title: 'Invite', data: new Date() });
-  // @ts-expect-error A patch never changes the app's data.
-  controller.update(controller.getHandle('a')!, { data: 'other' });
   // @ts-expect-error Pending operation has no TTL.
   controller.track(Promise.resolve(1), { pending: { title: 'Loading', duration: 200 }, success: { title: 'Done' }, error: { title: 'Failed' } });
   // @ts-expect-error Snapshots are immutable.

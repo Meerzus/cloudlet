@@ -5,8 +5,7 @@ import type { NotificationSnapshot } from '../contracts/snapshots.js';
 import type { AnnouncementFormatters } from '../react.js';
 
 type Notification = NotificationSnapshot<ReactNode>;
-/** The default text of a notification: its title, then its description or a rich one's announcement. */
-export const content = ({ content: value }: Pick<Notification, 'content'>) => [value.title,
+const content = ({ content: value }: Notification) => [value.title,
   value.description?.kind === 'rich' ? value.description.announcement : value.description?.text,
 ].filter(Boolean).join('. ');
 
@@ -20,15 +19,6 @@ const defaults: Required<AnnouncementFormatters> = {
   actionPending: item => `${item.content.title}. ${item.content.action?.label}. In progress`,
   resumed: count => `${count} current notifications`,
 };
-
-/** An empty, visually hidden, atomic live region; the caller marks it, inserts it, and inserts it again on the next frame (see `mount`). */
-export function liveRegion(doc: Document, priority: 'polite' | 'assertive'): HTMLElement {
-  const element = doc.createElement('div');
-  element.className = 'cloudlet-announcer';
-  element.setAttribute('aria-live', priority);
-  element.setAttribute('aria-atomic', 'true');
-  return element;
-}
 
 /** One attachment, two existing live hosts, one fixed batch window. No event history. */
 export function createAnnouncer(bridge: RendererBridge<ReactNode>, lease: HostLease, doc: Document,
@@ -169,8 +159,11 @@ export function createAnnouncer(bridge: RendererBridge<ReactNode>, lease: HostLe
     mount(host: HTMLElement) {
       mounted = true;
       const region = (priority: 'polite' | 'assertive') => {
-        const element = liveRegion(doc, priority);
+        const element = doc.createElement('div');
+        element.className = 'cloudlet-announcer';
         element.dataset.cloudletAnnouncer = priority;
+        element.setAttribute('aria-live', priority);
+        element.setAttribute('aria-atomic', 'true');
         return element;
       };
       polite = region('polite');

@@ -1,14 +1,11 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, version } from 'react';
 import type { MouseEvent as ReactMouseEvent, ReactElement, ReactNode, RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import type { NotificationCenterController, NotificationCenterEntry, NotificationCenterGroup } from '../contracts/center.js';
-import type { CenterPort, FormDraft } from '../contracts/internal.js';
-import type { NotificationHandle } from '../contracts/identity.js';
-import type { NotificationKind } from '../contracts/notifications.js';
-import { getCenterPort } from '../core/center.js';
-import type { NotificationCenterLabels, NotificationCenterPart, NotificationCenterProps, UseNotificationCenterResult } from '../center-react.js';
-import { content as announcementText, liveRegion } from './announcer.js';
-import { Body, defaultLabels as toasterLabels, glyph, Heading, partClasses, slotRenderer } from './card.js';
+import type {
+  NotificationCenterLabels, NotificationCenterOpenOptions, NotificationCenterPart, NotificationCenterProps, NotificationItem, NotificationParts,
+  UseNotificationCenterResult,
+} from '../center-react.js';
+import { glyph, glyphs } from './card.js';
 import { appleEngine, BACKDROP_BLURS, BACKDROP_LAYERS, BACKDROP_SCROLL, CenterBackdropLayers, resolveBackdrop, resolveCenterBackdrop, useReducedTransparency, useScrollTint } from './center-backdrop.js';
 import { attachCenterGestures } from './center-gestures.js';
 import { useTwoStepClear } from './center-clear.js';
@@ -17,28 +14,28 @@ import { cascadeDelay, createCenterMotion, LAG_CARDS, resolveCenterMotion, restC
 import type { CenterMotion, StackBox } from './center-motion.js';
 import { focusIfVisible } from './focus.js';
 import { watchReducedMotion } from './reduced.js';
-import type { PartClass } from './card.js';
 
-// The notification center's panel and the hook for the app's button. The panel is a non-modal
-// dialog portalled into `document.body`, beside the Toaster's host and on the same layer; its
-// cards are the Island's card parts acting through the center's own port, always as the person.
-// A closed center renders nothing once its drawer has left, and so do the server and the first
-// client render.
+// The notification center's panel and the hook for the app's buttons. The panel shows the app's
+// own list of notifications: it keeps no notification of its own and never changes the list;
+// dismissing, clearing, actions and reading go back to the app through callbacks, and each new
+// array is laid out against the previous one. It is a non-modal dialog portalled into
+// `document.body`; a closed center renders nothing once its drawer has left, and so do the server
+// and the first client render.
 //
 // The drawer slides in from its edge and out on one interruptible position spring, the cards
-// trailing each other; a card arriving in the open center grows in at the top, a cleared one leaves
-// as an inert copy while the others move to their places. Every frame is written through the
-// panel's own CSSOM rules, never a style attribute. A closing panel is inert and hidden from
-// assistive technology at once; it leaves the document when its drawer has left.
+// trailing each other; a card that arrives while the center is open grows in at the top, one the
+// app took out leaves as an inert copy while the others move to their places. Every frame is
+// written through the panel's own CSSOM rules, never a style attribute. A closing panel is inert
+// and hidden from assistive technology at once; it leaves the document when its drawer has left.
 //
 // Two fingers or a finger towards the edge drag the drawer shut; away from the edge on a card they
-// clear it (react/center-gestures.ts). The list scrolls natively.
+// ask the app to dismiss it (react/center-gestures.ts). The list scrolls natively.
 //
-// The list follows the center's groups: a group of two notifications or more is a stack that a
-// click expands into its cards under a heading row, and "Show less" collapses again. Its cards
-// spread out of the stack and gather back into it on the stack's springs, from where they are and
-// as fast as they go, so a click mid-way turns them; the heading row and the button under the
-// stack swap with a blur.
+// Notifications with one `group` form a group: two or more are a stack that a click expands into
+// its cards under a heading row, and "Show less" collapses again. Its cards spread out of the stack
+// and gather back into it on the stack's springs, from where they are and as fast as they go, so a
+// click mid-way turns them; the heading row and the button under the stack swap with a blur. Every
+// group is collapsed again when the center opens.
 //
 // A center has as many buttons as the app spreads the hook's props on. While it is open the panel
 // owns Escape (focus in it, on one of its buttons or on the body) and a primary press outside it
@@ -47,9 +44,7 @@ import type { PartClass } from './card.js';
 // before, else to its first button. A notification that arrives while it is open is spoken in its
 // own polite live region.
 
-type Center = NotificationCenterController<ReactNode>;
-
-const kinds: Record<NotificationKind, string> = { success: 'Success', error: 'Error', info: 'Info', warning: 'Warning', loading: 'In progress' };
+const kinds: Record<string, string> = { success: 'Success', error: 'Error', info: 'Info', warning: 'Warning', loading: 'In progress' };
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -57,6 +52,8 @@ const DAY = 24 * HOUR;
 const TICK = 30_000;
 /** Arrivals are spoken together after this quiet window, as in the Toaster's announcer. */
 const ANNOUNCE = 300;
+/** A swiped card's fling is used by a copy that leaves this soon after the swipe asked to dismiss it. */
+const FLING_WINDOW = 600;
 
 const dates = new Map<string, Intl.DateTimeFormat>();
 /** "Nov 23" in the document's language; an unknown language falls back to the default one. */
@@ -70,6 +67,7 @@ function shortDate(time: number, lang: string): string {
   return format.format(time);
 }
 const relative = (lang: string) => (time: number, now: number) => {
+  if (!Number.isFinite(time)) return '';
   const age = Math.max(0, now - time);
   if (age < MINUTE) return 'now';
   if (age < HOUR) return `${Math.floor(age / MINUTE)}m`;
@@ -80,138 +78,224 @@ const relative = (lang: string) => (time: number, now: number) => {
 
 export const defaultCenterLabels: NotificationCenterLabels = {
   title: 'Notifications', close: 'Close notifications', clear: 'Clear notification', empty: 'No notifications',
-  kind: kind => kinds[kind] ?? '', time: relative(''),
-  retry: toasterLabels.retry, cancel: toasterLabels.cancel,
+  kind: kind => kinds[kind] ?? '', unread: 'Unread', time: relative(''),
   group: key => key, more: (label, count) => `${label} · ${count} more`, stack: (label, count) => `${label}, ${count} notifications`,
   showLess: 'Show less',
   clearGroup: 'Clear', clearGroupConfirm: count => `Clear ${count}`, clearStack: label => `Clear ${label}`,
-  clearAll: toasterLabels.clearAll, clearAllConfirm: toasterLabels.clearAllConfirm,
+  clearAll: 'Clear all', clearAllConfirm: count => `Clear ${count}`,
 };
 
-// The hook and the panel meet through the center: the panel's id for `aria-controls`, the center's
-// buttons, and the one whose click opened it, for focus to come back to.
-const panelIds = new WeakMap<object, string>();
-let nextPanel = 0;
-function panelId(center: Center): string {
-  let id = panelIds.get(center);
-  if (id === undefined) panelIds.set(center, id = `cloudlet-center-${++nextPanel}`);
-  return id;
+/**
+ * What the hook and the panel share for one center: the panel's id for `aria-controls`, the
+ * center's buttons, the one whose click opened it (for focus to come back to), and its state.
+ */
+interface CenterLink {
+  readonly id: string;
+  readonly buttons: Set<HTMLElement>;
+  opener: HTMLElement | null;
+  readonly isOpen: () => boolean;
+  readonly request: (open: boolean) => void;
 }
-const buttons = new WeakMap<object, Set<HTMLElement>>();
-const openers = new WeakMap<object, HTMLElement>();
+/** By the hook's `setOpen`, the one function of its result that never changes. */
+const links = new WeakMap<object, CenterLink>();
+
 /** The center's buttons: the elements a hook's ref holds. One that left the document is not a button. */
-function centerButtons(center: Center): HTMLElement[] {
-  return [...buttons.get(center) ?? []].filter(element => element.isConnected);
+function centerButtons(link: CenterLink): HTMLElement[] {
+  return [...link.buttons].filter(element => element.isConnected);
 }
 /** The same, in the document's order. */
-function buttonsInOrder(center: Center): HTMLElement[] {
-  return centerButtons(center).sort((a, b) => a.compareDocumentPosition(b) & a.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
+function buttonsInOrder(link: CenterLink): HTMLElement[] {
+  return centerButtons(link).sort((a, b) => a.compareDocumentPosition(b) & a.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
 }
 
 /**
- * The ref and the click of one `useNotificationCenter(center)`. Every element the ref is given is a
+ * The ref and the click of one `useNotificationCenter()`. Every element the ref is given is a
  * button of the center until the ref lets it go, so the same props work on several buttons.
  *
  * React takes an element back by calling the ref with `null`, which does not say which element, and
  * a ref function of the app that changes at every render lets the button go and gives it back in
  * the same commit. So a `null` is settled once the commit is over: the elements that came back
  * stay; else the hook's only button goes, or all of them when as many `null`s came as it holds
- * buttons (the hook was given another center); short of that the one that left is told from the
- * others by having left the document. A ref of the app that never passes `null` on leaves its
- * element to that last rule alone.
+ * buttons; short of that the one that left is told from the others by having left the document, or,
+ * when the others came back in the commit, by not coming back. A ref of the app that never passes `null` on leaves its element to that last rule alone.
+ *
+ * React 19 and later call the cleanup a ref returns in place of `null`, which names the element: the
+ * hook's own ref returns one there, so a button that keeps its place in the document but loses the
+ * props is let go at once. React 18 would warn about the returned function, so it gets none.
  */
-function connectButtons(center: Center) {
-  const own = new Set<HTMLElement>();
+function connectButtons(link: CenterLink) {
+  const own = link.buttons;
   /** `null`s heard in this commit that no element has come back for. */
   let released = 0;
+  /** Elements given back in this commit after a `null`: the app's ref changes at every render. */
+  const returned = new Set<HTMLElement>();
   let settling = false;
-  const forget = (element: HTMLElement) => {
-    own.delete(element);
-    buttons.get(center)?.delete(element);
-  };
   const settle = () => {
     settling = false;
     for (const element of [...own]) {
       if (element.isConnected) continue;
-      forget(element);
+      own.delete(element);
       released -= 1;
     }
-    if (released > 0 && released >= own.size) for (const element of [...own]) forget(element);
+    if (released > 0 && released >= own.size) own.clear();
+    else if (released > 0 && returned.size) {
+      // Every button that stayed came back: the ones that did not are those the `null`s let go.
+      const others = [...own].filter(element => !returned.has(element));
+      if (others.length === released) for (const element of others) own.delete(element);
+    }
     released = 0;
+    returned.clear();
   };
-  const ref = (element: HTMLElement | null) => {
+  const ref = (element: HTMLElement | null): (() => void) | undefined => {
     if (!element) {
       released += 1;
       if (!settling) queueMicrotask(settle);
       settling = true;
-      return;
+      return undefined;
     }
-    let all = buttons.get(center);
-    if (!all) buttons.set(center, all = new Set());
-    // A button that is out of a live document has left for good: the center holds on to none.
-    if (element.isConnected) for (const other of [...all]) if (!other.isConnected) all.delete(other);
+    // A button that is out of a live document has left for good: the center holds on to none. Its
+    // `null` in this commit, if it sent one, is settled with it.
+    if (element.isConnected) {
+      for (const other of [...own]) {
+        if (other.isConnected) continue;
+        own.delete(other);
+        released = Math.max(0, released - 1);
+      }
+    }
     if (own.has(element)) released = Math.max(0, released - 1);
+    if (settling) returned.add(element);
     own.add(element);
-    all.add(element);
+    return cleanups ? () => { own.delete(element); } : undefined;
   };
   // React hands the click its event; a call without one is the hook's only button's.
   const onClick = (event?: { readonly currentTarget: EventTarget | null }) => {
-    const actions = port(center);
-    if (center.getSnapshot().open) { actions.setOpen(false); return; }
+    if (link.isOpen()) { link.request(false); return; }
     const pressed = event?.currentTarget as HTMLElement | null | undefined;
-    const opener = pressed ? own.has(pressed) ? pressed : null : own.size === 1 ? [...own][0]! : null;
-    // Who opens it, for the panel to read as it opens: only a click of the hook opens as the person.
-    if (opener) openers.set(center, opener);
-    else openers.delete(center);
-    actions.setOpen(true);
+    link.opener = pressed ? own.has(pressed) ? pressed : null : own.size === 1 ? [...own][0]! : null;
+    link.request(true);
   };
   return { ref, onClick };
 }
 
-const port = (center: Center): CenterPort => getCenterPort(center as NotificationCenterController<unknown>);
+/** React 19 and later call a ref's returned cleanup in place of the ref with `null`. */
+const cleanups = Number.parseInt(version, 10) >= 19;
 
-/** The center's state and the props of the app's button that opens and closes it. */
-export function useNotificationCenter(center: Center): UseNotificationCenterResult {
-  const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
-  const { ref, onClick } = useMemo(() => connectButtons(center), [center]);
-  return {
-    open: snapshot.open,
-    unseen: snapshot.unseen,
-    triggerProps: { ref, 'aria-expanded': snapshot.open, 'aria-controls': snapshot.open ? panelId(center) : undefined, 'aria-haspopup': 'dialog', onClick },
-  };
+/** The panel's id: React's `useId`, without the characters a CSS selector would need escaped. */
+function usePanelId(): string {
+  return `cloudlet-center-${useId().replace(/[^\w-]/gu, '')}`;
+}
+
+/**
+ * The center's open state and the props of the app's buttons that open and close it: uncontrolled
+ * (`defaultOpen`) or controlled (`open` with `onOpenChange`).
+ */
+export function useNotificationCenter(options?: NotificationCenterOpenOptions): UseNotificationCenterResult {
+  const [inner, setInner] = useState(() => options?.defaultOpen === true);
+  const controlled = typeof options?.open === 'boolean';
+  const open = controlled ? options!.open! : inner;
+  const state = useRef({ open, controlled, onOpenChange: options?.onOpenChange });
+  // Read by the callbacks, which never change: the latest props, and a request already made.
+  state.current = { open, controlled, onOpenChange: options?.onOpenChange };
+  const id = usePanelId();
+  const [link] = useState<CenterLink>(() => {
+    const request = (next: boolean) => {
+      const current = state.current;
+      if (next === current.open) return;
+      current.open = next;
+      if (!current.controlled) setInner(next);
+      current.onOpenChange?.(next);
+    };
+    return { id, buttons: new Set(), opener: null, isOpen: () => state.current.open, request };
+  });
+  const { ref, onClick } = useMemo(() => connectButtons(link), [link]);
+  links.set(link.request, link);
+  return useMemo(() => ({
+    open,
+    setOpen: link.request,
+    triggerProps: { ref, 'aria-expanded': open, 'aria-controls': open ? link.id : undefined, 'aria-haspopup': 'dialog' as const, onClick },
+  }), [open, link, ref, onClick]);
 }
 
 const subscribeMount = () => () => {};
 const clientMounted = () => true;
 const serverMounted = () => false;
 
-/** The notification center's panel. Mount it once, anywhere under the app; it portals itself. */
+/**
+ * The notification center's panel. Mount it once, anywhere under the app; it portals itself. Its
+ * open state comes from `center` (`useNotificationCenter()`), else from its own `open`,
+ * `defaultOpen` and `onOpenChange`.
+ */
 export function NotificationCenter(props: NotificationCenterProps): ReactElement | null {
-  const { center } = props;
-  // Throws a TypeError for a center this package instance did not create.
-  port(center);
+  const own = useNotificationCenter({ open: props.open, defaultOpen: props.defaultOpen, onOpenChange: props.onOpenChange });
+  const state = props.center ?? own;
+  // A center of another shape than the hook's result keeps its own `open` and `setOpen`.
+  const link = links.get(state.setOpen) ?? links.get(own.setOpen)!;
+  const open = state.open === true;
   const mounted = useSyncExternalStore(subscribeMount, clientMounted, serverMounted);
-  const snapshot = useSyncExternalStore(center.subscribe, center.getSnapshot, center.getServerSnapshot);
   // The panel stays while its drawer leaves; it goes when the closing spring has settled.
   const [shown, setShown] = useState(false);
-  if (snapshot.open && !shown) setShown(true);
+  if (open && !shown) setShown(true);
   const onClosed = useCallback(() => setShown(false), []);
-  // The core learns that a panel is on screen, for the agent adapter; the server never marks it.
-  useEffect(() => port(center).mountPanel(), [center]);
   // A center already open at the first client render is placed, not animated in.
   const placeOpen = useRef(true);
   useLayoutEffect(() => { if (mounted) placeOpen.current = false; });
-  if (!mounted || !(shown || snapshot.open)) return null;
-  return createPortal(<Panel {...props} open={snapshot.open} instant={placeOpen.current} onClosed={onClosed} entries={snapshot.entries} groups={snapshot.groups} />, document.body);
+  if (!mounted || !(shown || open)) return null;
+  return createPortal(<Panel {...props} link={link} setOpen={state.setOpen} open={open} instant={placeOpen.current} onClosed={onClosed} />, document.body);
 }
 
-const NO_FORMS: readonly FormDraft[] = Object.freeze([]);
-const noForms = () => NO_FORMS;
-// A link in a card leaves the record where it is: the center is a history, not a queue.
-const navigate = () => {};
-const failedFormatters = new WeakSet<object>();
-/** Controls that act once: a double click must not run an action, a retry or a clear twice. */
-const ONE_SHOT = '[data-cloudlet-control="action"], [data-cloudlet-control="retry"], [data-cloudlet-control="cancel"], [data-cloudlet-control="clear"], '
+/** One notification as the panel lays it out. */
+interface Entry {
+  readonly id: string;
+  readonly item: NotificationItem;
+  /** Milliseconds since the epoch; NaN for a time that is not one. */
+  readonly time: number;
+  /** The item's `group`; null without a nonempty one. */
+  readonly group: string | null;
+}
+/** Entries that share a group key, or one entry that stands alone (`key: null`). */
+interface Group {
+  readonly key: string | null;
+  /** Newest first. */
+  readonly entries: readonly Entry[];
+  /** Only a group of two entries or more is ever expanded. */
+  readonly expanded: boolean;
+}
+
+const timeOf = (time: unknown) => typeof time === 'number' ? time : time instanceof Date ? time.getTime() : Number.NaN;
+/**
+ * The list newest first (of two at the same time, or without one, the earlier in the array first);
+ * an item without a string id, or with the id of an earlier one, is left out.
+ */
+function arrange(notifications: readonly NotificationItem[]): Entry[] {
+  const seen = new Set<string>();
+  const entries: { entry: Entry; index: number }[] = [];
+  (Array.isArray(notifications) ? notifications : []).forEach((item, index) => {
+    if (!item || typeof item !== 'object' || typeof item.id !== 'string' || seen.has(item.id)) return;
+    seen.add(item.id);
+    const group = typeof item.group === 'string' && item.group ? item.group : null;
+    entries.push({ entry: { id: item.id, item, time: timeOf(item.time), group }, index });
+  });
+  const key = (time: number) => Number.isNaN(time) ? -Infinity : time;
+  entries.sort((a, b) => key(b.entry.time) - key(a.entry.time) || a.index - b.index);
+  return entries.map(({ entry }) => entry);
+}
+/** The entries gathered by their group, each group where its newest entry stands. */
+function gather(entries: readonly Entry[], expanded: ReadonlySet<string>): Group[] {
+  const groups: { key: string | null; entries: Entry[] }[] = [];
+  const byKey = new Map<string, Entry[]>();
+  for (const entry of entries) {
+    if (entry.group === null) { groups.push({ key: null, entries: [entry] }); continue; }
+    const members = byKey.get(entry.group);
+    if (members) { members.push(entry); continue; }
+    const fresh = [entry];
+    byKey.set(entry.group, fresh);
+    groups.push({ key: entry.group, entries: fresh });
+  }
+  return groups.map(group => ({ ...group, expanded: group.key !== null && group.entries.length >= 2 && expanded.has(group.key) }));
+}
+
+/** Controls that act once: a double click must not run an action or a clear twice. */
+const ONE_SHOT = '[data-cloudlet-control="action"], [data-cloudlet-control="clear"], '
   // A double click on a two-step button arms it and no more.
   + '[data-cloudlet-control="clear-all"], [data-cloudlet-control="group-clear"], [data-cloudlet-control="stack-clear"]';
 
@@ -222,27 +306,40 @@ function subscribeScheme(listener: () => void) {
 }
 const darkScheme = () => globalThis.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false;
 
+/** Adds the application's `classNames` part to an own `cloudlet-*` class, never replacing it. */
+type PartClass = (part: NotificationCenterPart, own: string) => string;
+function partClasses(classNames: NotificationCenterProps['classNames']): PartClass {
+  return (part, own) => {
+    const extra = classNames?.[part];
+    return typeof extra === 'string' && extra.trim() ? `${own} ${extra.trim()}` : own;
+  };
+}
 
 type PanelProps = NotificationCenterProps & {
+  readonly link: CenterLink;
+  readonly setOpen: (open: boolean) => void;
   readonly open: boolean;
   /** Place the drawer open without motion when the panel mounts. */
   readonly instant: boolean;
   /** The closing spring settled: the panel can leave the document. */
   readonly onClosed: () => void;
-  readonly entries: readonly NotificationCenterEntry<ReactNode>[];
-  readonly groups: readonly NotificationCenterGroup<ReactNode>[];
 };
 
+/** What a card's controls ask the app for; null where the app gave no callback for it. */
+interface Requests {
+  readonly dismiss: ((id: string) => void) | null;
+  readonly clear: ((ids: readonly string[]) => void) | null;
+  readonly action: (id: string, actionId: string) => void;
+}
+
 function Panel(props: PanelProps) {
-  const { center, side, theme, dir, labels: custom, classNames, nonce, open, entries, groups } = props;
+  const { link, side, theme, dir, labels: custom, classNames, nonce, open, notifications } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   // The app's reduced transparency (an ancestor's attribute) or `tint` draw the tone in place of blur.
   const backdrop = resolveBackdrop(props.backdrop, useReducedTransparency(rootRef));
   // The engine is read once, when the panel mounts.
   const [apple] = useState(appleEngine);
   const { layers, scrollTint } = resolveCenterBackdrop(props.motion?.overrides?.backdrop, apple);
-  const actions = port(center);
-  const forms = useSyncExternalStore(actions.subscribe, actions.forms, noForms);
   const dark = useSyncExternalStore(subscribeScheme, darkScheme, () => false);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [now, setNow] = useState(Date.now);
@@ -252,26 +349,54 @@ function Panel(props: PanelProps) {
     const timer = setInterval(() => setNow(Date.now()), TICK);
     return () => clearInterval(timer);
   }, [open]);
-  // Formatter failures are reported after the render that met them, once per formatter.
-  const failures = useRef<unknown[]>([]);
-  useEffect(() => {
-    for (const error of failures.current.splice(0)) actions.reportDiagnostic({ code: 'formatter-error', source: 'NotificationCenter.labels', message: 'A label formatter failed', error });
-  });
+  // The callbacks of the latest render, behind functions that never change.
+  const latest = useRef(props);
+  latest.current = props;
+  const requests = useMemo(() => ({
+    dismiss: (id: string) => {
+      const { onDismiss, onClear } = latest.current;
+      if (onDismiss) onDismiss(id); else onClear?.([id]);
+    },
+    clear: (ids: readonly string[]) => {
+      const { onDismiss, onClear } = latest.current;
+      if (onClear) onClear(ids); else if (onDismiss) for (const id of ids) onDismiss(id);
+    },
+    action: (id: string, actionId: string) => latest.current.onAction?.(id, actionId),
+  }), []);
+  const can: Requests = {
+    dismiss: props.onDismiss || props.onClear ? requests.dismiss : null,
+    clear: props.onClear || props.onDismiss ? requests.clear : null,
+    action: requests.action,
+  };
+  const entries = useMemo(() => arrange(notifications), [notifications]);
+  // Expanded groups, all collapsed again at each opening.
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
+  const [wasOpen, setWasOpen] = useState(open);
+  if (wasOpen !== open) {
+    setWasOpen(open);
+    if (open && expanded.size) setExpanded(new Set());
+  }
+  // A group that left or shrank to one notification is no longer expanded when it comes back.
+  const stale = [...expanded].filter(key => entries.filter(entry => entry.group === key).length < 2);
+  if (stale.length) setExpanded(new Set([...expanded].filter(key => !stale.includes(key))));
+  const groups = useMemo(() => gather(entries, expanded), [entries, expanded]);
+  const keys = useMotionKeys(entries);
 
   const doc = document;
-  const { styleRef, stackRef, listRef, exitsRef, leave, texts, folding, setBlur } = useDrawerMotion(props, rootRef);
+  const { styleRef, stackRef, listRef, exitsRef, leave, texts, folding, setBlur } = useDrawerMotion(props, rootRef, keys, can.dismiss !== null);
   useScrollTint(open, backdrop === 'blur' && scrollTint, rootRef, setBlur);
-  useCenterBehaviour(open, center, actions, rootRef, headingRef);
+  useCenterBehaviour(open, props.instant, link, props.setOpen, rootRef, headingRef);
   const groupKey = useGroupKeys(groups);
-  const toggle = useGroupToggle(actions, rootRef, groupKey);
-  const lostFocus = useRefocus(groups, groupKey, rootRef, headingRef);
+  const toggle = useGroupToggle(groups, setExpanded, rootRef, groupKey);
+  const lostFocus = useRefocus(groups, groupKey, keys, rootRef, headingRef);
   // The two-step buttons shown in this render: Clear all from two notifications, and per group of
   // two or more its heading row's Clear (expanded) or its stack's clear button (collapsed).
-  const clearable = entries.length >= 2;
-  const present = groups.flatMap(group => group.key === null || group.entries.length < 2 ? [] : [`${group.expanded ? 'group' : 'stack'}:${group.key}`]);
+  const clearable = can.clear !== null && entries.length >= 2;
+  const present = can.clear === null ? [] : groups.flatMap(group => group.key === null || group.entries.length < 2 ? [] : [`${group.expanded ? 'group' : 'stack'}:${group.key}`]);
   if (clearable) present.push(ALL);
   const twoStep = useTwoStepClear(present, open);
-  useArrivals(open, center, entries, rootRef);
+  useArrivals(open, entries, keys, rootRef);
+  useRead(open, entries, latest);
   const lang = doc.documentElement.lang;
   const labels: NotificationCenterLabels = { ...defaultCenterLabels, time: relative(lang), ...custom };
   function format<Args extends readonly unknown[]>(formatter: (...args: Args) => string, fallback: (...args: Args) => string, ...args: Args): string {
@@ -279,26 +404,16 @@ function Panel(props: PanelProps) {
       const text = formatter(...args);
       if (typeof text !== 'string') throw new TypeError('Label formatter must return a string');
       return text;
-    } catch (error) {
-      if (!failedFormatters.has(formatter)) { failedFormatters.add(formatter); failures.current.push(error); }
+    } catch {
       return fallback(...args);
     }
   }
   const sideValue = side === 'left' ? 'left' : 'right';
   const themeValue = theme === 'light' || theme === 'dark' ? theme : 'system';
   const direction = dir ?? (doc.documentElement.dir === 'rtl' ? 'rtl' : 'ltr');
-  const part = partClasses<NotificationCenterPart>(classNames);
-  const id = panelId(center);
+  const part = partClasses(classNames);
+  const id = link.id;
 
-  // Focus that lands in a rich slot goes back where it came from inside the panel, else to the heading.
-  const rejectFocus = (previous: EventTarget | null) => {
-    const view = doc.defaultView;
-    if (view && previous instanceof view.HTMLElement && rootRef.current?.contains(previous) && !previous.closest('.cloudlet-slot')) {
-      previous.focus({ preventScroll: true });
-      return;
-    }
-    headingRef.current?.focus({ preventScroll: true });
-  };
   const onClickCapture = (event: ReactMouseEvent) => {
     const target = (event.target as Element).closest('button');
     if (target?.matches(ONE_SHOT) && event.detail > 1) {
@@ -311,10 +426,11 @@ function Panel(props: PanelProps) {
   const armedCount = twoStep.armed === null || twoStep.armed === ALL ? 0 : groups.find(group => group.key === armedGroup)?.entries.length ?? 0;
   // What the armed button would clear, said once by the polite status as the Island's Clear all does.
   const status = twoStep.armed === null ? '' : twoStep.armed === ALL ? confirmAll : format(labels.clearGroupConfirm, defaultCenterLabels.clearGroupConfirm, armedCount);
-  const card = (entry: NotificationCenterEntry<ReactNode>, extra: { lag?: number; place?: StackPlace; level: 'h3' | 'h4'; when?: ReactElement }) =>
-    <Card key={`h:${entry.handle.id}`} entry={entry} actions={actions}
-      form={forms.find(form => form.handle === entry.handle)} part={part} rejectFocus={rejectFocus} lostFocus={lostFocus} leave={leave}
-      kind={format(labels.kind, defaultCenterLabels.kind, entry.kind)} time={format(labels.time, relative(lang), entry.time, now)} labels={labels} {...extra} />;
+  const card = (entry: Entry, extra: { lag?: number; place?: StackPlace; level: 'h3' | 'h4'; when?: ReactElement }) =>
+    <Card key={`h:${entry.id}`} entry={entry} motionKey={keys.of(entry.id)} requests={can} render={props.renderNotification}
+      part={part} lostFocus={lostFocus} leave={leave}
+      kind={typeof entry.item.kind === 'string' ? format(labels.kind, defaultCenterLabels.kind, entry.item.kind) : ''}
+      time={format(labels.time, relative(lang), entry.time, now)} labels={labels} {...extra} />;
 
   // A closing panel is gone for assistive technology at once (and inert, set with its drawer).
   return <div ref={rootRef} id={id} className={part('center', 'cloudlet-host cloudlet-center')} role="dialog" aria-labelledby={`${id}-title`}
@@ -330,11 +446,11 @@ function Panel(props: PanelProps) {
           label={labels.clearAll} confirm={confirmAll} onClear={() => {
             // The cards leave and the empty line takes their place: focus waits on the heading.
             headingRef.current?.focus({ preventScroll: true });
-            actions.clearAll();
+            can.clear?.(entries.map(entry => entry.id));
           }} />}
         <span role="status" className="cloudlet-live">{status}</span>
         <button type="button" data-cloudlet-control="dismiss" className={part('dismiss', 'cloudlet-close cloudlet-center-dismiss')} aria-label={labels.close}
-          onClick={() => actions.setOpen(false)}>{glyph('m4.5 4.5 7 7m0-7-7 7')}</button>
+          onClick={() => props.setOpen(false)}>{glyph('m4.5 4.5 7 7m0-7-7 7')}</button>
       </div>
       {/* No Tab stop of its own (Firefox gives every scroller one): every card holds its clear
           button, so Tab reaches and scrolls the list card by card, right after the close button. */}
@@ -346,20 +462,48 @@ function Panel(props: PanelProps) {
               if (group.key === null || group.entries.length < 2) return card(group.entries[0]!, { lag, level: 'h3' });
               const label = format(labels.group, defaultCenterLabels.group, group.key);
               const count = group.entries.length;
-              return <Group key={`g:${group.key}`} group={group} motionKey={groupKey(group.key)} lag={lag} part={part} card={card}
+              const clear = can.clear;
+              return <GroupItem key={`g:${group.key}`} group={group} motionKey={groupKey(group.key)} lag={lag} part={part} card={card}
                 name={format(labels.stack, defaultCenterLabels.stack, label, count)} label={label}
                 more={format(labels.more, defaultCenterLabels.more, label, count - 1)} showLess={labels.showLess} toggle={toggle}
                 clear={labels.clearGroup} clearStack={format(labels.clearStack, defaultCenterLabels.clearStack, label)}
                 confirm={format(labels.clearGroupConfirm, defaultCenterLabels.clearGroupConfirm, count)} twoStep={twoStep} lostFocus={lostFocus}
-                texts={texts} folding={folding} onClear={() => actions.clearGroup(group.key!)} />;
+                texts={texts} folding={folding} onClear={clear && (() => clear(group.entries.map(entry => entry.id)))} />;
             })}</ul>
             : <Empty className={part('empty', 'cloudlet-center-empty')} texts={texts}>{labels.empty}</Empty>}
-          {/* Cleared cards leave from here as inert copies, outside the list and its order. */}
+          {/* Cards that left the list leave from here as inert copies, outside the list and its order. */}
           <div ref={exitsRef} className="cloudlet-center-exits" aria-hidden="true" />
         </div>
       </div>
     </div>
   </div>;
+}
+
+/**
+ * Motion keys by notification id: a card's key names its CSSOM rule and its motion channels, and
+ * ids are the app's own strings, which these never need escaping for. The key of an id that left
+ * the list is forgotten after the commit; one that comes back gets a new key.
+ */
+interface MotionKeys {
+  readonly of: (id: string) => string;
+  /** The listed id a key stands for. */
+  readonly idOf: (key: string) => string | null;
+}
+function useMotionKeys(entries: readonly Entry[]): MotionKeys {
+  const [map] = useState(() => new Map<string, string>());
+  const [back] = useState(() => new Map<string, string>());
+  useLayoutEffect(() => {
+    const present = new Set(entries.map(entry => entry.id));
+    for (const [id, key] of map) if (!present.has(id)) { map.delete(id); back.delete(key); }
+  }, [entries, map, back]);
+  return useMemo(() => ({
+    of(id: string) {
+      let key = map.get(id);
+      if (key === undefined) { map.set(id, key = String(++nextMotionKey)); back.set(key, id); }
+      return key;
+    },
+    idOf: (key: string) => back.get(key) ?? null,
+  }), [map, back]);
 }
 
 /** The id of the header's Clear all among the two-step buttons; a group's are `group:` and `stack:` with its key. */
@@ -421,12 +565,13 @@ const CONTROLS = 'button, a[href], input, textarea, select, label, summary, [con
  * collapse it, and so does a click on its cards while they are still spreading out of the stack.
  * Its cards stay the same elements, in the same nested list, either way.
  */
-function Group({ group, motionKey: key, lag, part, card, name, label, more, showLess, toggle, clear, clearStack, confirm, twoStep, lostFocus, texts, folding, onClear }: {
-  group: NotificationCenterGroup<ReactNode>; motionKey: string; lag: number; part: PartClass<NotificationCenterPart>;
-  card: (entry: NotificationCenterEntry<ReactNode>, extra: { place?: StackPlace; level: 'h3' | 'h4'; when?: ReactElement }) => ReactElement;
+function GroupItem({ group, motionKey: key, lag, part, card, name, label, more, showLess, toggle, clear, clearStack, confirm, twoStep, lostFocus, texts, folding, onClear }: {
+  group: Group; motionKey: string; lag: number; part: PartClass;
+  card: (entry: Entry, extra: { place?: StackPlace; level: 'h3' | 'h4'; when?: ReactElement }) => ReactElement;
   name: string; label: string; more: string; showLess: string; toggle: (key: string, expanded: boolean, from: Element) => void;
-  clear: string; clearStack: string; confirm: string; twoStep: TwoStepClear; lostFocus: RefObject<NotificationHandle | null>;
-  texts: TextMotion; folding: (key: string) => boolean; onClear: () => void;
+  clear: string; clearStack: string; confirm: string; twoStep: TwoStepClear; lostFocus: RefObject<string | null>;
+  /** Null without a clear callback: the group has no two-step buttons. */
+  texts: TextMotion; folding: (key: string) => boolean; onClear: (() => void) | null;
 }) {
   const { expanded, entries } = group;
   const groupKey = group.key!;
@@ -437,12 +582,12 @@ function Group({ group, motionKey: key, lag, part, card, name, label, more, show
   // A group cleared with focus in its heading row hands focus on as its last card would: to what follows it.
   useLayoutEffect(() => () => {
     const item = itemRef.current;
-    if (lostFocus.current === null && item?.contains(item.ownerDocument.activeElement)) lostFocus.current = last.current[last.current.length - 1]!.handle;
+    if (lostFocus.current === null && item?.contains(item.ownerDocument.activeElement)) lostFocus.current = last.current[last.current.length - 1]!.id;
   }, [lostFocus]);
   const stackId = `stack:${groupKey}`;
   const stackArmed = twoStep.armed === stackId;
   // In place of the top card's time on hover and focus; armed, it grows into a pill that says what it clears.
-  const stackClear = <button type="button" data-cloudlet-control="stack-clear" data-armed={stackArmed}
+  const stackClear = onClear && <button type="button" data-cloudlet-control="stack-clear" data-armed={stackArmed}
     className={part('stack-clear', 'cloudlet-close cloudlet-card-clear cloudlet-center-stack-clear')} aria-label={stackArmed ? confirm : clearStack}
     onClick={event => { event.stopPropagation(); twoStep.press(stackId, onClear); }} onBlur={() => twoStep.disarm(stackId)}>
     {glyph('m4.5 4.5 7 7m0-7-7 7')}<span className="cloudlet-center-stack-clear-label" aria-hidden="true"><span>{confirm}</span></span>
@@ -467,12 +612,12 @@ function Group({ group, motionKey: key, lag, part, card, name, label, more, show
         </h3>
         <button type="button" data-cloudlet-control="show-less" className={part('show-less', 'cloudlet-action cloudlet-center-show-less')}
           onClick={set(false)}>{showLess}</button>
-        <TwoStepButton control="group-clear" id={`group:${groupKey}`} twoStep={twoStep} className={part('group-clear', 'cloudlet-clear cloudlet-center-group-clear')}
-          label={clear} confirm={confirm} onClear={onClear} />
+        {onClear && <TwoStepButton control="group-clear" id={`group:${groupKey}`} twoStep={twoStep} className={part('group-clear', 'cloudlet-clear cloudlet-center-group-clear')}
+          label={clear} confirm={confirm} onClear={onClear} />}
       </GroupHeader>}
       <ul className={part('group-list', 'cloudlet-center-group-list')} onClick={onListClick}>
         {entries.map((entry, index) => card(entry, expanded ? { level: 'h4' }
-          : index > EDGES ? { place: 'hidden', level: 'h4' } : index ? { place: 'edge', level: 'h4' } : { place: 'top', level: 'h3', when: stackClear }))}
+          : index > EDGES ? { place: 'hidden', level: 'h4' } : index ? { place: 'edge', level: 'h4' } : { place: 'top', level: 'h3', ...stackClear ? { when: stackClear } : {} }))}
       </ul>
       {!expanded && <MoreButton className={part('more', 'cloudlet-center-more')} texts={texts} onClick={set(true)}>{more}</MoreButton>}
     </div>
@@ -490,7 +635,7 @@ function MoreButton({ className, texts, onClick, children }: { className: string
 }
 
 /** A group's motion key (`g…`) names its CSSOM rule as a card's does; group keys are the app's strings. */
-function useGroupKeys(groups: readonly NotificationCenterGroup<ReactNode>[]) {
+function useGroupKeys(groups: readonly Group[]) {
   const keys = useRef(new Map<string, string>());
   // Keys of groups that left are forgotten after the commit; a group that comes back gets a new one.
   useLayoutEffect(() => {
@@ -510,8 +655,11 @@ function useGroupKeys(groups: readonly NotificationCenterGroup<ReactNode>[]) {
  * heading when it expanded and to the button under the stack when it collapsed; focus that stayed
  * where it was is left alone, so a press of the pointer outside the group's controls moves nothing.
  */
-function useGroupToggle(actions: CenterPort, rootRef: RefObject<HTMLDivElement | null>, groupKey: (key: string) => string) {
+function useGroupToggle(groups: readonly Group[], setExpanded: (change: (expanded: ReadonlySet<string>) => ReadonlySet<string>) => void,
+  rootRef: RefObject<HTMLDivElement | null>, groupKey: (key: string) => string) {
   const pending = useRef<{ key: string; expanded: boolean } | null>(null);
+  const listed = useRef(groups);
+  listed.current = groups;
   useLayoutEffect(() => {
     const target = pending.current;
     pending.current = null;
@@ -523,11 +671,18 @@ function useGroupToggle(actions: CenterPort, rootRef: RefObject<HTMLDivElement |
     focusIfVisible(item?.querySelector<HTMLElement>(target.expanded ? '.cloudlet-center-group-title' : '.cloudlet-center-more'));
   });
   return useCallback((key: string, expanded: boolean, from: Element) => {
+    const group = listed.current.find(item => item.key === key);
+    // Only a group of two or more expands, and only a change counts.
+    if (!group || group.entries.length < 2 || group.expanded === expanded) return;
     const doc = from.ownerDocument;
     const focused = !!from.closest('.cloudlet-center-group')?.contains(doc.activeElement);
-    if (actions.setExpanded(key, expanded).status !== 'applied') return;
+    setExpanded(current => {
+      const next = new Set(current);
+      if (expanded) next.add(key); else next.delete(key);
+      return next;
+    });
     if (focused) pending.current = { key: groupKey(key), expanded };
-  }, [actions, groupKey]);
+  }, [setExpanded, groupKey]);
 }
 
 /** A finite time outside the range of a date has no machine-readable form. */
@@ -536,62 +691,92 @@ function isoTime(time: number): string | undefined {
   return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 }
 
-// A card's motion key names its CSSOM rule; handle ids are the app's own strings, these never need escaping.
-const motionKeys = new WeakMap<NotificationHandle, string>();
 let nextMotionKey = 0;
-function motionKey(handle: NotificationHandle): string {
-  let key = motionKeys.get(handle);
-  if (key === undefined) motionKeys.set(handle, key = String(++nextMotionKey));
-  return key;
+
+/** The status icon of a known kind, or the item's own icon; null without either. */
+function StatusIcon({ item, part }: { item: NotificationItem; part: PartClass }) {
+  const { kind, icon } = item;
+  const known = kind === 'loading' || (typeof kind === 'string' && Object.hasOwn(glyphs, kind));
+  if ((icon === undefined || icon === null || icon === false) && !known) return null;
+  return <div className={part('icon', 'cloudlet-icon')} data-kind={kind} aria-hidden="true">
+    {icon !== undefined && icon !== null && icon !== false
+      ? <span className="cloudlet-glyph">{icon}</span>
+      : kind === 'loading'
+        ? <svg viewBox="0 0 16 16" className="cloudlet-glyph cloudlet-spinner"><circle cx="8" cy="8" r="5.5" strokeDasharray="22 13" /></svg>
+        : <svg viewBox="0 0 16 16" className="cloudlet-glyph"><path d={glyphs[kind as keyof typeof glyphs]} /></svg>}
+  </div>;
 }
 
 /**
  * One card. In a collapsed stack (`place`) the top card shows the stack's clear button in place of its
- * own (`when`) and keeps its actions and fields inert, out of Tab and the accessibility tree, while its title and
+ * own (`when`) and keeps its actions inert, out of Tab and the accessibility tree, while its title and
  * description read; an edge, and a card hidden behind the edges, is inert and hidden altogether. `lag`
- * only on the list's own items: a group trails as one.
+ * only on the list's own items: a group trails as one. `render` draws the content from the default parts.
  */
-function Card({ entry, actions, form, part, rejectFocus, lostFocus, leave, lag, place, level, when, kind, time, labels }: {
-  entry: NotificationCenterEntry<ReactNode>; actions: CenterPort; form: FormDraft | undefined; part: PartClass<NotificationCenterPart>;
-  rejectFocus: (previous: EventTarget | null) => void; lostFocus: RefObject<NotificationHandle | null>;
+function Card({ entry, motionKey: key, requests, render, part, lostFocus, leave, lag, place, level, when, kind, time, labels }: {
+  entry: Entry; motionKey: string; requests: Requests; render: NotificationCenterProps['renderNotification']; part: PartClass;
+  lostFocus: RefObject<string | null>;
   leave: (key: string, item: HTMLLIElement) => void; lag?: number | undefined; place?: StackPlace | undefined; level: 'h3' | 'h4';
   /** The top card of a collapsed stack: the stack's clear button in place of the card's own. */
   when?: ReactElement | undefined;
   kind: string; time: string; labels: NotificationCenterLabels;
 }) {
   const titleId = `${useId()}-title`;
-  const slot = slotRenderer(actions, entry.handle, rejectFocus, 'NotificationCenter.slot');
   const itemRef = useRef<HTMLLIElement>(null);
-  const { handle } = entry;
-  const key = motionKey(handle);
+  const { id, item } = entry;
   // A layout cleanup runs before the item leaves the document: it can still see focus inside it,
   // and its look, for the copy that leaves in its place.
   useLayoutEffect(() => () => {
-    const item = itemRef.current;
-    if (item?.contains(item.ownerDocument.activeElement)) lostFocus.current = handle;
-    if (item) leave(key, item);
-  }, [handle, key, lostFocus, leave]);
-  // Native `inert` (React 18 has no prop for it), on every commit: a form or an action may appear later.
+    const element = itemRef.current;
+    if (element?.contains(element.ownerDocument.activeElement)) lostFocus.current = id;
+    if (element) leave(key, element);
+  }, [id, key, lostFocus, leave]);
+  // Native `inert` (React 18 has no prop for it), on every commit: the app's content may change.
   useLayoutEffect(() => {
-    const item = itemRef.current;
-    if (!item) return;
-    item.toggleAttribute('inert', place === 'edge' || place === 'hidden');
-    for (const element of item.querySelectorAll('.cloudlet-actions, .cloudlet-form')) element.toggleAttribute('inert', place === 'top');
+    const element = itemRef.current;
+    if (!element) return;
+    element.toggleAttribute('inert', place === 'edge' || place === 'hidden');
+    for (const actions of element.querySelectorAll('.cloudlet-actions')) actions.toggleAttribute('inert', place === 'top');
   });
-  return <li ref={itemRef} className={part('card', place === 'edge' ? `cloudlet-card ${part('edge', 'cloudlet-center-edge')}` : 'cloudlet-card')} data-kind={entry.kind}
-    data-cloudlet-motion-key={key} data-cloudlet-lag={lag} data-cloudlet-place={place} aria-hidden={place === 'edge' || place === 'hidden' ? true : undefined}>
+  const unread = item.read === false;
+  const Title = level;
+  const dismiss = () => requests.dismiss?.(id);
+  const action = (actionId: string) => requests.action(id, actionId);
+  const icon = <StatusIcon item={item} part={part} />;
+  const title = <Title id={titleId} tabIndex={-1} className={part('title', 'cloudlet-title')}>{item.title}</Title>;
+  const hasDescription = item.description !== undefined && item.description !== null && item.description !== false && item.description !== '';
+  const description = hasDescription ? <div className={part('description', 'cloudlet-description')}>
+    {typeof item.description === 'string' || typeof item.description === 'number' ? <p>{item.description}</p> : item.description}
+  </div> : null;
+  const buttons = Array.isArray(item.actions) ? item.actions.filter(button => button && typeof button.id === 'string') : [];
+  const actions = buttons.length ? <div className={part('actions', 'cloudlet-actions')}>
+    {buttons.map((button, index) => <button key={button.id} type="button" data-cloudlet-control="action"
+      className={index ? part('action', 'cloudlet-action') : `${part('action', 'cloudlet-action')} cloudlet-primary`}
+      onClick={() => action(button.id)}>{button.label}</button>)}
+  </div> : null;
+  const clock = <span className="cloudlet-when">
+    <time className={part('time', 'cloudlet-time')} dateTime={isoTime(entry.time)}>{time}</time>
+    {!place && requests.dismiss && <button type="button" data-cloudlet-control="clear" className={part('clear', 'cloudlet-close cloudlet-card-clear')}
+      aria-label={labels.clear} aria-describedby={titleId} onClick={dismiss}>{glyph('m4.5 4.5 7 7m0-7-7 7')}</button>}
+    {place === 'top' && when}
+  </span>;
+  const iconShown = item.icon !== undefined && item.icon !== null && item.icon !== false
+    || item.kind === 'loading' || (typeof item.kind === 'string' && Object.hasOwn(glyphs, item.kind));
+  const content = <>
     <div className="cloudlet-card-head">
-      {kind && <span className="cloudlet-live">{kind}</span>}
-      <Heading notification={entry} slot={slot} part={part} titleId={titleId} level={level} ring="static" />
-      <span className="cloudlet-when">
-        <time className={part('time', 'cloudlet-time')} dateTime={isoTime(entry.time)}>{time}</time>
-        {!place && <button type="button" data-cloudlet-control="clear" className={part('clear', 'cloudlet-close cloudlet-card-clear')}
-          aria-label={labels.clear} aria-describedby={titleId}
-          onClick={() => actions.dismiss(entry.handle, 'close-button')}>{glyph('m4.5 4.5 7 7m0-7-7 7')}</button>}
-        {place === 'top' && when}
-      </span>
+      <div className="cloudlet-heading">{icon}{title}</div>
+      {clock}
     </div>
-    <Body notification={entry} form={form} actions={actions} labels={labels} navigate={navigate} slot={slot} part={part} titleId={titleId} />
+    {(description || actions) && <div className={part('body', 'cloudlet-body')} data-kind={item.kind}>{description}{actions}</div>}
+  </>;
+  const parts: NotificationParts = { icon: iconShown ? icon : null, title, description, actions, time: clock, titleId, dismiss, action, content };
+  return <li ref={itemRef} className={part('card', place === 'edge' ? `cloudlet-card ${part('edge', 'cloudlet-center-edge')}` : 'cloudlet-card')}
+    data-kind={item.kind} data-read={unread ? 'false' : undefined} data-icon={iconShown ? undefined : 'none'}
+    data-cloudlet-motion-key={key} data-cloudlet-lag={lag} data-cloudlet-place={place} aria-hidden={place === 'edge' || place === 'hidden' ? true : undefined}>
+    {/* Read before the title: the kind, then whether it is unread. */}
+    {kind && <span className="cloudlet-live">{kind}</span>}
+    {unread && <><span className="cloudlet-live">{labels.unread}</span><span className={part('unread', 'cloudlet-center-unread')} aria-hidden="true" /></>}
+    {render ? render(item, parts) : content}
   </li>;
 }
 
@@ -647,12 +832,12 @@ const REST_LOOK = { y: 0, s: 1, c: 0, vy: 0, vs: 0, clipping: false } as const;
  * it into short opacity changes, live: the column and the backdrop's layers fade, never the root,
  * whose opacity would cut the blur off from the page.
  */
-function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | null>) {
+function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | null>, keys: MotionKeys, swipeable: boolean) {
   const styleRef = useRef<HTMLStyleElement>(null);
   const stackRef = useRef<HTMLDivElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
   const exitsRef = useRef<HTMLDivElement>(null);
-  const latest = useRef(props);
+  const latest = useRef({ props, keys, swipeable });
   const motionRef = useRef<CenterMotion | null>(null);
   const live = useRef<{
     rules: Rules; positions: Places; measured: boolean; leaving: Leaving[]; texts: LeavingText[]; sync: () => void;
@@ -662,11 +847,11 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     kinds: CardKinds;
     /** The cards each group last moved, for a click that turns them while they go. */
     folds: Map<string, readonly string[]>;
-    /** Release speeds (px per second) of swiped cards, for the copies that leave in their place. */
-    flings: Map<string, number>; width: () => number; travel: () => number; cancelSwipe: () => void;
+    /** Release speeds (px per second) of swiped cards and when they were let go, for the copies that leave in their place. */
+    flings: Map<string, { readonly velocity: number; readonly at: number }>; now: () => number; width: () => number; travel: () => number; cancelSwipe: () => void;
     refresh: () => Places;
   } | null>(null);
-  useLayoutEffect(() => { latest.current = props; });
+  useLayoutEffect(() => { latest.current = { props, keys, swipeable }; });
 
   useLayoutEffect(() => {
     const root = rootRef.current!;
@@ -674,7 +859,7 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     const view = doc.defaultView!;
     const rules = ruleSet(styleRef.current?.sheet, `#${root.id}`);
     let width = root.offsetWidth || root.getBoundingClientRect().width;
-    let overrides = latest.current.motion?.overrides;
+    let overrides = latest.current.props.motion?.overrides;
     let constants = resolveCenterMotion(overrides);
     const writeConstants = () => {
       const style = rules.get('root', '');
@@ -724,7 +909,7 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     };
     const writeDrawer = () => {
       const p = motion.value('p');
-      const sign = latest.current.side === 'left' ? -1 : 1;
+      const sign = latest.current.props.side === 'left' ? -1 : 1;
       const x = (1 - p) * (width + constants.travel) * sign;
       for (let index = 0; index <= LAG_CARDS; index++) {
         const offset = x * (1 + index * constants.lag);
@@ -770,7 +955,7 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       for (const key of cards) writeCard(key);
     };
     let gestures: ReturnType<typeof attachCenterGestures> | null = null;
-    const calm = watchReducedMotion(root, () => latest.current.reducedMotion === true, next => {
+    const calm = watchReducedMotion(root, () => latest.current.props.reducedMotion === true, next => {
       root.dataset.reducedMotion = String(next);
       // Calm turns the swipes off, a running one too.
       if (next) gestures?.cancel();
@@ -781,26 +966,34 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
       now: () => view.performance.now(),
       requestFrame: callback => view.requestAnimationFrame ? view.requestAnimationFrame(callback) : view.setTimeout(() => callback(view.performance.now()), 16),
       cancelFrame: frame => view.cancelAnimationFrame ? view.cancelAnimationFrame(frame) : view.clearTimeout(frame),
-      write, reducedMotion: calm.reduced, timeScale: latest.current.motion?.timeScale, constants,
+      write, reducedMotion: calm.reduced, timeScale: latest.current.props.motion?.timeScale, constants,
     });
     motionRef.current = motion;
     writeConstants();
-    if (latest.current.instant) motion.place(true);
+    if (latest.current.props.instant) motion.place(true);
     // The first frame: the drawer at its starting place, before anything paints (under reduced
     // motion it stays in place and fades instead).
     if (!calm.reduced) writeDrawer();
-    const flings = new Map<string, number>();
+    const flings = new Map<string, { velocity: number; at: number }>();
     gestures = attachCenterGestures(root, {
       motion, width: () => width, travel: () => constants.travel,
-      edge: () => latest.current.side === 'left' ? -1 : 1,
-      open: () => latest.current.center.getSnapshot().open,
-      port: port(latest.current.center),
-      handleOf: key => latest.current.center.getSnapshot().entries.find(entry => motionKey(entry.handle) === key)?.handle ?? null,
-      fling: (key, velocity) => { if (velocity === null) flings.delete(key); else flings.set(key, velocity); },
+      edge: () => latest.current.props.side === 'left' ? -1 : 1,
+      open: () => latest.current.props.open,
+      close: () => latest.current.props.setOpen(false),
+      idOf: key => latest.current.swipeable ? latest.current.keys.idOf(key) : null,
+      dismiss: id => {
+        const { onDismiss, onClear } = latest.current.props;
+        if (onDismiss) onDismiss(id); else onClear?.([id]);
+      },
+      fling: (key, velocity) => {
+        const at = view.performance.now();
+        for (const [other, swiped] of flings) if (at - swiped.at >= FLING_WINDOW) flings.delete(other);
+        flings.set(key, { velocity, at });
+      },
       now: () => view.performance.now(),
     });
     const state = {
-      flings, width: () => width, travel: () => constants.travel, cancelSwipe: () => gestures?.cancel(),
+      now: () => view.performance.now(), flings, width: () => width, travel: () => constants.travel, cancelSwipe: () => gestures?.cancel(),
       rules, positions: new Map() as Places, measured: false, leaving: [] as Leaving[], texts: [] as LeavingText[], listed: new Set<string>(),
       kinds, folds: new Map<string, readonly string[]>(),
       /** Measures the places again, and writes each collapsed stack's top card height for its edges' clip. */
@@ -816,9 +1009,9 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         return next;
       },
       sync: () => {
-        const next = latest.current.motion?.overrides;
+        const next = latest.current.props.motion?.overrides;
         if (next !== overrides) { overrides = next; constants = resolveCenterMotion(next); motion.setConstants(constants); writeConstants(); }
-        motion.setTimeScale(latest.current.motion?.timeScale);
+        motion.setTimeScale(latest.current.props.motion?.timeScale);
         calm.sync();
       },
     };
@@ -861,7 +1054,10 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
     if (!state || !motion) return;
     state.sync();
     const exits = exitsRef.current;
-    const listed = new Set(latest.current.entries.map(entry => motionKey(entry.handle)));
+    const listed = new Set(latest.current.props.notifications.flatMap(item => {
+      const key = item && typeof item.id === 'string' ? latest.current.keys.of(item.id) : null;
+      return key === null ? [] : [key];
+    }));
     for (const leaving of state.leaving.splice(0)) {
       // Still in the document: StrictMode's simulated unmount, not a card that left. Still listed:
       // the card moved into or out of a group, or behind a collapsed stack; its channels stay.
@@ -887,8 +1083,9 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         from = { ...from, y: look.y, scale: look.s, clip: look.c };
       }
       // A swiped card flies on away from the edge, past the column, with the speed it was let go with.
-      const velocity = state.flings.get(leaving.key);
+      const swiped = state.flings.get(leaving.key);
       state.flings.delete(leaving.key);
+      const velocity = swiped && state.now() - swiped.at < FLING_WINDOW ? swiped.velocity : undefined;
       const fling = velocity === undefined || !from.x ? undefined
         : { to: Math.sign(from.x) * (state.width() + state.travel()), velocity };
       motion.forget(leaving.key);
@@ -934,7 +1131,7 @@ function useDrawerMotion(props: PanelProps, rootRef: RefObject<HTMLDivElement | 
         // A record that was listed already (a card that moved in or out of a group) is placed; only
         // an arrival grows in, unless it lands hidden behind a stack's edges.
         if (before === undefined) {
-          if (latest.current.open && !state.listed.has(key) && place.box?.kind !== 'hidden') motion.enter(key);
+          if (latest.current.props.open && !state.listed.has(key) && place.box?.kind !== 'hidden') motion.enter(key);
           continue;
         }
         if (before.parent !== place.parent) continue;
@@ -1092,13 +1289,17 @@ function inertCopy(copy: HTMLElement) {
 
 /**
  * Escape, a press outside and focus in and out of the panel while it is open. Focus goes to the
- * heading at each opening (unless an agent opened it) and, when the center closes while focus is
- * inside the panel or on the body, to the first of these a person can reach: the button whose click
- * opened it, what had focus before it opened, the center's first button in the document. A closing
- * panel (its drawer still leaving) hears nothing.
+ * heading at each opening (not when the panel is placed open on its first client render) and, when
+ * the center closes while focus is inside the panel or on the body, to the first of these a person
+ * can reach: the button whose click opened it, what had focus before it opened, the center's first
+ * button in the document. A closing panel (its drawer still leaving) hears nothing.
  */
-function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, rootRef: RefObject<HTMLDivElement | null>, headingRef: RefObject<HTMLHeadingElement | null>) {
+function useCenterBehaviour(open: boolean, instant: boolean, link: CenterLink, setOpen: (open: boolean) => void,
+  rootRef: RefObject<HTMLDivElement | null>, headingRef: RefObject<HTMLHeadingElement | null>) {
   const restored = useRef<HTMLElement | null>(null);
+  const first = useRef(instant);
+  const close = useRef(setOpen);
+  close.current = setOpen;
   useLayoutEffect(() => {
     if (!open) return;
     const root = rootRef.current!;
@@ -1106,27 +1307,27 @@ function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, 
     const view = doc.defaultView!;
     const active = doc.activeElement;
     const previous = active instanceof view.HTMLElement && active !== doc.body && !root.contains(active) ? active : null;
-    // The hook's click alone opens the center as the person; the app and an agent open it with no button.
-    const opener = actions.openedBy() === 'user' ? openers.get(center) ?? null : null;
-    // An agent opens the center for the person to look, not to take their focus from where it is.
-    if (actions.openedBy() !== 'agent') headingRef.current?.focus({ preventScroll: true });
+    // The button whose click opened it; the app's own `setOpen(true)` opens with none.
+    const opener = link.opener;
+    if (!first.current) headingRef.current?.focus({ preventScroll: true });
+    first.current = false;
     const owned = (target: EventTarget | null) =>
-      target instanceof view.Node && (root.contains(target) || centerButtons(center).some(button => button.contains(target)));
+      target instanceof view.Node && (root.contains(target) || centerButtons(link).some(button => button.contains(target)));
     // Captured on the document, so the center hears Escape first and nothing behind it does.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.isComposing || event.keyCode === 229) return;
       const target = event.target;
       if (target !== doc.body && target !== doc.documentElement && !owned(target)) return;
       event.stopPropagation();
-      actions.setOpen(false);
+      close.current(false);
     };
     // A primary press outside the panel and every button of the center (each of them toggles it with
     // its click); the press itself goes on to the page.
     const onPointerDown = (event: PointerEvent) => {
       if (event.button !== 0 || event.ctrlKey) return;
       const path = event.composedPath();
-      if (path.includes(root) || centerButtons(center).some(button => path.includes(button))) return;
-      actions.setOpen(false);
+      if (path.includes(root) || centerButtons(link).some(button => path.includes(button))) return;
+      close.current(false);
     };
     doc.addEventListener('keydown', onKeyDown, true);
     doc.addEventListener('pointerdown', onPointerDown, true);
@@ -1136,19 +1337,19 @@ function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, 
       // A layout cleanup runs while the panel is still in the document (closing or unmounting).
       const focused = doc.activeElement;
       if (focused && focused !== doc.body && !root.contains(focused)) return;
-      restored.current = [opener, previous, ...buttonsInOrder(center)].find(element => focusIfVisible(element)) ?? null;
+      restored.current = [opener, previous, ...buttonsInOrder(link)].find(element => focusIfVisible(element)) ?? null;
     };
-  }, [open, center, actions, rootRef, headingRef]);
+  }, [open, link, rootRef, headingRef]);
   // React puts focus back where it was before a commit when that element is still in the document:
   // the closing panel stays for its drawer to leave, so the restored focus is re-applied after it.
   useLayoutEffect(() => {
     const target = restored.current;
     restored.current = null;
     // The button that opened the center is remembered for as long as it is open.
-    if (!open) openers.delete(center);
+    if (!open) link.opener = null;
     if (open || !target) return;
     if (rootRef.current?.contains(target.ownerDocument.activeElement)) focusIfVisible(target);
-  }, [open, center, rootRef]);
+  }, [open, link, rootRef]);
 }
 
 /**
@@ -1159,9 +1360,9 @@ function useCenterBehaviour(open: boolean, center: Center, actions: CenterPort, 
  * the stack: focus goes to the button under it. The card reports itself from its layout cleanup;
  * this runs after the commit.
  */
-function useRefocus(groups: readonly NotificationCenterGroup<ReactNode>[], groupKey: (key: string) => string,
-  rootRef: RefObject<HTMLDivElement | null>, headingRef: RefObject<HTMLHeadingElement | null>): RefObject<NotificationHandle | null> {
-  const lostFocus = useRef<NotificationHandle | null>(null);
+function useRefocus(groups: readonly Group[], groupKey: (key: string) => string, keys: MotionKeys,
+  rootRef: RefObject<HTMLDivElement | null>, headingRef: RefObject<HTMLHeadingElement | null>): RefObject<string | null> {
+  const lostFocus = useRef<string | null>(null);
   const listed = useRef(groups);
   useLayoutEffect(() => {
     const lost = lostFocus.current;
@@ -1170,29 +1371,48 @@ function useRefocus(groups: readonly NotificationCenterGroup<ReactNode>[], group
     lostFocus.current = null;
     listed.current = groups;
     const root = rootRef.current;
-    if (!lost || !root) return;
+    if (lost === null || !root) return;
     const doc = root.ownerDocument;
     if (doc.activeElement && doc.activeElement !== doc.body) return;
-    const groupOf = new Map(groups.flatMap(group => group.entries.map(entry => [entry.handle, group] as const)));
+    const groupOf = new Map(groups.flatMap(group => group.entries.map(entry => [entry.id, group] as const)));
     const stayed = groupOf.has(lost);
     const next = stayed ? lost
-      : before.slice(before.findIndex(entry => entry.handle === lost) + 1).find(entry => groupOf.has(entry.handle))?.handle;
-    const group = next && groupOf.get(next);
+      : before.slice(before.findIndex(entry => entry.id === lost) + 1).find(entry => groupOf.has(entry.id))?.id;
+    const group = next === undefined ? undefined : groupOf.get(next);
     let target: HTMLElement | null | undefined = null;
-    if (next && group) {
+    if (next !== undefined && group) {
       // The card itself when it stayed or follows in the same group; else the next item of the list
       // takes focus on its first control: a card's clear button, a collapsed stack's clear button,
       // an expanded group's name. A card that moved behind a collapsed stack stands for it: its button.
-      const from = previous.find(item => item.entries.some(entry => entry.handle === lost))?.key ?? null;
+      const from = previous.find(item => item.entries.some(entry => entry.id === lost))?.key ?? null;
       const card = stayed || group.key === null || group.entries.length < 2 || group.key === from
-        ? root.querySelector(`.cloudlet-center-list [data-cloudlet-motion-key="${motionKey(next)}"]:not([data-cloudlet-place])`) : null;
+        ? root.querySelector(`.cloudlet-center-list [data-cloudlet-motion-key="${keys.of(next)}"]:not([data-cloudlet-place])`) : null;
       const item = group.key === null ? null : root.querySelector(`.cloudlet-center-list > [data-cloudlet-motion-key="${groupKey(group.key)}"]`);
-      target = card ? card.querySelector<HTMLElement>('[data-cloudlet-control="clear"]')
-        : item?.querySelector<HTMLElement>(stayed ? '.cloudlet-center-more, .cloudlet-center-group-title' : '.cloudlet-center-stack-clear, .cloudlet-center-group-title');
+      // A card without a clear button (no dismiss callback, a custom card) takes focus on its title.
+      target = card ? card.querySelector<HTMLElement>('[data-cloudlet-control="clear"]') ?? card.querySelector<HTMLElement>('.cloudlet-title')
+        : item?.querySelector<HTMLElement>(stayed ? '.cloudlet-center-more, .cloudlet-center-group-title'
+          : '.cloudlet-center-stack-clear, .cloudlet-center-group-title, .cloudlet-center-more');
     }
     if (!focusIfVisible(target)) headingRef.current?.focus({ preventScroll: true });
-  }, [groups, groupKey, rootRef, headingRef]);
+  }, [groups, groupKey, keys, rootRef, headingRef]);
   return lostFocus;
+}
+
+/** An empty, visually hidden, atomic live region, as the Toaster's announcer makes them. */
+function liveRegion(doc: Document, priority: 'polite' | 'assertive'): HTMLElement {
+  const element = doc.createElement('div');
+  element.className = 'cloudlet-announcer';
+  element.setAttribute('aria-live', priority);
+  element.setAttribute('aria-atomic', 'true');
+  return element;
+}
+
+/** The text a screen reader hears for a card that arrived: its title and description as shown. */
+function cardText(card: Element | null): string {
+  if (!card) return '';
+  const parts = [card.querySelector('.cloudlet-title'), card.querySelector('.cloudlet-description')];
+  const text = parts.map(part => part?.textContent?.trim() ?? '').filter(Boolean);
+  return (text.length ? text : [card.textContent?.trim() ?? '']).join('. ').replace(/\s+/gu, ' ');
 }
 
 /**
@@ -1201,15 +1421,15 @@ function useRefocus(groups: readonly NotificationCenterGroup<ReactNode>[], group
  * changed right after its only insertion). What was listed when it opened stays silent, and a
  * closed center (its drawer still leaving, too) has no region at all.
  */
-function useArrivals(open: boolean, center: Center, entries: readonly NotificationCenterEntry<ReactNode>[], rootRef: RefObject<HTMLDivElement | null>) {
-  const heard = useRef(new Set<NotificationHandle>());
+function useArrivals(open: boolean, entries: readonly Entry[], keys: MotionKeys, rootRef: RefObject<HTMLDivElement | null>) {
+  const heard = useRef(new Set<string>());
   const listed = useRef(entries);
-  const waiting = useRef<NotificationHandle[]>([]);
+  const waiting = useRef<string[]>([]);
   const flushRef = useRef<() => void>(() => {});
   useLayoutEffect(() => { listed.current = entries; });
   useEffect(() => {
     if (!open) return;
-    heard.current = new Set(listed.current.map(entry => entry.handle));
+    heard.current = new Set(listed.current.map(entry => entry.id));
     const root = rootRef.current!;
     const doc = root.ownerDocument;
     const view = doc.defaultView!;
@@ -1222,15 +1442,15 @@ function useArrivals(open: boolean, center: Center, entries: readonly Notificati
       if (timer !== undefined) return;
       timer = view.setTimeout(() => {
         timer = undefined;
-        const handles = waiting.current.splice(0);
+        const ids = waiting.current.splice(0);
         if (doc.visibilityState === 'hidden') return;
-        const current = center.getSnapshot().entries;
-        const lines = handles.map(handle => current.find(entry => entry.handle === handle))
-          .filter(entry => entry !== undefined).map(entry => announcementText(entry)).filter(Boolean);
+        const present = new Set(listed.current.map(entry => entry.id));
+        const lines = ids.filter(id => present.has(id))
+          .map(id => cardText(root.querySelector(`.cloudlet-center-list [data-cloudlet-motion-key="${keys.of(id)}"]`))).filter(Boolean);
         if (!lines.length) return;
         let text = lines.join('. ');
         // The same text again would leave the region unchanged and silent.
-        if (region.textContent === text) text += '\u00a0';
+        if (region.textContent === text) text += ' ';
         region.replaceChildren(doc.createTextNode(text));
       }, ANNOUNCE);
     };
@@ -1241,17 +1461,41 @@ function useArrivals(open: boolean, center: Center, entries: readonly Notificati
       if (frame !== undefined) view.cancelAnimationFrame(frame);
       region.remove();
     };
-  }, [open, center, rootRef]);
+  }, [open, keys, rootRef]);
   useEffect(() => {
     if (!open) return;
     let arrived = false;
     for (const entry of entries) {
-      if (heard.current.has(entry.handle)) continue;
-      heard.current.add(entry.handle);
-      if (entry.content.announcementPriority === 'off') continue;
-      waiting.current.push(entry.handle);
+      if (heard.current.has(entry.id)) continue;
+      heard.current.add(entry.id);
+      waiting.current.push(entry.id);
       arrived = true;
     }
     if (arrived) flushRef.current();
   }, [open, entries]);
+}
+
+/**
+ * Reports the unread notifications the person has seen to `onRead`: after a commit with the center
+ * open on a visible page, the unread ids listed then, each once per opening (an app that keeps one
+ * unread is not asked again until the center opens again). A page that becomes visible again reports
+ * what it missed.
+ */
+function useRead(open: boolean, entries: readonly Entry[], latest: RefObject<NotificationCenterProps>) {
+  const reported = useRef(new Set<string>());
+  const [visible, setVisible] = useState(0);
+  useEffect(() => {
+    if (!open) return;
+    reported.current = new Set();
+    const onVisibility = () => { if (document.visibilityState !== 'hidden') setVisible(count => count + 1); };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [open]);
+  useEffect(() => {
+    if (!open || document.visibilityState === 'hidden') return;
+    const ids = entries.filter(entry => entry.item.read === false && !reported.current.has(entry.id)).map(entry => entry.id);
+    if (!ids.length) return;
+    for (const id of ids) reported.current.add(id);
+    latest.current?.onRead?.(ids);
+  }, [open, entries, visible, latest]);
 }

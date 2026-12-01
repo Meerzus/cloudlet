@@ -1,15 +1,14 @@
-import type { ClearResult, CloudletController, ControllerOptions, FocusTarget, MutationResult } from '../contracts/controller.js';
+import type { ClearResult, CloudletController, ControllerOptions, FocusTarget } from '../contracts/controller.js';
 import type { ChangeSource, Diagnostic, SemanticEvent } from '../contracts/events.js';
 import type { ActionAttemptToken, ControllerIdentity, Generation, HandleRejection, NotificationHandle, OperationAttemptToken, Unsubscribe } from '../contracts/identity.js';
-import type { NotificationCenterSnapshot } from '../contracts/center.js';
 import type {
-  FocusRequest, FocusRequestToken, ControllerDependencies, FormDraft, FormErrors, HostLease, OperationAnnouncementPhase, PresentationToken,
+  FocusRequest, FocusRequestToken, ControllerDependencies, FormErrors, HostLease, OperationAnnouncementPhase, PresentationToken,
   RendererSnapshot,
 } from '../contracts/internal.js';
-import type { AdmissionResult, CloseReason, FormAction, NotificationContent, NotificationData, NotificationKind, NotificationPatch, NotificationSpec, OperationAdmissionResult, Priority } from '../contracts/notifications.js';
+import type { AdmissionResult, CloseReason, FormAction, NotificationContent, NotificationKind, NotificationPatch, NotificationSpec, OperationAdmissionResult, Priority } from '../contracts/notifications.js';
 import type { AttemptStartResult, CancellationSignal, CancelResult, OperationAttempt, OperationContext, OperationHandle, OperationSnapshot, OperationSource, OperationStatus, TrackOptions } from '../contracts/operations.js';
 import type { ActionSnapshot, ControllerSnapshot, IslandReason, IslandSnapshot, PauseReason } from '../contracts/snapshots.js';
-import { copyContent, copyData, patchContent, validateContent, validateOptions, validatePatch, validateSpec, validateTrackOptions } from './validation.js';
+import { copyContent, patchContent, validateContent, validateOptions, validatePatch, validateSpec, validateTrackOptions } from './validation.js';
 
 export interface OperationBinding {
   readonly getSnapshot: () => OperationSnapshot;
@@ -27,11 +26,6 @@ export interface RecordState<Slot> {
   readonly handle: NotificationHandle;
   readonly dedupeKey: string | undefined;
   readonly onClose: NotificationSpec<Slot>['onClose'];
-  /** Group key and center flag from the spec; the notification center reads them, nothing else does. */
-  readonly group: string | undefined;
-  readonly center: boolean | undefined;
-  /** A frozen copy of the spec's `data`, for the notification center. */
-  readonly data: NotificationData | undefined;
   content: Readonly<NotificationContent<Slot>>;
   kind: NotificationKind;
   priority: Priority;
@@ -79,16 +73,6 @@ export interface AttentionCandidate<Slot> {
   waiting: boolean;
 }
 
-/** What an agent asked the person to look at: the Island on a record, or the notification center. */
-interface AgentRequest<Slot> {
-  /** The record it is about; null for the center itself or one of its groups. */
-  readonly record: RecordState<Slot> | null;
-  /** Brings the center in front of the person; null for a request of the Island. */
-  readonly bring: (() => MutationResult) | null;
-  due: number;
-  waiting: boolean;
-}
-
 /** One committed change as it was when it was made. */
 export interface Announcement<Slot> {
   /** What the commit queued, events and callbacks alike. */
@@ -96,110 +80,6 @@ export interface Announcement<Slot> {
   readonly snapshot: RendererSnapshot<Slot>;
   /** Who closed the Island last, as of this commit; null before the first close. */
   readonly closedBy: ChangeSource | null;
-  /** Records whose toast left the Toaster for the center in this commit, in order, and who moved each. */
-  readonly moved: readonly CenterMove[];
-  /** The center as this commit left it, while a reader watches it (`watchCenter`); null otherwise. */
-  readonly center: CenterCommit<Slot> | null;
-}
-
-/** A record whose toast left the Toaster for the center, and who moved it. */
-export interface CenterMove {
-  readonly handle: NotificationHandle;
-  readonly source: ChangeSource;
-}
-
-/** A record in the center as a commit left it: never a form value. */
-export interface CenterRecordView<Slot> {
-  readonly handle: NotificationHandle;
-  readonly content: Readonly<NotificationContent<Slot>>;
-  readonly action: ActionSnapshot;
-  /** Who wrote each field of its form last; null without a form. */
-  readonly authors: Readonly<Record<string, FieldAuthor>> | null;
-}
-
-/** What a commit left of the center for a reader: who changed what it shows, and its records. */
-export interface CenterCommit<Slot> {
-  readonly memory: CenterMemory;
-  /** The records that have left the Toaster for the center. */
-  readonly records: readonly CenterRecordView<Slot>[];
-}
-
-/** A group's expanded state as the center remembers it. */
-export interface GroupMemory {
-  readonly expanded: boolean;
-  /** Who expanded or collapsed it last; null when the group forgot it by itself, by shrinking or leaving. */
-  readonly by: ChangeSource | null;
-}
-
-/**
- * Who last changed what the center shows, as the center remembers it: the same object until one
- * of them changes. The public snapshot and the events carry no source for these.
- */
-export interface CenterMemory {
-  readonly open: boolean;
-  /** Who opened or closed the center last; null before the first time. */
-  readonly openedBy: ChangeSource | null;
-  /** By group key; a key that is not here is collapsed and was never changed by anyone. */
-  readonly groups: ReadonlyMap<string, GroupMemory>;
-}
-
-/**
- * What the core tells a connected notification center (core/center.ts) and asks of it. The center
- * keeps its own state; the core reports each record it admits, inside the admitting transaction,
- * asks whether a record's toast leaves for the center when its time runs out, and whether a new
- * notification skips the Toaster because the center is open.
- */
-export interface CenterHook<Slot> {
-  /** Called once per record, before its budget is set and before it is published. */
-  readonly admitted: (record: RecordState<Slot>) => void;
-  /**
-   * The center is open and the notification goes to it: it is admitted straight into the center,
-   * without a toast. `operation` is true for a tracked operation.
-   */
-  readonly receives: (spec: NotificationSpec<Slot>, operation: boolean) => boolean;
-  /** The record goes to the center by the center's rule, as its content is now. */
-  readonly takes: (record: RecordState<Slot>) => boolean;
-  /** Time on screen of a toast that goes to the center when its spec gives none. */
-  readonly duration: number;
-  /**
-   * Asked each time a record enters the center: the record to close because the center holds more
-   * than it keeps, or null.
-   */
-  readonly excess: () => RecordState<Slot> | null;
-  /**
-   * What the agent adapter reads of the center, and the steps it takes there. The agent port
-   * (core/agent-port.ts) reaches the center only through these, so the agent entry never loads the
-   * center's modules.
-   */
-  readonly reader: CenterReader<Slot>;
-}
-
-/** The center as the agent port reads and drives it, through the core. */
-export interface CenterReader<Slot> {
-  /** The center's public object: a center handed to the agent adapter is checked against it. */
-  readonly owner: object;
-  /** The center's snapshot, the same object `getSnapshot()` gives. */
-  readonly snapshot: () => NotificationCenterSnapshot<Slot>;
-  /** One draft per listed record with a form action, as the center's own interface reads them. */
-  readonly forms: () => readonly FormDraft[];
-  /** The entry with this handle arrived while the center was closed, since it was last opened. */
-  readonly unseen: (handle: NotificationHandle) => boolean;
-  /** A `NotificationCenter` panel is mounted for the center. */
-  readonly mounted: () => boolean;
-  /** Who opened the center and who expanded each group, as of now. */
-  readonly memory: () => CenterMemory;
-  /** Opens or closes the center on behalf of `by`, as its own `open` and `close` do for the app. */
-  readonly setOpen: (open: boolean, by: ChangeSource) => MutationResult;
-  /** Expands or collapses a group of two entries or more on behalf of `by`; any other key is stale. */
-  readonly setExpanded: (key: string, value: boolean, by: ChangeSource) => MutationResult;
-  /** Opens the center and expands the entry's group, in one commit on behalf of `by`; never moves focus. */
-  readonly reveal: (handle: NotificationHandle, by: ChangeSource) => MutationResult;
-  /**
-   * Closes, for the reason `clear` and on behalf of `by`, what the center lists of the group with
-   * this key, live toasts that go to it included; with null, everything the center lists, as its
-   * own `clear()` does.
-   */
-  readonly clear: (key: string | null, by: ChangeSource) => ClearResult;
 }
 
 export const ATTENTION_DELAY = 600;
@@ -237,11 +117,6 @@ export interface ControllerKernel<Slot> {
   readonly options: ReturnType<typeof validateOptions>;
   readonly clock: ControllerDependencies<CancellationSignal>['clock'];
   readonly records: Map<string, RecordState<Slot>>;
-  /**
-   * Records whose toast has left the Toaster for the center: still open, with the same handle, but
-   * nothing of the Toaster sees them. Empty while no center is connected.
-   */
-  readonly centerRecords: ReadonlyMap<string, RecordState<Slot>>;
   readonly globalPauses: Set<PauseReason>;
   readonly subscribe: CloudletController<Slot, CancellationSignal>['subscribe'];
   readonly onEvent: CloudletController<Slot, CancellationSignal>['onEvent'];
@@ -254,8 +129,6 @@ export interface ControllerKernel<Slot> {
   hostDelay: number | undefined;
   hostAutoDismiss: boolean | undefined;
   island: IslandState<Slot> | null;
-  /** The connected notification center; null until one connects, and it never disconnects. */
-  center: CenterHook<Slot> | null;
   /** Closes the Island and remembers who closed it. */
   readonly collapse: (source: ChangeSource) => void;
   /**
@@ -264,11 +137,6 @@ export interface ControllerKernel<Slot> {
    * themselves are delivered after the listeners.
    */
   readonly announced: Announcement<Slot> | null;
-  /**
-   * A reader starts watching the center: until it calls the function returned, each commit's
-   * announcement carries the center as the commit left it (`center`).
-   */
-  readonly watchCenter: () => () => void;
   attention: AttentionCandidate<Slot> | null;
   /** A person is on the Toaster: hover, focus, a gesture, or a draft in the open Island. */
   readonly interacting: () => boolean;
@@ -281,14 +149,6 @@ export interface ControllerKernel<Slot> {
    * delay once they stop interacting. Callers check that a host is attached.
    */
   readonly summon: (record: RecordState<Slot>) => 'shown' | 'waiting' | 'unchanged';
-  /**
-   * The same request for the notification center: `bring` opens it (on `record`, when there is
-   * one) at once, or after the attention delay once the person stops interacting with the Toaster.
-   * It takes the place of a pending request of the Island and the other way round, and it is dropped
-   * when `record` closes or no panel of the center is mounted any more. Callers check that a panel
-   * is mounted.
-   */
-  readonly summonCenter: (record: RecordState<Slot> | null, bring: () => MutationResult) => 'shown' | 'waiting' | 'unchanged';
   focusRequest: FocusRequest | null;
   focused: NotificationHandle | null;
   overflowAnnounced: number;
@@ -301,33 +161,14 @@ export interface ControllerKernel<Slot> {
   readonly assign: (record: RecordState<Slot>) => void;
   readonly newest: () => RecordState<Slot> | null;
   readonly formOf: (record: RecordState<Slot>) => FormState | null;
-  /** With `anywhere`, a record in the center is found too; the renderer and the agent port pass none. */
-  readonly handleError: (handle: NotificationHandle, anywhere?: boolean) => HandleRejection | 'disposed' | undefined;
-  /** With `anywhere`, the action reaches a record in the center too (the center's own interface). */
-  readonly withRecord: <Args extends unknown[], Result>(action: (record: RecordState<Slot>, ...args: Args) => Result, anywhere?: boolean)
+  readonly handleError: (handle: NotificationHandle) => HandleRejection | 'disposed' | undefined;
+  readonly withRecord: <Args extends unknown[], Result>(action: (record: RecordState<Slot>, ...args: Args) => Result)
     => (handle: NotificationHandle, ...args: Args) => Result | Rejected<HandleRejection | 'disposed'>;
   readonly autoDismissing: (host: boolean | undefined) => boolean;
   readonly setHostAutoDismiss: (value: boolean | undefined) => void;
   // Every entry names who acts. There is no "current source" to inherit: a listener that calls
   // back in passes its own.
   readonly dismiss: (handle: NotificationHandle, reason: CloseReason, source: ChangeSource) => typeof APPLIED | Rejected<HandleRejection | 'disposed'>;
-  /** The record is open: in the Toaster or in the center. */
-  readonly holds: (record: RecordState<Slot>) => boolean;
-  /** Closes an open record wherever it is, in its own transaction. */
-  readonly close: (record: RecordState<Slot>, reason: CloseReason, source: ChangeSource) => void;
-  /**
-   * Moves a Toaster record to the center inside the caller's transaction: it leaves everything the
-   * Toaster sees, as a closed record would, without closing. `source` is who moved it.
-   */
-  readonly toCenter: (record: RecordState<Slot>, source: ChangeSource, deliveries: Delivery[]) => void;
-  /** Closes an open record wherever it is, inside the caller's transaction. */
-  readonly remove: (record: RecordState<Slot>, reason: CloseReason, deliveries: Delivery[], source: ChangeSource) => void;
-  /**
-   * Admits a validated spec straight into the center, whether it is open or not: no toast and no
-   * place in the Toaster's capacity. The center checks its own capacity first. `source` is who
-   * admits it: the app's `add`, or the system bringing a stored entry back.
-   */
-  readonly admitToCenter: (spec: NotificationSpec<Slot>, source: ChangeSource) => AdmissionResult;
   readonly acknowledgeOverflow: (source: ChangeSource) => typeof APPLIED | typeof UNCHANGED | Rejected<'disposed'>;
   readonly clear: (reason: 'clear' | 'clear-button', source: ChangeSource) => ClearResult;
   readonly reportRendererLoadError: (error: unknown) => void;
@@ -353,8 +194,6 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
   if (typeof dependencies.createCancellation !== 'function') throw new TypeError('Cloudlet requires a cancellation source factory');
   const identity = `cloudlet-${++nextController}` as ControllerIdentity;
   const records = new Map<string, RecordState<Slot>>();
-  // Records that left the Toaster for the center. Every Toaster loop reads `records` only.
-  const centerRecords = new Map<string, RecordState<Slot>>();
   const listeners = new Set<() => void>();
   const eventListeners = new Set<(event: SemanticEvent) => void>();
   const operationSubscriptions = new Map<Set<() => void>, Delivery>();
@@ -371,21 +210,17 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
   let island: IslandState<Slot> | null = null;
   let islandClosedBy: ChangeSource | null = null;
   let announced: Announcement<Slot> | null = null;
-  // Moves to the center since the last commit; the commit takes them.
-  let moves: CenterMove[] = [];
-  let centerWatchers = 0;
   // The presented record: Island current when open, otherwise the newest record.
   let presented: RecordState<Slot> | null = null;
   let hostDelay: number | undefined;
   /** `Toaster autoDismiss`: overrides ControllerOptions.autoDismiss while defined and attached. */
   let hostAutoDismiss: boolean | undefined;
   let attention: AttentionCandidate<Slot> | null = null;
-  let center: CenterHook<Slot> | null = null;
   let cancelAttention: Unsubscribe | null = null;
   let attentionEpoch = 0;
   // A record an agent asked the person to look at while they were busy. It is kept apart from the
   // auto-open candidate, so neither replaces the other, and it goes first.
-  let summoned: AgentRequest<Slot> | null = null;
+  let summoned: AttentionCandidate<Slot> | null = null;
   let cancelSummon: Unsubscribe | null = null;
   let summonEpoch = 0;
   let overflow = 0;
@@ -438,31 +273,26 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       ...(!current ? ['inactive' as const] : []),
       ...(lease === null ? ['no-host' as const] : []),
       ...(current && !record.readable ? ['presentation-pending' as const] : []),
-      // An Island opened by the user, or a slide that asks for action, keeps its time. A toast that
-      // goes to the center keeps it only in an Island the person opened: it leaves for the center,
-      // where its action still waits, and would never leave otherwise.
-      ...(current && island && (island.reason === 'user' || (requiresAction(record) && !center?.takes(record))) ? ['island' as const] : []),
+      // An Island opened by the user, or a slide that asks for action, keeps its time.
+      ...(current && island && (island.reason === 'user' || requiresAction(record)) ? ['island' as const] : []),
       ...(record.action.status === 'pending' ? ['action-pending' as const] : []),
       ...(dirty(record) ? ['draft' as const] : []),
       ...globalPauses, ...record.pauses,
     ];
   };
-  /** A Toaster record by id, or with `anywhere` also one that has left for the center. */
-  const find = (id: string, anywhere: boolean) => records.get(id) ?? (anywhere ? centerRecords.get(id) : undefined);
-  // The renderer and the agent port pass no `anywhere`: a record in the center is gone for them.
-  const handleError = (handle: NotificationHandle, anywhere = false): HandleRejection | 'disposed' | undefined => {
+  const handleError = (handle: NotificationHandle): HandleRejection | 'disposed' | undefined => {
     if (disposed) return 'disposed';
     if (typeof handle !== 'object' || handle === null || !handles.has(handle)) return 'invalid-handle';
     if (handle.controller !== identity) return 'foreign-controller';
-    if (find(handle.id, anywhere)?.handle !== handle) return 'stale-handle';
+    if (records.get(handle.id)?.handle !== handle) return 'stale-handle';
     return undefined;
   };
 
   // Capability validation always precedes method-specific validation/mutation.
-  function withRecord<Args extends unknown[], Result>(action: (record: RecordState<Slot>, ...args: Args) => Result, anywhere = false) {
+  function withRecord<Args extends unknown[], Result>(action: (record: RecordState<Slot>, ...args: Args) => Result) {
     return (handle: NotificationHandle, ...args: Args) => {
-      const error = handleError(handle, anywhere);
-      return error ? reject(error) : action(find(handle.id, anywhere)!, ...args);
+      const error = handleError(handle);
+      return error ? reject(error) : action(records.get(handle.id)!, ...args);
     };
   }
 
@@ -481,21 +311,9 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       }
     }
   }
-  function announce(deliveries: readonly Delivery[]): Announcement<Slot> {
-    const moved = moves.length ? freeze(moves) : EMPTY;
-    moves = [];
-    return { deliveries, snapshot: rendererSnapshot, closedBy: islandClosedBy, moved, center: center && centerWatchers ? watched(center) : null };
-  }
-  function watched(hook: CenterHook<Slot>): CenterCommit<Slot> {
-    const views: CenterRecordView<Slot>[] = [];
-    for (const record of centerRecords.values()) {
-      views.push(freeze({ handle: record.handle, content: record.content, action: record.action, authors: record.form?.authors ?? null }));
-    }
-    return freeze({ memory: hook.reader.memory(), records: freeze(views) });
-  }
   function enqueue(deliveries: readonly Delivery[], notify = false, at = clock.now(), final = false, release = false): void {
     // Taken now: by the time a queued batch runs, a listener may have committed again.
-    const announcement = notify ? announce(deliveries) : null;
+    const announcement = notify ? { deliveries, snapshot: rendererSnapshot, closedBy: islandClosedBy } : null;
     batches.push(() => {
       if (announcement) {
         announced = announcement;
@@ -566,11 +384,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       const at = settle();
       const due = [...records.values()].filter((record) => record.activeSince !== null && record.remaining === 0);
       const deliveries: Delivery[] = [];
-      // A toast that goes to the center leaves for it instead of closing.
-      for (const record of due) {
-        if (center?.takes(record)) toCenter(record, 'system', deliveries);
-        else remove(record, 'timeout', deliveries, 'system');
-      }
+      for (const record of due) remove(record, 'timeout', deliveries, 'system');
       // An early delivery only rearms; a late delivery closes exactly the due generations.
       if (due.length) commit(deliveries, at);
       else schedule(at);
@@ -706,33 +520,20 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     }
     // A busy person is never interrupted: the request waits for the end of the interaction.
     if (interacting()) {
-      summoned = { record, bring: null, due: 0, waiting: true };
+      summoned = { record, due: 0, waiting: true };
       return 'waiting';
     }
     // Only an agent asks for a person; without its step the Island would not have opened.
     mutate(() => reach(record, 'agent'));
     return 'shown';
   }
-  function summonCenter(record: RecordState<Slot> | null, bring: () => MutationResult): 'shown' | 'waiting' | 'unchanged' {
-    const replaced = summoned !== null;
-    summoned = null;
-    stopSummon();
-    // The same wait as the Island's: a person busy with the Toaster is not interrupted.
-    if (interacting()) {
-      summoned = { record, bring, due: 0, waiting: true };
-      return 'waiting';
-    }
-    if (bring().status === 'applied') return 'shown';
-    if (replaced) armAttention(clock.now());
-    return 'unchanged';
-  }
   /** The attention automaton's waiting rule, for an agent's request. */
   function armSummon(now: number): void {
     stopSummon();
     const request = summoned;
     if (!request) return;
-    // Without a host, or a panel for the center, nobody can see it any more: the request is dropped.
-    if (disposed || (request.bring ? !center?.reader.mounted() : lease === null)) { summoned = null; return; }
+    // Without a host nobody can see the record any more: the request is dropped.
+    if (disposed || lease === null) { summoned = null; return; }
     if (request.waiting) {
       if (interacting()) return;
       request.waiting = false;
@@ -746,9 +547,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       cancelSummon = null;
       if (interacting()) { request.waiting = true; return; }
       summoned = null;
-      if (request.bring) { if (request.bring().status !== 'applied') armAttention(at); }
-      else if (island?.current === request.record) armAttention(at);
-      else mutate(() => reach(request.record!, 'agent'));
+      if (island?.current === request.record) armAttention(at);
+      else mutate(() => reach(request.record, 'agent'));
     });
   }
   const autoDismissing = (host: boolean | undefined) => (host ?? options.autoDismiss) !== false;
@@ -762,43 +562,20 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
   function budget(record: RecordState<Slot>): number | null {
     if (!autoDismissing(hostAutoDismiss)) return null;
     if (record.content.duration !== undefined) return record.content.duration;
-    // A pending operation keeps its toast until it settles, as it does without a center.
-    if (record.kind !== 'loading' && center?.takes(record)) return center.duration;
     return (record.kind === 'info' || record.kind === 'success') && !record.content.action ? 6000 : null;
   }
-  /** Takes a Toaster record out of the stack, the Island, attention and an agent's request. */
-  function leave(record: RecordState<Slot>, source: ChangeSource): void {
+  function remove(record: RecordState<Slot>, reason: CloseReason, deliveries: Delivery[], source: ChangeSource): void {
     if (island?.current === record) {
       // The next older slide, else the next newer one, else the Island closes.
       const order = stackOrder();
       const index = order.indexOf(record);
       const next = order[index + 1] ?? order[index - 1];
-      // The Island moved on because this record left: whoever made it leave moved it.
+      // The Island moved on because this record closed: whoever closed it moved it.
       if (next) { island.current = next; island.source = source; } else collapse(source);
     }
     if (attention?.record === record) attention = null;
     if (summoned?.record === record) summoned = null;
     records.delete(record.handle.id);
-  }
-  /** The toast leaves for the center: no close, no event; the record stays open there. */
-  function toCenter(record: RecordState<Slot>, source: ChangeSource, deliveries: Delivery[]): void {
-    leave(record, source);
-    retire(record);
-    record.remaining = record.activeSince = null;
-    centerRecords.set(record.handle.id, record);
-    moves.push(freeze({ handle: record.handle, source }));
-    evict(deliveries);
-  }
-  /** A center over its capacity closes its oldest record, which may be the one that just came. */
-  function evict(deliveries: Delivery[]): void {
-    const excess = center?.excess();
-    if (excess) remove(excess, 'clear', deliveries, 'system');
-  }
-  function remove(record: RecordState<Slot>, reason: CloseReason, deliveries: Delivery[], source: ChangeSource): void {
-    if (centerRecords.get(record.handle.id) === record) {
-      centerRecords.delete(record.handle.id);
-      if (summoned?.record === record) summoned = null;
-    } else leave(record, source);
     if (record.operation) deliveries.push(record.operation.detach());
     deliveries.push({ type: 'closed', source, handle: record.handle, reason });
     if (record.onClose) {
@@ -811,13 +588,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     island = null;
     islandClosedBy = source;
   }
-  const close = (record: RecordState<Slot>, reason: CloseReason, source: ChangeSource) =>
-    mutate((deliveries) => remove(record, reason, deliveries, source));
-  // The renderer's and the agent's close: a record in the center is not theirs to close.
-  const dismiss = withRecord(close);
-  // The app's close reaches a record in the center too.
-  const dismissAnywhere = withRecord(close, true);
-  const holds = (record: RecordState<Slot>) => find(record.handle.id, true) === record;
+  const dismiss = withRecord((record, reason: CloseReason, source: ChangeSource) =>
+    mutate((deliveries) => remove(record, reason, deliveries, source)));
   function forgetOverflow(deliveries: Delivery[], source: ChangeSource) {
     deliveries.push({ type: 'overflow-acknowledged', source, count: overflow });
     overflow = overflowAnnounced = 0;
@@ -856,10 +628,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     }
     return insert(spec);
   }
-  // `toCenterNow` is the center's own `add`: the record goes straight to the center, open or not.
-  function insert(spec: NotificationSpec<Slot>, initialize?: (record: RecordState<Slot>) => void, toCenterNow = false,
-    source: ChangeSource = 'app'): AdmissionResult {
-    if (spec.id !== undefined && (records.has(spec.id) || centerRecords.has(spec.id))) return reject('id-conflict');
+  function insert(spec: NotificationSpec<Slot>, initialize?: (record: RecordState<Slot>) => void): AdmissionResult {
+    if (spec.id !== undefined && records.has(spec.id)) return reject('id-conflict');
     const existing = spec.dedupeKey === undefined ? undefined : [...records.values()].find((record) => record.dedupeKey === spec.dedupeKey);
     if (existing) {
       let occurrences = existing.occurrences;
@@ -869,11 +639,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       });
       return { status: 'deduplicated', handle: existing.handle, occurrences };
     }
-    // While the center is open, a notification that goes to it skips the Toaster altogether: no
-    // toast, no presentation, no attention, nothing for the Toaster to announce, and no place in
-    // its capacity. Only `track` passes `initialize`, which binds the operation.
-    const direct = toCenterNow || center?.receives(spec, initialize !== undefined) === true;
-    if (!direct && records.size >= 100) {
+    if (records.size >= 100) {
       mutate((deliveries) => {
         overflow = Math.min(Number.MAX_SAFE_INTEGER, overflow + 1);
         const overflowValue = freeze({ count: overflow, pending: true });
@@ -884,16 +650,13 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     }
     const now = settle();
     let id = spec.id;
-    if (id === undefined) { do { id = `${identity}:notification-${++autoId}`; } while (records.has(id) || centerRecords.has(id)); }
+    if (id === undefined) { do { id = `${identity}:notification-${++autoId}`; } while (records.has(id)); }
     const handle = freeze({ id, controller: identity, generation: token() as Generation }) as NotificationHandle;
     handles.add(handle);
     const record: RecordState<Slot> = {
       handle: handle,
       dedupeKey: spec.dedupeKey,
       onClose: spec.onClose,
-      group: spec.group,
-      center: spec.center,
-      data: spec.data === undefined ? undefined : copyData(spec.data),
       content: copyContent(spec),
       kind: spec.kind ?? 'info',
       priority: spec.priority ?? 'normal',
@@ -912,23 +675,15 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       action: IDLE,
       form: null,
     };
-    // The center learns of the record first: its budget depends on whether the center takes it.
-    center?.admitted(record);
-    if (direct) {
-      centerRecords.set(id, record);
-      initialize?.(record);
-    } else {
-      record.remaining = budget(record);
-      records.set(id, record);
-      initialize?.(record);
-      nominate(record, now);
-    }
-    const deliveries: Delivery[] = [{ type: 'admitted', source, handle }];
+    record.remaining = budget(record);
+    records.set(id, record);
+    initialize?.(record);
+    nominate(record, now);
+    const deliveries: Delivery[] = [{ type: 'admitted', source: 'app', handle }];
     if (record.operation) {
       const operation = record.operation.getSnapshot();
       deliveries.push({ type: 'operation-started', source: 'app', handle, token: operation.token, attempt: operation.attempt });
     }
-    if (direct) evict(deliveries);
     commit(deliveries, now);
     return { status: 'created', handle };
   }
@@ -943,9 +698,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     // A replacement owns a new action context; old completions cannot close it.
     record.action = IDLE;
     if (record === presented) assign(record);
-    // A runner phase (terminal result or new attempt) is evaluated like an admission; a record in
-    // the center is not the Toaster's to bring forward.
-    if (records.get(record.handle.id) === record) nominate(record, clock.now());
+    // A runner phase (terminal result or new attempt) is evaluated like an admission.
+    nominate(record, clock.now());
     if (focusRequest?.target.kind === 'notification' && focusRequest.target.handle === record.handle &&
         focusRequest.target.control === 'action' && !content.action) focusRequest = null;
   }
@@ -1021,8 +775,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       callback: () => notifyListeners(subscribers, 'operation.subscribe') };
     function live(attempt: Attempt): RecordState<Slot> | undefined {
       if (disposed || current !== attempt || !attached || !notification) return undefined;
-      // A record in the center is live: its operation goes on there.
-      const record = find(notification.id, true);
+      const record = records.get(notification.id);
       return record?.handle === notification && record.operation === binding ? record : undefined;
     }
     function run(attempt: Attempt): void {
@@ -1183,21 +936,20 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
         if (attention?.record === record && !wantsAttention(record)) attention = null;
         deliveries.push({ type: 'updated', source: 'app', handle });
       });
-    }, true),
-    getHandle: (id) => !disposed && typeof id === 'string' ? find(id, true)?.handle : undefined,
-    dismiss: (handle) => dismissAnywhere(handle, 'programmatic', 'app'),
+    }),
+    getHandle: (id) => !disposed && typeof id === 'string' ? records.get(id)?.handle : undefined,
+    dismiss: (handle) => dismiss(handle, 'programmatic', 'app'),
     clear: () => clear('clear', 'app'),
     requestFocus(target: FocusTarget = { kind: 'anchor' }) {
       if (disposed) return reject('disposed');
       if (target?.kind === 'notification') {
-        const error = handleError(target.handle, true);
+        const error = handleError(target.handle);
         if (error) return reject(error);
       }
       if (!lease) return reject('no-host');
       if (!target || !['anchor', 'notification', 'overflow'].includes(target.kind)) return reject('unavailable');
       if (target.kind === 'notification') {
-        // A record in the center is never presented.
-        const record = find(target.handle.id, true)!;
+        const record = records.get(target.handle.id)!;
         if (record !== presented) return reject('not-visible');
         if (target.control !== undefined && !['action', 'close'].includes(target.control)) return reject('unavailable');
         if (target.control === 'action' && !record.content.action) return reject('unavailable');
@@ -1223,7 +975,6 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       mutate((deliveries) => {
         disposed = true;
         for (const record of records.values()) remove(record, 'dispose', deliveries, 'system');
-        for (const record of centerRecords.values()) remove(record, 'dispose', deliveries, 'system');
         // Detached/admission-rejected handles also lose their capabilities.
         for (const notify of operationSubscriptions.values()) if (!deliveries.includes(notify)) deliveries.push(notify);
         lease = lastLease = null;
@@ -1241,7 +992,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
 
   publish();
   kernels.set(controller, freeze<ControllerKernel<Slot>>({
-    options, clock, records, centerRecords, globalPauses, subscribe: controller.subscribe, onEvent: controller.onEvent,
+    options, clock, records, globalPauses, subscribe: controller.subscribe, onEvent: controller.onEvent,
     get disposed() { return disposed; },
     get presented() { return presented; },
     get rendererSnapshot() { return rendererSnapshot; },
@@ -1251,22 +1002,15 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     get hostDelay() { return hostDelay; }, set hostDelay(value) { hostDelay = value; },
     get hostAutoDismiss() { return hostAutoDismiss; }, set hostAutoDismiss(value) { hostAutoDismiss = value; },
     get island() { return island; }, set island(value) { island = value; },
-    get center() { return center; }, set center(value) { center = value; },
     get announced() { return announced; },
-    watchCenter() {
-      ++centerWatchers;
-      let held = true;
-      return () => { if (held) { held = false; --centerWatchers; } };
-    },
     collapse,
     get attention() { return attention; }, set attention(value) { attention = value; },
     get focusRequest() { return focusRequest; }, set focusRequest(value) { focusRequest = value; },
     get focused() { return focused; }, set focused(value) { focused = value; },
     get overflowAnnounced() { return overflowAnnounced; }, set overflowAnnounced(value) { overflowAnnounced = value; },
-    interacting, dirty, reach, summon, summonCenter,
+    interacting, dirty, reach, summon,
     token, diagnostic, failure, mutate, commit, settle, assign, newest, formOf, handleError, withRecord,
-    autoDismissing, setHostAutoDismiss, dismiss, holds, close, toCenter, remove,
-    admitToCenter: (spec, source) => insert(spec, undefined, true, source), acknowledgeOverflow, clear,
+    autoDismissing, setHostAutoDismiss, dismiss, acknowledgeOverflow, clear,
     reportRendererLoadError(error) {
       if (!disposed) diagnostic({ code: 'renderer-load-error', source: 'Toaster', message: 'Toaster renderer failed to load', error });
     },

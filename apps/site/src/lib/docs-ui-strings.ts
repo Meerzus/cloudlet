@@ -84,14 +84,15 @@ export const DOCS_UI = {
     finish: 'onFinish',
     codeTitle: 'Onboarding',
   },
-  /** The Preview of the notification center's page: the bell, three ways to send, the panel's side and backdrop. */
+  /** The Preview of the notification center's page: the bell, three ways to fill its list, the panel's side and backdrop. */
   notificationCenterPreview: {
     settings: 'Notification center settings',
     side: 'Side',
     backdrop: 'Backdrop',
     sendOne: 'Send a notification',
     sendGroup: 'Send a group',
-    fromBackend: 'From your backend',
+    fromServer: 'Load from the server',
+    loading: 'Loading…',
     codeTitle: 'NotificationCenter',
   },
   styleEditor: {

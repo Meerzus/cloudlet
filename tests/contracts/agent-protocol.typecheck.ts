@@ -12,13 +12,11 @@ import * as palette from '@/components/ui/color-palette/color-palette-agent';
 import * as picker from '@/components/ui/color-picker/color-picker-agent';
 import * as checklist from '@/components/ui/onboarding/checklist-agent';
 import * as onboarding from '@/components/ui/onboarding/onboarding-agent';
-import { createNotificationCenter } from '../../packages/toast/src/center.js';
 import { createCloudlet } from '../../packages/toast/src/index.js';
 import {
   toasterAgent, type AgentChangeShape, type AgentComponentShape, type AgentEntryShape, type AgentPermissionShape, type AgentRunContextShape,
   type AgentRunOutcomeShape, type AgentSignalShape, type AgentStepCallShape, type AgentStepCheckShape,
-  type AgentStepNamesShape, type AgentSummonOutcomeShape, type AgentValueShape, type AgentVerbsShape, type CenterEntry, type CenterGroupEntry,
-  type CenterNotificationEntry, type ToasterAgent, type ToasterCenterAgent, type ToasterCenterAgentEntry,
+  type AgentStepNamesShape, type AgentSummonOutcomeShape, type AgentValueShape, type AgentVerbsShape, type ToasterAgent,
 } from '../../packages/toast/src/agent.js';
 
 /** True only when A and B are the same type, including readonly and optional modifiers. */
@@ -83,24 +81,6 @@ export function verifyAgentProtocol(bridgeComponent: AgentComponent, bridgeEntry
   const entry: AgentEntryShape = bridgeEntry;
   const entryBack: AgentEntry = toasterEntry;
   void [disconnect, forward, backward, entry, entryBack];
-}
-
-export function verifyCenterAgent(record: ToasterCenterAgentEntry, center: CenterEntry, group: CenterGroupEntry, notification: CenterNotificationEntry) {
-  const agent = createAgent();
-  const controller = createCloudlet();
-  const adapter: ToasterCenterAgent = toasterAgent(controller, { center: createNotificationCenter(controller) });
-  // With a center the adapter is still what connect takes, and each of its records is a bridge record.
-  const disconnect: () => void = agent.connect(adapter);
-  const forward: AgentComponent = adapter;
-  const entries: readonly AgentEntry[] = adapter.snapshot();
-  const records: readonly AgentEntry[] = [record, center, group, notification];
-  // A toast's record carries its place in the center, and every field reaches the agent as a value.
-  const place: AgentValue | undefined = record.component === 'notification' ? record.center : undefined;
-  // @ts-expect-error With a center the records are not the Toaster's alone.
-  const narrowed: ToasterAgent = adapter;
-  // Without a center the adapter is the one of 1.4.
-  const plain: ToasterAgent = toasterAgent(controller);
-  void [disconnect, forward, entries, records, place, narrowed, plain];
 }
 
 export function verifyPickerAgent(bridgeEntry: AgentEntry, pickerRecord: picker.ColorPickerEntry) {

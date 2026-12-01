@@ -1,5 +1,3 @@
-import type { CenterPort } from '../contracts/internal.js';
-import type { NotificationHandle } from '../contracts/identity.js';
 import type { CenterMotion } from './center-motion.js';
 import { createSwipe, decideRelease, rubberBand } from './gestures.js';
 import type { SwipeCandidate, SwipeSession } from './gestures.js';
@@ -15,21 +13,22 @@ interface CenterGestureOptions {
   /** The physical edge the drawer sits at: +1 right, -1 left (also in RTL). */
   readonly edge: () => 1 | -1;
   readonly open: () => boolean;
-  readonly port: CenterPort;
-  /** The listed record a card's motion key stands for, if it is still listed. */
-  readonly handleOf: (key: string) => NotificationHandle | null;
-  /** Hands the release speed (px per second) to the copy that leaves for a swiped card; null takes it back. */
-  readonly fling: (key: string, velocity: number | null) => void;
+  /** Asks the app to close the center (its `setOpen(false)`). */
+  readonly close: () => void;
+  /** The listed notification a card's motion key stands for, if it is still listed and can be dismissed. */
+  readonly idOf: (key: string) => string | null;
+  /** Asks the app to dismiss a notification (`onDismiss`). */
+  readonly dismiss: (id: string) => void;
+  /** Hands the release speed (px per second) to the copy that leaves for a swiped card, should it leave. */
+  readonly fling: (key: string, velocity: number) => void;
   readonly now: () => number;
 }
 
 const towards = { negative: false, positive: true } as const;
 
 /**
- * The most speed (px/ms) a release short of its threshold springs back with. The release speed is
- * the last step of the stream over its time, so events delivered in a burst (after a stall, over a
- * remote connection) would hand the spring hundreds of px/ms and send the drawer past closed and
- * back; a finger lets go of a swipe this short far slower.
+ * The most speed (px/ms) a release short of its threshold springs back with: the drawer springs
+ * back open without passing closed on the way, whatever the swipe's own speed.
  */
 const RETURN_SPEED = 2;
 const returnSpeed = (velocity: number) => Number.isFinite(velocity) ? Math.max(-RETURN_SPEED, Math.min(RETURN_SPEED, velocity)) : 0;
@@ -39,17 +38,18 @@ const returnSpeed = (velocity: number) => Number.isFinite(velocity) ? Math.max(-
  * (`MOTION.swipe`): sideways only, vertical stays the list's native scrolling.
  *
  * Towards the drawer's edge, anywhere on the column, the drawer follows the fingers (resisting
- * outwards past open); let go past the threshold it closes as the person with the release speed,
- * short of it it springs back open with that speed. Away from the edge on a card, the card follows
- * and fades; past the threshold it is cleared as the person (`swipe`) and its copy flies on with the
- * release speed; a card of an expanded group swipes on its own. Away from the edge elsewhere, a
+ * outwards past open); let go past the threshold it asks the app to close and keeps the release
+ * speed for the closing spring, short of it it springs back open. Away from the edge on a card that
+ * can be dismissed, the card follows and fades; past the threshold the app is asked to dismiss it and
+ * its copy flies on with the release speed once the app takes it out of the list (a card the app
+ * keeps springs back); a card of an expanded group swipes on its own. Away from the edge elsewhere, a
  * collapsed stack included, nothing happens. A sideways trackpad stream over the
  * panel never reaches the browser's back and forward swipe, and the rest of a committed stream is
  * swallowed until it goes idle, even once the closing panel is inert. Reduced motion turns the
  * swipes off; the buttons stay.
  */
 export function attachCenterGestures(root: HTMLElement, options: CenterGestureOptions) {
-  const { motion, port } = options;
+  const { motion } = options;
   const column = () => root.querySelector('.cloudlet-center-column');
 
   function drawerSession(): SwipeSession {
@@ -64,16 +64,19 @@ export function attachCenterGestures(root: HTMLElement, options: CenterGestureOp
         if (!options.open()) return;
         const p = from - offset * sign / range();
         // Outwards past open the drawer resists.
-        motion.drag(p <= 1 ? p : 1 + rubberBand((p - 1) * range(), MOTION.swipe.minDistance) / range());
+        motion.drag(p <= 1 ? p : 1 + rubberBand((p - 1) * range(), MOTION.swipe.resist) / range());
       },
       decide: commits,
       end(offset, velocity) {
         if (!options.open()) return;
         // px/ms towards the edge → the position's speed in p per second.
         const speed = (value: number) => -value * sign * 1000 / range();
+        // Released towards open with the swipe's own speed: when the app closes the center the spring
+        // turns from there, keeping it; when the app keeps it open the drawer settles back.
         if (commits(offset, velocity)) {
-          motion.fling(speed(velocity));
-          if (port.setOpen(false).status === 'applied') return;
+          motion.release(speed(velocity));
+          options.close();
+          return;
         }
         motion.release(speed(returnSpeed(velocity)));
       },
@@ -83,8 +86,8 @@ export function attachCenterGestures(root: HTMLElement, options: CenterGestureOp
 
   function cardSession(card: HTMLElement): SwipeSession | null {
     const key = card.dataset.cloudletMotionKey;
-    const handle = key ? options.handleOf(key) : null;
-    if (!key || !handle) return null;
+    const id = key ? options.idOf(key) : null;
+    if (!key || id === null) return null;
     const sign = -options.edge();
     const width = card.offsetWidth || options.width();
     const live = () => options.open() && card.isConnected;
@@ -93,16 +96,16 @@ export function attachCenterGestures(root: HTMLElement, options: CenterGestureOp
       move(offset) {
         if (!live()) return;
         // Towards the edge a card barely gives.
-        motion.dragCard(key, offset * sign >= 0 ? offset : rubberBand(offset, MOTION.swipe.minDistance));
+        motion.dragCard(key, offset * sign >= 0 ? offset : rubberBand(offset, MOTION.swipe.resist));
       },
       decide: commits,
       end(offset, velocity) {
         if (!live()) return;
         if (commits(offset, velocity)) {
           options.fling(key, velocity * 1000);
-          if (port.dismiss(handle, 'swipe').status === 'applied') return;
-          options.fling(key, null);
+          options.dismiss(id);
         }
+        // A card the app takes out leaves from where it is with the fling; one it keeps springs back.
         motion.releaseCard(key, returnSpeed(velocity) * 1000);
       },
       cancel() { if (live()) motion.releaseCard(key, 0); },

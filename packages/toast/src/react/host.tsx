@@ -1,16 +1,14 @@
 import { Component, createRef, useLayoutEffect, useRef } from 'react';
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode } from 'react';
-import type { CardActions, HostLease, RendererBridge, RendererSnapshot } from '../contracts/internal.js';
+import type { HostLease, RendererBridge, RendererSnapshot } from '../contracts/internal.js';
 import type { NotificationHandle } from '../contracts/identity.js';
 import type { NotificationSnapshot } from '../contracts/snapshots.js';
 import type { ToasterOffsets, ToasterProps } from '../react.js';
 import { Body, closeButton, defaultLabels, Heading, partClasses, SlidePreview, slotRenderer } from './card.js';
 import { createAnnouncer } from './announcer.js';
-import { focusIfVisible } from './focus.js';
 import { createSwipe, decideRelease, rubberBand } from './gestures.js';
 import type { SwipeCandidate, SwipeSession } from './gestures.js';
 import { createShellMotion, MOTION, resolveMotion } from './motion.js';
-import { watchReducedMotion } from './reduced.js';
 import type { Fling, ShapeMode, ShellFrame, ShellMotion, SwapLayer } from './motion.js';
 import { createRoundedRectPath } from './shape.js';
 import { emptyView, planShell, shellView } from './plan.js';
@@ -27,18 +25,6 @@ interface HostProps {
 }
 
 type Presented = NotificationSnapshot<ReactNode>;
-
-/** The Island's card actions: its bridge under its lease, built once per lease. */
-function islandActions(bridge: RendererBridge<ReactNode>, lease: HostLease): CardActions {
-  return {
-    renderError: bridge.renderError,
-    invokeAction: handle => bridge.invokeAction(lease, handle),
-    setFormValue: (handle, name, value) => bridge.setFormValue(lease, handle, name, value),
-    retryOperation: (handle, expected) => bridge.retryOperation(lease, handle, expected),
-    cancelOperation: (handle, expected, reason) => bridge.cancelOperation(lease, handle, expected, reason),
-    reportDiagnostic: diagnostic => bridge.reportDiagnostic(lease, diagnostic),
-  };
-}
 
 /** Snapshots are frozen inert DOM pictures: no ids, roles, aria, links or nested snapshots. */
 function inertClone<T extends Element>(element: T): T {
@@ -135,7 +121,6 @@ function createHostRuntime(owner: Host) {
   const slideOutRef = createRef<HTMLDivElement>();
   const chromeOutRef = createRef<HTMLDivElement>();
   const announcer = createAnnouncer(bridge, lease, doc, () => owner.props.options.announcements);
-  const actions = islandActions(bridge, lease);
   let previousFocus: HTMLElement | null = null;
   let navigating: NotificationHandle | null = null;
   let focusedBefore: HTMLElement | null = null;
@@ -230,7 +215,17 @@ function createHostRuntime(owner: Host) {
     if (view && element instanceof view.HTMLElement && element !== doc.body
       && !rootRef.current?.contains(element)) previousFocus = element;
   }
-  function restoreFocus(element: HTMLElement | null): boolean { return focusIfVisible(element); }
+  function restoreFocus(element: HTMLElement | null): boolean {
+    if (!element?.isConnected || element.closest('[hidden],[inert],[aria-hidden="true"]')
+      || element.matches(':disabled')) return false;
+    for (let ancestor: HTMLElement | null = element; ancestor; ancestor = ancestor.parentElement) {
+      const style = view?.getComputedStyle(ancestor);
+      if (style?.display === 'none' || style?.visibility === 'hidden' || style?.visibility === 'collapse'
+        || style?.contentVisibility === 'hidden') return false;
+    }
+    element.focus({ preventScroll: true });
+    return doc.activeElement === element;
+  }
   function restoreExternalFocus(): boolean {
     if (restoreFocus(previousFocus)) return true;
     for (const element of doc.querySelectorAll<HTMLElement>('button,a[href],input,select,textarea,summary,[tabindex]')) {
@@ -647,7 +642,7 @@ function createHostRuntime(owner: Host) {
   function collapseSession(): SwipeSession {
     const toward = bottomEdge() ? 1 : -1;
     // Towards the edge the Island stretches softly; away from it the resistance is strong.
-    const resist = (offset: number) => rubberBand(offset, offset * toward > 0 ? layout.height : MOTION.swipe.minDistance);
+    const resist = (offset: number) => rubberBand(offset, offset * toward > 0 ? layout.height : MOTION.swipe.resist);
     return {
       move: offset => motion?.drag('dragY', resist(offset)),
       end: (offset, velocity) => {
@@ -710,21 +705,36 @@ function createHostRuntime(owner: Host) {
     for (const container of [exitRef.current, slideOutRef.current, chromeOutRef.current]) container?.setAttribute('inert', '');
     announcer.mount(root);
     swipe = createSwipe(root, { begin: beginSwipe, claimsWheel, now: () => view.performance.now() });
-    // The system, the prop or `data-reduced-motion` on an ancestor, live (shared with the center).
-    const calm = watchReducedMotion(root, () => owner.props.options.reducedMotion === true, next => {
-      reduced = next;
-      root.dataset.reducedMotion = String(reduced);
-      if (reduced) swipe?.cancel();
-      motion?.setReducedMotion(reduced);
-    });
-    reduced = calm.reduced;
+    const media = view.matchMedia?.('(prefers-reduced-motion: reduce)');
+    // The app's setting can only add calm: the system, the prop or `data-reduced-motion` on any
+    // ancestor (by presence, as the registry components read it). The search starts at the parent,
+    // so the host's own output attribute never feeds back.
+    let fromAncestor = !!root.parentElement?.closest('[data-reduced-motion]');
+    const resolveReduced = () => (media?.matches ?? false) || owner.props.options.reducedMotion === true || fromAncestor;
+    reduced = resolveReduced();
     root.dataset.reducedMotion = String(reduced);
     motion = createShellMotion({
       now: () => view.performance.now(), requestFrame: callback => view.requestAnimationFrame(callback),
       cancelFrame: id => view.cancelAnimationFrame(id), write, reducedMotion: reduced,
       timeScale: owner.props.options.motion?.timeScale, constants,
     });
-    syncReduced = calm.sync;
+    const preference = () => {
+      const next = resolveReduced();
+      if (next === reduced) return;
+      reduced = next;
+      root.dataset.reducedMotion = String(reduced);
+      if (reduced) swipe?.cancel();
+      motion?.setReducedMotion(reduced);
+    };
+    syncReduced = preference;
+    // Only the ancestor chain, only this attribute: the host's own attribute is not observed.
+    const ancestors = view.MutationObserver ? new view.MutationObserver(() => {
+      fromAncestor = !!root.parentElement?.closest('[data-reduced-motion]');
+      preference();
+    }) : null;
+    for (let node = root.parentElement; node && ancestors; node = node.parentElement) {
+      ancestors.observe(node, { attributes: true, attributeFilter: ['data-reduced-motion'] });
+    }
     // `auto` follows the same breakpoint as the stylesheet: re-render when it flips.
     const wide = view.matchMedia?.('(min-width: 48rem)');
     // `data-resolved-theme` follows the system scheme while the theme is `system`.
@@ -752,13 +762,14 @@ function createHostRuntime(owner: Host) {
       [view, 'blur', () => pause('window-blur', true)],
       [view, 'resize', relayout],
     ];
+    if (media) listeners.push([media, 'change', preference]);
     if (wide) listeners.push([wide, 'change', placement]);
     if (scheme) listeners.push([scheme, 'change', followScheme]);
     if (view.visualViewport) listeners.push([view.visualViewport, 'resize', relayout], [view.visualViewport, 'scroll', measureViewport]);
     for (const [target, type, listener, capture] of listeners) target.addEventListener(type, listener, capture);
     cleanup = () => {
       for (const [target, type, listener, capture] of listeners) target.removeEventListener(type, listener, capture);
-      calm.dispose();
+      ancestors?.disconnect();
       syncReduced = null;
     };
     // Measure HTML only: the clip's layout box never depends on animated values.
@@ -911,7 +922,7 @@ function createHostRuntime(owner: Host) {
     const bottom = named.startsWith('bottom-') || (position === 'auto' && view?.matchMedia?.('(min-width: 48rem)').matches === false);
     const align = named.endsWith('-left') ? 'left' : named.endsWith('-right') ? 'right' : 'center';
     const tails = Math.min(2, Math.max(current.depth, heldTails));
-    const slot = presented ? slotRenderer(actions, presented.handle, rejectSlotFocus) : null;
+    const slot = presented ? slotRenderer(bridge, lease, presented.handle, rejectSlotFocus) : null;
     const page = format(labels.page, defaultLabels.page, index + 1, total);
     const confirm = format(labels.clearAllConfirm, defaultLabels.clearAllConfirm, total);
     const part = partClasses(options.classNames);
@@ -966,8 +977,8 @@ function createHostRuntime(owner: Host) {
                   <Heading notification={presented} slot={slot} part={part} titleId={`${islandId}-title`} />
                   <div className="cloudlet-heading-out" aria-hidden="true" />
                 </div>
-                {open && <Body notification={presented} form={snapshot.forms.find(form => form.handle === presented.handle)} actions={actions}
-                  labels={labels} navigate={navigate} slot={slot} part={part} titleId={`${islandId}-title`} />}
+                {open && <Body notification={presented} form={snapshot.forms.find(form => form.handle === presented.handle)} bridge={bridge}
+                  lease={lease} labels={labels} navigate={navigate} slot={slot} part={part} titleId={`${islandId}-title`} />}
                 <div className="cloudlet-body-out" aria-hidden="true" />
               </div>}
               {preview && <div ref={inertRef} className="cloudlet-peek" aria-hidden="true"><SlidePreview notification={preview} labels={labels} part={part} /></div>}

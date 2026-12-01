@@ -104,8 +104,6 @@ const clearButton = () => focus('button', 'Clear notifications');
 let pickerPage = '';
 let palettePage = '';
 let centerPage = '';
-/** Where the center's page keeps its notifications across reloads. */
-const CENTER_KEY = 'cloudlet-docs:notifications';
 
 const scenarios = {
   arrival: async (name) => {
@@ -245,17 +243,16 @@ const scenarios = {
   center: async (name) => {
     const bell = '.docs-center-preview [data-slot="notification-center-button"]';
     const panel = '[data-cloudlet-center]:not([aria-hidden="true"])';
+    // The Preview keeps its list in the page's memory: a fresh load starts it empty.
     await step(name, 'load /docs/components/notification-center', () => go(centerPage));
-    // Nothing kept from an earlier run: the page's storage emptied, then a reload.
-    await step(name, 'empty the page’s storage, reload', async () => {
-      await js(`localStorage.removeItem('${CENTER_KEY}')`);
-      await wd('POST', at('/refresh'), {});
-      await pause(Number(values.settle));
+    await step(name, '«Send a group» and «Load from the server» (nothing in the Island: the list is the Preview’s own)', async () => {
+      await js(`document.querySelector('.docs-center-preview [data-preview="group"]').click();
+      document.querySelector('.docs-center-preview [data-preview="server"]').click();`);
+      // The simulated server answers 600 ms later.
+      await pause(1000);
     });
-    await step(name, '«Send a group» and «From your backend» (three toasts in the Island)', () => js(`document.querySelector('.docs-center-preview [data-preview="group"]').click();
-      document.querySelector('.docs-center-preview [data-preview="backend"]').click();`));
-    await step(name, 'focus the bell (“Notifications, 4 new”, collapsed, pop-up button)', () => focus(bell));
-    await step(name, 'Enter (“Notifications”, heading level 2; “Notifications”, dialog)', () => press('Enter'));
+    await step(name, 'focus the bell (“Notifications, 3 unread”, collapsed, pop-up button)', () => focus(bell));
+    await step(name, 'Enter (“Notifications”, heading level 2; “Notifications”, dialog; the bell’s count goes as they are read)', () => press('Enter'));
     await note(name, 'bell after opening', await js(`const b = document.querySelector('${bell}'); return { expanded: b.getAttribute('aria-expanded'), controls: b.getAttribute('aria-controls'), label: b.getAttribute('aria-label') }`));
     await step(name, 'Tab (“Clear all”, button)', () => press('Tab'));
     await step(name, 'Tab (“Close notifications”, button)', () => press('Tab'));
@@ -264,14 +261,14 @@ const scenarios = {
     await step(name, 'Enter — expand (“Summer skies 3”, expanded, button, heading level 3)', () => press('Enter'));
     await step(name, 'Tab (“Show less”, button)', () => press('Tab'));
     await step(name, 'Tab (“Clear”, button)', () => press('Tab'));
-    await step(name, 'Tab (“Clear notification”, button, “rainbow.jpg is in the cloud”: the first card of the group)', () => press('Tab'));
+    await step(name, 'Tab (“Clear notification”, button, “sunrise.jpg is in the cloud”: the first card of the group, read once the panel showed it)', () => press('Tab'));
     await note(name, 'groups after expanding', await js(`return [...document.querySelectorAll('${panel} .cloudlet-center-group')].map((g) => g.dataset.expanded)`));
     await step(name, 'focus the clear button of «Storm warning lifted» (“Clear notification”, button)', () => js(`const card = [...document.querySelectorAll('${panel} .cloudlet-card')].find((c) => c.textContent.includes('Storm warning lifted'));
       card.querySelector('[data-cloudlet-control="clear"]').focus();`));
     await step(name, 'Enter — clear one (focus on the next item or the heading)', () => press('Enter'));
     await note(name, 'cards after clearing one', await js(`return [...document.querySelectorAll('${panel} .cloudlet-card .cloudlet-title')].map((t) => t.textContent)`));
     await step(name, 'focus «Clear all» (“Clear all”, button)', () => focus(`${panel} [data-cloudlet-control="clear-all"]`));
-    await step(name, 'Enter — arm (“Clear 3”, status)', () => press('Enter'));
+    await step(name, 'Enter — arm (“Clear 4”, status)', () => press('Enter'));
     await step(name, 'Enter again within 3 s — clear (silent; “Notifications”, heading level 2)', () => press('Enter'));
     await note(name, 'panel after Clear all', await js(`return document.querySelector('${panel} .cloudlet-center-empty')?.textContent ?? null`));
     await step(name, 'Escape (“Notifications”, collapsed, pop-up button)', () => press('Escape'));

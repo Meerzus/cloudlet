@@ -1,41 +1,52 @@
 'use client';
 
-import { useState } from 'react';
-import { useNotificationCenterSettings, usePageNotificationCenter, usePageNotifications } from '@/components/site/notifications';
+import type { NotificationItem } from '@cloudlet/toast/center';
+import { useEffect, useRef, useState } from 'react';
+import { usePageNotifications } from '@/components/site/notifications';
 import { Segmented } from '@/components/site/segmented';
-import { NotificationCenterButton } from '@/components/ui/notification-center';
+import { useTheme } from '@/components/site/theme';
+import { NotificationCenter, NotificationCenterButton, useNotificationCenter } from '@/components/ui/notification-center';
 import { tableCode, type CodeTable } from '@/lib/code-table';
 import { DOCS_UI } from '@/lib/docs-ui-strings';
-import { sendFromBackend, sendGroup, sendNotification } from '@/lib/notification-center-demo';
+import { demoGroup, demoNotification, demoServerPage, SERVER_DELAY_MS } from '@/lib/notification-center-demo';
 import { CENTER_BACKDROPS, CENTER_SIDES, centerPreviewKey, type CenterBackdrop, type CenterSide } from '@/lib/notification-center-settings';
 import { PreviewShell } from './preview-shell';
 
 const STRINGS = DOCS_UI.notificationCenterPreview;
 
 /**
- * The Preview of the notification center's page on the shared shell: the bell that opens the
- * page's own center over the whole page, three ways to send to it, and the controls of the panel's
- * side and backdrop, which the page's panel takes (`useNotificationCenterSettings`) and the code
- * under them follows. Leaving the page puts them back. The theme is the site's.
+ * The Preview of the notification center's page on the shared shell: the Preview keeps its own
+ * list of notifications, as an app does, and three buttons change it (one as a socket would send
+ * it, a group of three, a page from a simulated server). The bell counts the unread ones; the
+ * panel's callbacks take notifications out of the list or mark them read. The controls set the
+ * panel's side and backdrop, and the code under them follows. The theme is the site's.
  */
 export function NotificationCenterPreviewStage({ codes }: { codes: CodeTable }) {
-  const controller = usePageNotifications();
-  const center = usePageNotificationCenter();
+  const center = useNotificationCenter();
+  const toaster = usePageNotifications();
+  const { resolved } = useTheme();
+  const [notifications, setNotifications] = useState<readonly NotificationItem[]>([]);
+  const [loading, setLoading] = useState(false);
   const [side, setSide] = useState<CenterSide>('right');
   const [backdrop, setBackdrop] = useState<CenterBackdrop>('blur');
-  useNotificationCenterSettings({ side, backdrop });
-  // Disabled until the page's controller and its center exist (server render, before mount).
-  const ready = controller && center ? { controller, center } : null;
-  const trigger = (label: string, name: string, send: (page: NonNullable<typeof ready>) => void) => (
-    <button
-      type="button"
-      className="docs-demo-trigger"
-      data-preview={name}
-      disabled={!ready}
-      onClick={() => {
-        if (ready) send(ready);
-      }}
-    >
+  const next = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const add = (items: readonly NotificationItem[]) => setNotifications((list) => [...items, ...list]);
+  const remove = (ids: readonly string[]) => setNotifications((list) => list.filter((item) => !ids.includes(item.id)));
+  const markRead = (ids: readonly string[]) =>
+    setNotifications((list) => list.map((item) => (ids.includes(item.id) && item.read === false ? { ...item, read: true } : item)));
+  const load = () => {
+    setLoading(true);
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => {
+      add(demoServerPage(++next.current));
+      setLoading(false);
+    }, SERVER_DELAY_MS);
+  };
+  const unread = notifications.filter((item) => item.read === false).length;
+  const trigger = (label: string, name: string, onClick: () => void, disabled = false) => (
+    <button type="button" className="docs-demo-trigger" data-preview={name} disabled={disabled} onClick={onClick}>
       {label}
     </button>
   );
@@ -45,12 +56,23 @@ export function NotificationCenterPreviewStage({ codes }: { codes: CodeTable }) 
       className="docs-center-preview"
       stage={
         <>
-          <NotificationCenterButton center={center} />
+          <NotificationCenterButton center={center} count={unread} />
           <div className="docs-center-triggers">
-            {trigger(STRINGS.sendOne, 'one', (page) => sendNotification(page.controller))}
-            {trigger(STRINGS.sendGroup, 'group', (page) => sendGroup(page.controller))}
-            {trigger(STRINGS.fromBackend, 'backend', (page) => sendFromBackend(page.center))}
+            {trigger(STRINGS.sendOne, 'one', () => add([demoNotification(++next.current)]))}
+            {trigger(STRINGS.sendGroup, 'group', () => add(demoGroup(++next.current)))}
+            {trigger(loading ? STRINGS.loading : STRINGS.fromServer, 'server', load, loading)}
           </div>
+          <NotificationCenter
+            center={center}
+            notifications={notifications}
+            onDismiss={(id) => remove([id])}
+            onClear={remove}
+            onRead={markRead}
+            onAction={() => toaster?.show({ title: 'Reminder set for 3:45 pm', kind: 'success' })}
+            side={side}
+            backdrop={backdrop}
+            theme={resolved}
+          />
         </>
       }
       settings={STRINGS.settings}

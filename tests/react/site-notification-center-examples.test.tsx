@@ -1,140 +1,107 @@
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { EXAMPLES } from '@/components/docs/examples';
-import { Notifications, usePageNotificationCenter } from '@/components/site/notifications';
-import { DOCS_CENTER_KEY, type PageCenter } from '@/lib/notification-center-demo';
-import { NOTIFICATION_CENTER_DOCS_PATH, TOASTER_DOCS_PATH } from '@/lib/site';
 
 /**
- * The live examples of the notification center's page: each runs on the page's own controller and
- * center, which the docs pass it, and does what its heading says; the inbox of its own owns a
- * controller and a center of its own.
+ * The live examples of the notification center's page: each keeps its own list, renders its own
+ * bell and panel, and does what its heading says.
  */
-const route = vi.hoisted(() => ({ path: '/docs' as string | null }));
-vi.mock('next/navigation', () => ({ usePathname: () => route.path }));
-
 beforeEach(() => {
-  route.path = NOTIFICATION_CENTER_DOCS_PATH;
-  localStorage.clear();
   vi.spyOn(document, 'hasFocus').mockReturnValue(true);
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
 });
 afterEach(() => {
   cleanup();
-  localStorage.clear();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
-
-const page: { center: PageCenter | null } = { center: null };
-function Probe() {
-  page.center = usePageNotificationCenter();
-  return null;
-}
 
 function Example({ name }: { name: string }) {
   const Component = EXAMPLES[`notification-center/${name}`]!;
   return <Component />;
 }
 
-function Docs({ children }: { children?: ReactNode }) {
-  return (
-    <Notifications centerPath={NOTIFICATION_CENTER_DOCS_PATH}>
-      <Probe />
-      {children}
-    </Notifications>
-  );
-}
-
 const settle = () => act(async () => {});
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
-const entries = () => page.center?.getSnapshot().entries ?? [];
-const panel = () => document.querySelector<HTMLElement>('[data-cloudlet-center]');
+const bell = () => screen.getByRole('button', { name: /^Notifications/u });
+const panel = () => screen.queryByRole('dialog', { name: 'Notifications' });
+const titles = () => [...(panel()?.querySelectorAll('.cloudlet-center-list h3, .cloudlet-center-list h4') ?? [])].map((heading) => heading.textContent);
+const open = async () => { fireEvent.click(bell()); await settle(); };
 
 describe('notification center examples', () => {
-  it('render nothing until the page center exists, and nothing off the page', async () => {
-    route.path = TOASTER_DOCS_PATH;
-    render(<Docs><Example name="connect" /></Docs>);
+  it('rest: loads the list from a simulated server, newest first, and clears a card from it', async () => {
+    vi.useFakeTimers();
+    render(<Example name="rest" />);
+    expect(screen.getByRole('button', { name: 'Loading…' })).toBeDisabled();
+    await act(async () => { vi.advanceTimersByTime(600); });
+    expect(bell()).toHaveAccessibleName('Notifications, 1 unread');
+    vi.useRealTimers();
+    await open();
+    expect(titles()).toEqual(['Rain on the way', 'Storm warning lifted', 'Weekly outlook']);
+    expect(bell()).toHaveAccessibleName('Notifications');
+    fireEvent.click(within(panel()!).getAllByRole('button', { name: 'Clear notification' })[0]!);
     await settle();
-    expect(screen.queryByRole('button', { name: 'Upload a photo' })).toBeNull();
+    expect(titles()).toEqual(['Storm warning lifted', 'Weekly outlook']);
   });
 
-  it('connect: a toast with a description goes to the page center, and the button opens it', async () => {
-    render(<Docs><Example name="connect" /></Docs>);
+  it('socket: a connected socket adds a message every two seconds; disconnecting stops it', async () => {
+    vi.useFakeTimers();
+    render(<Example name="socket" />);
+    press('Connect');
+    await act(async () => { vi.advanceTimersByTime(4000); });
+    expect(bell()).toHaveAccessibleName('Notifications, 2 unread');
+    press('Disconnect');
+    await act(async () => { vi.advanceTimersByTime(4000); });
+    expect(bell()).toHaveAccessibleName('Notifications, 2 unread');
+  });
+
+  it('groups: two stacks and a card of its own; Clear all asks for every id', async () => {
+    render(<Example name="groups" />);
+    await open();
+    expect(within(panel()!).getByRole('group', { name: 'Deploys, 3 notifications' })).toBeInTheDocument();
+    expect(within(panel()!).getByRole('group', { name: 'Mail, 2 notifications' })).toBeInTheDocument();
+    press('Add a deploy');
     await settle();
-    press('Upload a photo');
-    expect(entries()).toMatchObject([{ toast: true, content: { title: 'sunset.jpg is in the cloud' } }]);
-    press('Open the center');
-    expect(page.center?.getSnapshot().open).toBe(true);
+    expect(within(panel()!).getByRole('group', { name: 'Deploys, 4 notifications' })).toBeInTheDocument();
+    press('Clear all');
+    press('Clear 7');
+    await settle();
+    expect(within(panel()!).getByText('No notifications')).toBeInTheDocument();
+  });
+
+  it('render: draws its own cards from the parts, and an action closes the center', async () => {
+    render(<Example name="render" />);
+    await open();
+    expect(titles()).toEqual(['Anna', 'Oleg']);
+    expect(panel()!.querySelector('.cloudlet-card .rounded-full')).toHaveTextContent('A');
+    press('Reply');
+    await settle();
+    expect(screen.getByText('Replying to Anna')).toBeInTheDocument();
+    expect(bell()).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('read: the badge counts the unread ones, and opening the center marks them read', async () => {
+    render(<Example name="read" />);
+    expect(screen.getByText('2 unread')).toBeInTheDocument();
+    expect(bell()).toHaveAccessibleName('Notifications, 2 unread');
+    await open();
+    expect(screen.getByText('0 unread')).toBeInTheDocument();
+    press('Mark unread again');
+    await settle();
+    expect(screen.getByText('2 unread')).toBeInTheDocument();
+  });
+
+  it('controlled: the example\'s state opens the center, and the action closes it', async () => {
+    render(<Example name="controlled" />);
+    expect(screen.getByText('Closed')).toBeInTheDocument();
+    press('Show the alert');
+    await settle();
     expect(panel()).not.toBeNull();
-    expect(entries()[0]).toMatchObject({ toast: false });
-  });
-
-  it('groups: three notifications of one group', async () => {
-    render(<Docs><Example name="groups" /></Docs>);
+    expect(screen.getByText('Open')).toBeInTheDocument();
+    press('Done');
     await settle();
-    press('Spot three clouds');
-    expect(entries().map((entry) => entry.group)).toEqual(['Sky journal', 'Sky journal', 'Sky journal']);
-  });
-
-  it('backend: center.add with ids and times, no toast; the same ids again are a conflict', async () => {
-    render(<Docs><Example name="backend" /></Docs>);
-    await settle();
-    press('Load from the server');
-    expect(entries().map((entry) => entry.content.title)).toEqual(['Wind picked up', 'Fog lifted over the harbour']);
-    expect(entries().every((entry) => !entry.toast && entry.time < Date.now() - 30 * 60_000)).toBe(true);
-    expect(screen.getByRole('status')).toHaveTextContent('Added 2, no toast');
-    press('Load from the server');
-    expect(entries()).toHaveLength(2);
-    expect(screen.getByRole('status')).toHaveTextContent('Already in the center: id-conflict');
-  });
-
-  it('keep: the entry and its Track button come back after a reload through the revive of the example file', async () => {
-    const first = render(<Docs><Example name="keep" /></Docs>);
-    await settle();
-    press('Order a cloud');
-    press('Open the center');
-    await settle();
-    const saved = JSON.parse(localStorage.getItem(DOCS_CENTER_KEY) ?? 'null') as { entries: { title: string; data: unknown }[] };
-    expect(saved.entries).toMatchObject([{ title: 'A cloud is on its way', data: 'cloud-delivery' }]);
-    first.unmount();
-
-    render(<Docs />);
-    await settle();
-    const [entry] = entries();
-    expect(entry?.content.title).toBe('A cloud is on its way');
-    expect(entry?.content.action).toMatchObject({ kind: 'command', label: 'Track' });
-  });
-
-  it('form: a question with a form goes to the center, and the answer joins it', async () => {
-    render(<Docs><Example name="form" /></Docs>);
-    await settle();
-    press('Ask a cloud');
-    expect(entries()[0]?.content.action).toMatchObject({ kind: 'form', label: 'Send' });
-    press('Open the center');
-    const field = await screen.findByRole('textbox', { name: /Where to/u });
-    fireEvent.change(field, { target: { value: 'the coast' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
-    await settle();
-    expect(entries().some((entry) => entry.content.title === 'Drifting to the coast' && !entry.toast)).toBe(true);
-  });
-
-  it('a button of your own: its own center, the count in its name, and it opens and closes its panel', async () => {
-    render(<Docs><Example name="button" /></Docs>);
-    await settle();
-    const inbox = () => screen.getByRole('button', { name: /^Inbox/u });
-    expect(inbox()).toBeEnabled();
-    expect(inbox()).toHaveAccessibleName('Inbox');
-    press('Send to the inbox');
-    press('Send to the inbox');
-    expect(inbox()).toHaveAccessibleName('Inbox, 2 new');
-    // Not the page center: it stays empty.
-    expect(entries()).toHaveLength(0);
-    act(() => inbox().click());
-    expect(inbox()).toHaveAttribute('aria-expanded', 'true');
-    expect(inbox()).toHaveAccessibleName('Inbox');
-    act(() => inbox().click());
-    expect(inbox()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByText('Closed')).toBeInTheDocument();
+    expect(bell()).toHaveAttribute('aria-expanded', 'false');
   });
 });

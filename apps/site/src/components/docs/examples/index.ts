@@ -1,14 +1,14 @@
 import type { ComponentType } from 'react';
-import { withPageCenter, withSiteTheme } from '../center-examples';
+import { withSiteTheme } from '../center-examples';
 import { BrandForm } from './color-palette/form';
 import { OklchPalette } from './color-palette/oklch';
 import { TranslucentPalette } from './color-palette/opacity';
-import { FromYourBackend } from './notification-center/backend';
-import { OwnButton } from './notification-center/button';
-import { Connected } from './notification-center/connect';
-import { FormInNotification } from './notification-center/form';
-import { GroupedForecasts } from './notification-center/groups';
-import { KeepAcrossReloads } from './notification-center/keep';
+import { ControlledCenter } from './notification-center/controlled';
+import { GroupedJournal } from './notification-center/groups';
+import { ReadState } from './notification-center/read';
+import { MessageCards } from './notification-center/render';
+import { RestInbox } from './notification-center/rest';
+import { LiveFeed } from './notification-center/socket';
 import { CenteredSteps } from './onboarding/centered';
 import { Checklist } from './onboarding/checklist';
 import { ControlledStep } from './onboarding/controlled';
@@ -28,8 +28,8 @@ import { AccentVariable } from './color-picker/swatch';
 /**
  * The live examples of the docs by name: `<component>/<file>` is the file next to this one that
  * `<Example name="…" />` renders and shows as code. A file without an entry here, or an entry
- * without a file, fails the build and tests/unit/site-docs-examples.test.ts. The notification
- * center's examples run on the page's own controller and center, which a wrapper passes them.
+ * without a file, fails the build and tests/unit/site-docs-examples.test.ts. Each notification
+ * center example keeps its own list and renders its own panel; a wrapper passes it the site's theme.
  */
 export const EXAMPLES: Readonly<Record<string, ComponentType>> = {
   'color-palette/form': BrandForm,
@@ -41,12 +41,12 @@ export const EXAMPLES: Readonly<Record<string, ComponentType>> = {
   'color-picker/opacity': WithOpacity,
   'color-picker/panel': InlinePanel,
   'color-picker/swatch': AccentVariable,
-  'notification-center/backend': withPageCenter(FromYourBackend),
-  'notification-center/button': withSiteTheme(OwnButton),
-  'notification-center/connect': withPageCenter(Connected),
-  'notification-center/form': withPageCenter(FormInNotification),
-  'notification-center/groups': withPageCenter(GroupedForecasts),
-  'notification-center/keep': withPageCenter(KeepAcrossReloads),
+  'notification-center/controlled': withSiteTheme(ControlledCenter),
+  'notification-center/groups': withSiteTheme(GroupedJournal),
+  'notification-center/read': withSiteTheme(ReadState),
+  'notification-center/render': withSiteTheme(MessageCards),
+  'notification-center/rest': withSiteTheme(RestInbox),
+  'notification-center/socket': withSiteTheme(LiveFeed),
   'onboarding/centered': CenteredSteps,
   'onboarding/checklist': Checklist,
   'onboarding/controlled': ControlledStep,

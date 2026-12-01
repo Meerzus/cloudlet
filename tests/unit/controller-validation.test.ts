@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ControllerOptions } from '../../packages/toast/src/contracts/controller.js';
 import type { NotificationContent } from '../../packages/toast/src/contracts/notifications.js';
-import { getControllerKernel } from '../../packages/toast/src/core/controller.js';
 import { copyContent, patchContent, validateOptions, validatePatch, validateSpec } from '../../packages/toast/src/core/validation.js';
 import { admit, harness, record } from '../support/controller-harness.js';
 
@@ -22,43 +21,10 @@ describe('controller input validation', () => {
     expect(validateSpec({ title: 'Opaque undefined', description: { kind: 'rich', content: undefined, announcement: 'Details' } })).toEqual([]);
   });
 
-  it('accepts group and center, and a patch rejects them', () => {
-    expect(validateSpec({ title: 'Mail', group: 'mail', center: true })).toEqual([]);
-    expect(validateSpec({ title: 'Mail', group: ' mail ', center: false })).toEqual([]);
-    expect(validatePatch({ group: 'mail' })).toContainEqual({ path: 'group', message: 'Unknown field' });
-    expect(validatePatch({ center: true })).toContainEqual({ path: 'center', message: 'Unknown field' });
-  });
-
-  it('stores group and center on the kernel record and leaves the snapshot alone', () => {
-    const { controller } = harness();
-    const handle = admit(controller, { id: 'mail', title: 'Mail', group: 'mail', center: false });
-    const plain = admit(controller, { id: 'plain', title: 'Plain' });
-    const records = getControllerKernel<unknown>(controller).records;
-    expect(records.get('mail')).toMatchObject({ group: 'mail', center: false });
-    expect(records.get('plain')).toMatchObject({ group: undefined, center: undefined });
-    expect(Object.keys(record(controller, handle))).not.toEqual(expect.arrayContaining(['group', 'center']));
-    expect(Object.keys(record(controller, plain))).not.toEqual(expect.arrayContaining(['group', 'center']));
-    expect(controller.update(handle, { group: 'x' } as never)).toMatchObject({ status: 'rejected', reason: 'invalid-input' });
-    expect(controller.update(handle, { center: true } as never)).toMatchObject({ status: 'rejected', reason: 'invalid-input' });
-  });
-
-  it('keeps group and center from track options on the operation notification record', () => {
-    const { controller } = harness();
-    const operation = controller.track(new Promise(() => undefined), {
-      id: 'op', pending: { title: 'Working' }, success: { title: 'Done' }, error: { title: 'Failed' }, group: 'jobs', center: true,
-    });
-    expect(operation.admission.status).toBe('created');
-    expect(getControllerKernel<unknown>(controller).records.get('op')).toMatchObject({ group: 'jobs', center: true });
-    expect(controller.track(new Promise(() => undefined), {
-      pending: { title: 'Working' }, success: { title: 'Done' }, error: { title: 'Failed' }, group: '',
-    }).admission).toMatchObject({ status: 'rejected', reason: 'invalid-input' });
-  });
-
   it.each([
     [null, ''], [[], ''], ['title', ''], [{}, 'title'], [{ title: ' ' }, 'title'],
     [{ title: 2 }, 'title'], [{ title: 'Valid', id: '' }, 'id'],
     [{ title: 'Valid', dedupeKey: ' ' }, 'dedupeKey'],
-    [{ title: 'Valid', group: '' }, 'group'], [{ title: 'Valid', group: 1 }, 'group'], [{ title: 'Valid', center: 'yes' }, 'center'],
     [{ title: 'Valid', kind: 'unknown' }, 'kind'], [{ title: 'Valid', priority: 'urgent' }, 'priority'],
     [{ title: 'Valid', announcementPriority: 'loud' }, 'announcementPriority'],
     [{ title: 'Valid', duration: -1 }, 'duration'], [{ title: 'Valid', duration: Number.NaN }, 'duration'],
@@ -80,7 +46,7 @@ describe('controller input validation', () => {
   });
 
   it('rejects unknown fields, incompatible union fields, accessors, and explicit undefined', () => {
-    for (const field of ['title', 'id', 'kind', 'priority', 'dedupeKey', 'group', 'center', 'description', 'icon', 'progress', 'action', 'announcementPriority', 'duration', 'attention', 'onClose']) {
+    for (const field of ['title', 'id', 'kind', 'priority', 'dedupeKey', 'description', 'icon', 'progress', 'action', 'announcementPriority', 'duration', 'attention', 'onClose']) {
       expect(validateSpec({ title: 'Valid', [field]: undefined }).some(({ path }) => path === field)).toBe(true);
     }
     expect(validateSpec({ title: 'Valid', arbitrary: true })).toContainEqual({ path: 'arbitrary', message: 'Unknown field' });

@@ -1,6 +1,6 @@
 /** Package-private contracts; never exported from the package entrypoint. */
-import type { ClearResult, CloudletController, ControllerOptions, FocusTarget, MutationResult } from './controller.js';
-import type { ChangeSource, Diagnostic, SemanticEvent } from './events.js';
+import type { CloudletController, ControllerOptions, FocusTarget, MutationResult } from './controller.js';
+import type { Diagnostic, SemanticEvent } from './events.js';
 import type { ActionAttemptToken, HandleRejection, NotificationHandle, OperationAttemptToken, Unsubscribe } from './identity.js';
 import type { CloseReason } from './notifications.js';
 import type { CancellationSignal } from './operations.js';
@@ -184,69 +184,4 @@ export interface RendererBridge<Slot = never> {
   readonly retryOperation: (lease: HostLease, handle: NotificationHandle, expected: OperationAttemptToken) => RetryOperationResult;
   readonly cancelOperation: (lease: HostLease, handle: NotificationHandle, expected: OperationAttemptToken, reason?: unknown) => CancelOperationResult;
   readonly reportDiagnostic: (lease: HostLease, diagnostic: Diagnostic) => BridgeResult;
-}
-
-/**
- * What the parts of a card can do with its record, without a host lease: run its action or submit
- * its form, write a field, retry or cancel its operation, report a slot diagnostic. The Toaster
- * builds it from its bridge and lease; the notification center's port is one.
- */
-export interface CardActions {
-  /** Immutable presentation fallback for a slot that failed. */
-  readonly renderError: string;
-  /** Runs a command, or validates and submits a form. */
-  readonly invokeAction: (handle: NotificationHandle) => ActionResult;
-  readonly setFormValue: (handle: NotificationHandle, name: string, value: string) =>
-    BridgeResult | { readonly status: 'rejected'; readonly reason: 'no-form' | 'already-pending' };
-  readonly retryOperation: (handle: NotificationHandle, expected: OperationAttemptToken) => RetryOperationResult;
-  readonly cancelOperation: (handle: NotificationHandle, expected: OperationAttemptToken, reason?: unknown) => CancelOperationResult;
-  readonly reportDiagnostic: (diagnostic: Diagnostic) => BridgeResult;
-}
-
-/** How a person clears one record of the notification center: its close button or a swipe. */
-export type CenterCloseReason = Extract<CloseReason, 'close-button' | 'swipe'>;
-
-/**
- * The notification center's own interface into the core: what its cards do, always on behalf of
- * the person (`source: 'user'`). It reaches exactly the records the center lists: those that have
- * left the Toaster for the center and live toasts that go to it; any other handle is
- * `stale-handle`. It holds no host lease and touches nothing of the Toaster's host.
- */
-export interface CenterPort extends CardActions {
-  /** Calls the listener when the center's snapshot or a draft of one of its forms changes. */
-  readonly subscribe: (listener: () => void) => Unsubscribe;
-  /**
-   * One draft per listed record with a form action, in the center's order; the same array while
-   * no draft changes. The server has none.
-   */
-  readonly forms: () => readonly FormDraft[];
-  /** Clears one listed record: one `closed` with the reason and `source: 'user'`. */
-  readonly dismiss: (handle: NotificationHandle, reason: CenterCloseReason) => MutationResult;
-  /** Opens or closes the center as the person. */
-  readonly setOpen: (open: boolean) => MutationResult;
-  /**
-   * Who opened or closed the center last; null before the first time. The panel moves focus to its
-   * heading when it opens, except when an agent opened it: an agent never moves the person's focus.
-   */
-  readonly openedBy: () => ChangeSource | null;
-  /**
-   * Expands or collapses a group of the snapshot as the person: one commit without events, the
-   * snapshot's `expanded` changed. A key no group of two entries or more has is `stale-handle` (the
-   * group left or shrank to one), a key that is not a string or a flag that is not a boolean
-   * `invalid-input`, the state it already has `unchanged`.
-   */
-  readonly setExpanded: (key: string, expanded: boolean) => MutationResult;
-  /**
-   * Clears every entry of a group of the snapshot, live toasts included, in one commit: `closed`
-   * with `clear-button` from `user` for each. A key no group has clears nothing (`count: 0`).
-   */
-  readonly clearGroup: (key: string) => ClearResult;
-  /** Clears the whole center as the person: `closed` with `clear-button` from `user` for each. */
-  readonly clearAll: () => ClearResult;
-  /**
-   * Marks a mounted `NotificationCenter` panel until the returned function is called (once; again
-   * does nothing). The center counts as mounted while one mark or more is held; the first mark and
-   * the end of the last each publish a commit without events. Nothing a person sees changes.
-   */
-  readonly mountPanel: () => Unsubscribe;
 }

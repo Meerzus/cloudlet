@@ -419,6 +419,13 @@
   margin: 0; white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
 }
 .cloudlet-host.cloudlet-center .cloudlet-body { max-height: none; overflow: visible; touch-action: pan-y; }
+/* A card without an icon starts its text where the icon would stand. */
+.cloudlet-host.cloudlet-center .cloudlet-card[data-icon="none"] .cloudlet-body { padding-inline-start: 14px; }
+/* An unread notification (`read: false`): a dot in the card's start margin, level with the title. */
+.cloudlet-center .cloudlet-center-unread {
+  position: absolute; top: 19px; inset-inline-start: 4px; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--cloudlet-info); pointer-events: none;
+}
 /*
  * The time, and the clear button in its place on hover and while focus is in the card: they swap
  * with a blur (`--cloudlet-center-swap*`, written from the motion constants), the shown one without
@@ -627,6 +634,7 @@
   .cloudlet-center .cloudlet-center-backdrop { display: none; }
   .cloudlet-center:not([data-backdrop="none"]) .cloudlet-center-column { background: Canvas; }
   .cloudlet-center .cloudlet-card { border-color: CanvasText; box-shadow: none; }
+  .cloudlet-center .cloudlet-center-unread { forced-color-adjust: none; background: Highlight; }
   /* The edges of a stack are their frames. */
   .cloudlet-center .cloudlet-card[data-cloudlet-place="edge"] { background: Canvas; }
 }

@@ -3,7 +3,6 @@ import type { InputIssue } from '../contracts/identity.js';
 import type {
   Description,
   NotificationContent,
-  NotificationData,
   NotificationPatch,
   PrimaryAction,
   Progress,
@@ -11,7 +10,7 @@ import type {
 
 const contentKeys = ['title', 'description', 'icon', 'progress', 'action', 'announcementPriority', 'duration', 'attention'];
 const patchKeys = [...contentKeys, 'kind', 'priority'];
-const specKeys = [...patchKeys, 'id', 'dedupeKey', 'group', 'center', 'data', 'onClose'];
+const specKeys = [...patchKeys, 'id', 'dedupeKey', 'onClose'];
 const messageKeys = [
   'operationSuccess', 'operationError', 'operationCancelled', 'cancellationRequested', 'actionError', 'renderError',
   'fieldRequired', 'fieldTooLong',
@@ -163,78 +162,6 @@ function action(value: unknown, issues: InputIssue[]): void {
   } else fields(data, issues, 'action', [['kind', ['command', 'link', 'form'], true]]);
 }
 
-/** The longest `data` as `JSON.stringify` writes it. */
-export const DATA_LIMIT = 4096;
-
-/**
- * A JSON value made of plain data: no accessor, symbol key, hole, `undefined` or cycle, and no
- * longer than the limit. The running length never exceeds the JSON text's, so a value shared many
- * times over stops the walk long before anything writes it out.
- */
-function json(value: unknown, issues: InputIssue[]): void {
-  const start = issues.length;
-  const open = new Set<object>();
-  let length = 0;
-  let long = false;
-  const add = (count: number): boolean => {
-    length += count;
-    if (length > DATA_LIMIT && !long) {
-      long = true;
-      issue(issues, 'data', `Longer than ${DATA_LIMIT} characters as JSON`);
-    }
-    return long;
-  };
-  const walk = (item: unknown, path: string): void => {
-    if (item === null || typeof item === 'boolean') { add(String(item).length); return; }
-    if (typeof item === 'string') { add(item.length + 2); return; }
-    if (typeof item === 'number') {
-      if (Number.isFinite(item)) add(String(item).length);
-      else issue(issues, path, 'Expected a finite number');
-      return;
-    }
-    if (typeof item !== 'object') { issue(issues, path, 'Expected a JSON value'); return; }
-    if (open.has(item)) { issue(issues, path, 'Circular reference'); return; }
-    const array = Array.isArray(item);
-    const prototype: unknown = Object.getPrototypeOf(item);
-    if (array ? prototype !== Array.prototype : prototype !== Object.prototype && prototype !== null) {
-      issue(issues, path, 'Expected a plain object or array');
-      return;
-    }
-    const size = array ? (item as unknown[]).length : 0;
-    // Every element writes at least one character.
-    if (add(2) || (array && add(Math.max(0, size - 1)))) return;
-    for (let index = 0; index < size; index += 1) {
-      if (!owns(item, index)) issue(issues, at(path, index), 'Expected a JSON value');
-    }
-    open.add(item);
-    let written = 0;
-    for (const key of Reflect.ownKeys(item)) {
-      if (array && key === 'length') continue;
-      const descriptor = Object.getOwnPropertyDescriptor(item, key)!;
-      if (typeof key !== 'string' || (array && !(String(Number(key)) === key && Number(key) < size))) {
-        issue(issues, at(path, key), 'Unknown field');
-      } else if (!('value' in descriptor)) issue(issues, at(path, key), 'Expected a data property');
-      else if (descriptor.value === undefined) issue(issues, at(path, key), 'Expected a JSON value');
-      else if (!add(array ? 0 : (written > 0 ? 1 : 0) + key.length + 3)) {
-        written += 1;
-        walk(descriptor.value, at(path, key));
-      }
-      if (long) break;
-    }
-    open.delete(item);
-  };
-  walk(value, 'data');
-  // Escapes count only here, once the walk has bounded the text.
-  if (!long && issues.length === start && JSON.stringify(value).length > DATA_LIMIT) {
-    issue(issues, 'data', `Longer than ${DATA_LIMIT} characters as JSON`);
-  }
-}
-
-/** Checks `data` when the record has it; `undefined` is reported by `record`. */
-function dataField(data: Record<string, unknown>, issues: InputIssue[]): void {
-  if (owns(data, 'data') && data.data !== undefined) json(data.data, issues);
-}
-
 function common(data: Record<string, unknown>, issues: InputIssue[], patch: boolean): void {
   fields(data, issues, '', [
     ['title', 'nonempty string', !patch || owns(data, 'title')],
@@ -260,8 +187,7 @@ export function validateSpec(value: unknown): readonly InputIssue[] {
   const data = record(value, '', specKeys, issues);
   if (data) {
     common(data, issues, false);
-    fields(data, issues, '', [['id', 'nonempty string'], ['dedupeKey', 'nonempty string'], ['group', 'nonempty string'], ['center', 'boolean'], ['onClose', 'function']]);
-    dataField(data, issues);
+    fields(data, issues, '', [['id', 'nonempty string'], ['dedupeKey', 'nonempty string'], ['onClose', 'function']]);
   }
   return finish(issues);
 }
@@ -288,11 +214,10 @@ export function validateContent(value: unknown, pending = false): readonly Input
 export function validateTrackOptions(value: unknown, isFactory: boolean): readonly InputIssue[] {
   const issues: InputIssue[] = [];
   const data = record(value, '', [
-    'id', 'priority', 'pending', 'success', 'error', 'cancelled', 'cancel', 'isCancellation', 'onClose', 'group', 'center', 'data',
+    'id', 'priority', 'pending', 'success', 'error', 'cancelled', 'cancel', 'isCancellation', 'onClose',
   ], issues);
   if (!data) return finish(issues);
-  fields(data, issues, '', [['id', 'nonempty string'], ['priority', ['normal', 'high']], ['group', 'nonempty string'], ['center', 'boolean']]);
-  dataField(data, issues);
+  fields(data, issues, '', [['id', 'nonempty string'], ['priority', ['normal', 'high']]]);
   for (const key of ['pending', 'success', 'error', 'cancelled'] as const) {
     if (key === 'cancelled' && !owns(data, key)) continue;
     if (key !== 'pending' && typeof data[key] === 'function') continue;
@@ -367,18 +292,6 @@ function copyAction(value: PrimaryAction): PrimaryAction {
     ['kind', 'fields', 'label', 'run'], ['errorMessage', 'validate', 'agent']);
   copiedActions.add(copy);
   return copy;
-}
-
-/** Call after validation: a JSON copy, frozen all the way down, that the app's object cannot change. */
-export function copyData(value: NotificationData): NotificationData {
-  const freezeAll = (item: NotificationData): NotificationData => {
-    if (item !== null && typeof item === 'object') {
-      for (const child of Object.values(item)) freezeAll(child);
-      Object.freeze(item);
-    }
-    return item;
-  };
-  return freezeAll(JSON.parse(JSON.stringify(value)) as NotificationData);
 }
 
 type MutableContent<Slot> = { -readonly [Key in keyof NotificationContent<Slot>]: NotificationContent<Slot>[Key] };

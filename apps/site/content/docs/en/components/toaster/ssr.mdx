@@ -7,7 +7,7 @@ description: What renders on the server, who owns the controller, and complete s
 
 Nothing. The Toaster's server output is empty, and so is its first render during hydration, even with notifications already accepted, so it never causes a hydration mismatch. Notifications you `show` before it mounts wait in the controller.
 
-The notification center renders nothing on the server either, and its owner creates it in the same effect as the controller: [SSR and Next.js](/docs/components/notification-center#ssr-and-nextjs) on its page.
+The notification center renders nothing on the server either: [SSR and Next.js](/docs/components/notification-center#ssr-and-nextjs) on its page.
 
 The package keeps the `"use client"` directive on its React entry, so importing `Toaster`, `CloudletProvider` or `useCloudlet` from a Server Component file marks the boundary correctly. The controller is a live object with methods and subscriptions: it is not serializable and never crosses from a Server Component into a client one.
 
