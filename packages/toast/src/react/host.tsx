@@ -15,6 +15,7 @@ import { emptyView, planShell, shellView } from './plan.js';
 import type { ShellPlan, ShellView } from './plan.js';
 import { visibleViewport } from './viewport.js';
 import { cssZoom } from './zoom.js';
+import { createTwoStep } from './two-step.js';
 
 interface HostProps {
   readonly bridge: RendererBridge<ReactNode>;
@@ -92,8 +93,6 @@ const rulePaths = {
 } as const;
 type Rule = keyof typeof rulePaths;
 
-/** Milliseconds the clear button waits for its second press. */
-const CLEAR_CONFIRM = 3000;
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 /** Native `inert` without relying on React 19's boolean prop (React 18.2 is supported). */
 const inertRef = (node: HTMLElement | null) => node?.setAttribute('inert', '');
@@ -173,9 +172,8 @@ function createHostRuntime(owner: Host) {
   let gestureTarget: { readonly handle: NotificationHandle; readonly open: boolean } | null = null;
   /** A committed swipe dismiss: its exit snapshot keeps flying from the release point. */
   let fling: (Fling & { readonly handle: NotificationHandle }) | null = null;
-  /** The clear button's first press arms it; a second press within `CLEAR_CONFIRM` clears the stack. */
-  let armed = false;
-  let disarmTimer: number | undefined;
+  /** Clear all: the first press arms it, a second press within `CLEAR_CONFIRM` clears the stack (as the center's buttons). */
+  const clearing = createTwoStep({ onChange: () => { if (mounted) owner.forceUpdate(); }, timers: view });
   // Formatter failures found during render are reported after commit, once per function.
   const failedFormatters = new WeakSet<object>();
   const formatterErrors: unknown[] = [];
@@ -823,7 +821,7 @@ function createHostRuntime(owner: Host) {
       if (!restoreFocus(target)) rootRef.current?.focus({ preventScroll: true });
     }
     // The button left (collapse, the stack shrank, the prop): the next one starts unarmed.
-    if (armed && !clearable(owner.props)) disarm(false);
+    clearing.retain(() => clearable(owner.props));
     motion?.setTimeScale(owner.props.options.motion?.timeScale);
     syncConstants();
     syncReduced?.();
@@ -842,7 +840,7 @@ function createHostRuntime(owner: Host) {
   function componentWillUnmount() {
     swipe?.dispose(); swipe = null;
     peek = null; fling = null;
-    disarm(false);
+    clearing.dispose();
     announcer.dispose();
     mounted = false;
     cleanup?.(); cleanup = null;
@@ -859,23 +857,6 @@ function createHostRuntime(owner: Host) {
       // There is no surviving internal anchor when the entire host is removed.
       (active as HTMLElement | null)?.blur();
     }
-  }
-  function disarm(update = true) {
-    view?.clearTimeout(disarmTimer);
-    disarmTimer = undefined;
-    if (!armed) return;
-    armed = false;
-    if (update && mounted) owner.forceUpdate();
-  }
-  function pressClear() {
-    if (armed) {
-      disarm();
-      bridge.clearAll(lease);
-      return;
-    }
-    armed = true;
-    disarmTimer = view?.setTimeout(disarm, CLEAR_CONFIRM);
-    owner.forceUpdate();
   }
   const clearable = (props: HostProps) => props.options.clearAll !== false && shellView(props.snapshot).open && props.snapshot.stack.length > 1;
   const navigate = (handle: NotificationHandle) => {
@@ -926,6 +907,7 @@ function createHostRuntime(owner: Host) {
     const page = format(labels.page, defaultLabels.page, index + 1, total);
     const confirm = format(labels.clearAllConfirm, defaultLabels.clearAllConfirm, total);
     const part = partClasses(options.classNames);
+    const armed = clearing.armed() !== null;
     return <>
       {options.offsets && <OffsetStyles key={options.nonce ?? ''} instance={instance} offsets={options.offsets} nonce={options.nonce} />}
       <div ref={rootRef} className={part('host', 'cloudlet-host')} role="region" aria-label={labels.region} tabIndex={-1}
@@ -993,7 +975,7 @@ function createHostRuntime(owner: Host) {
                 {clearable(owner.props) && <>
                   {/* Both labels share one cell, so the button keeps its width when it arms. */}
                   <button type="button" className={part('clear', 'cloudlet-clear')} data-cloudlet-control="clear" data-armed={armed}
-                    onClick={pressClear} onBlur={() => disarm()}>
+                    onClick={event => clearing.press('clear', () => bridge.clearAll(lease), event.detail)} onBlur={() => clearing.disarm()}>
                     <span aria-hidden={armed || undefined}>{labels.clearAll}</span><span aria-hidden={!armed || undefined}>{confirm}</span>
                   </button>
                   <span role="status" className="cloudlet-live">{armed ? confirm : ''}</span>

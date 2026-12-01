@@ -529,7 +529,7 @@ function TwoStepButton({ control, id, twoStep, className, label, confirm, onClea
 }) {
   const armed = twoStep.armed === id;
   return <button type="button" data-cloudlet-control={control} className={className} data-armed={armed}
-    onClick={() => twoStep.press(id, onClear)} onBlur={() => twoStep.disarm(id)}>
+    onClick={event => twoStep.press(id, onClear, event.detail)} onBlur={() => twoStep.disarm(id)}>
     <span aria-hidden={armed || undefined}>{label}</span><span aria-hidden={!armed || undefined}>{confirm}</span>
   </button>;
 }
@@ -600,7 +600,7 @@ function GroupItem({ group, motionKey: key, lag, part, card, name, label, more, 
   // In place of the top card's time on hover and focus; armed, it grows into a pill that says what it clears.
   const stackClear = onClear && <button type="button" data-cloudlet-control="stack-clear" data-armed={stackArmed}
     className={part('stack-clear', 'cloudlet-close cloudlet-card-clear cloudlet-center-stack-clear')} aria-label={stackArmed ? confirm : clearStack}
-    onClick={event => { event.stopPropagation(); twoStep.press(stackId, onClear); }} onBlur={() => twoStep.disarm(stackId)}>
+    onClick={event => { event.stopPropagation(); twoStep.press(stackId, onClear, event.detail); }} onBlur={() => twoStep.disarm(stackId)}>
     {glyph('m4.5 4.5 7 7m0-7-7 7')}<span className="cloudlet-center-stack-clear-label" aria-hidden="true"><span>{confirm}</span></span>
   </button>;
   // A click on a collapsed stack, its top card or an edge, expands it; the button below is its keyboard way.
