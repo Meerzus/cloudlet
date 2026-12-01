@@ -34,6 +34,11 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   the site now plays them itself on the Navigation API and holds the browser's scroll until the new
   page is in. Browsers without the Navigation API move through history without the morph. Turning
   on reduced motion after pressing an "Open …" link now also stops that transition.
+- In the Toaster scene on `/`, buttons pressed before the live phone has loaded are all kept and
+  play in the order they were pressed once it is ready (before, only the last one survived), and
+  the first step it plays by itself no longer replaces a press or plays on top of one; it also waits
+  until most of the phones are on screen, not for the first sliver. The plain stack's icons now draw
+  the same glyphs as the Toaster's.
 
 ### Color picker and Color palette
 

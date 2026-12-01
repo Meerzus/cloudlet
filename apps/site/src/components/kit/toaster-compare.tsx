@@ -26,7 +26,7 @@ import {
   type ParentMessage,
 } from '@/lib/frame-protocol';
 import { switchedStill, watchStill } from '@/lib/reduced-motion';
-import { springEasing } from '@/lib/spring';
+import { PRESS_STYLE } from './kit-press';
 import { PlainStack, usePlainStack } from './plain-stack';
 
 /** Below this the phones stand one above the other, each showing its lower part. */
@@ -38,9 +38,6 @@ const HEIGHT_LIMIT = 760;
 const NEAR = '10% 0px';
 /** Share of the phones on screen before the scene plays its first step by itself. */
 const FIRST_VISIBLE = 0.6;
-
-/** The buttons' hover and press, on the hero's press spring. */
-const PRESS = springEasing({ stiffness: 520, damping: 34 });
 
 /**
  * A vertical wheel the screen forwarded: replayed as a wheel on the page, so Lenis smooths it like a
@@ -86,7 +83,10 @@ export function ToasterCompare() {
 
   const link = useMemo(() => (typeof window === 'undefined' ? null : createFrameLink(window.location.origin)), []);
   const ready = useRef(false);
-  const pending = useRef<CompareStepId | null>(null);
+  /** Presses made before the real Toaster reported in, in the order they came. */
+  const pending = useRef<CompareStepId[]>([]);
+  /** The visitor has pressed a button: the first-view step no longer plays by itself. */
+  const pressed = useRef(false);
   const runs = useRef(0);
   const cancels = useRef<(() => void)[]>([]);
   const state = useRef({ resolved, lenis });
@@ -96,19 +96,26 @@ export function ToasterCompare() {
 
   const frameTarget = useMemo<CompareTarget>(() => ({ apply: (event) => link?.send(toFrame(event)) }), [link]);
 
-  /** One press: both sides at once, and only once the real Toaster is there to receive it. */
+  /** One step: both sides at once, and only once the real Toaster is there to receive it; until then every press waits its turn. */
   const play = useCallback(
     (id: CompareStepId) => {
       const step = COMPARE_STEPS.find((candidate) => candidate.id === id);
       if (!step) return;
       if (!ready.current) {
-        pending.current = id;
+        pending.current.push(id);
         return;
       }
       runs.current += 1;
       cancels.current.push(playStep(step, `r${runs.current}`, [plain.target, frameTarget], browserClock));
     },
     [plain.target, frameTarget],
+  );
+  const press = useCallback(
+    (id: CompareStepId) => {
+      pressed.current = true;
+      play(id);
+    },
+    [play],
   );
 
   useEffect(
@@ -166,9 +173,10 @@ export function ToasterCompare() {
     if (!element) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
-        if (!entry?.isIntersecting || document.visibilityState !== 'visible') return;
+        // The first callback reports any overlap at all: the step waits for the share, and gives way to a press.
+        if (!entry?.isIntersecting || entry.intersectionRatio < FIRST_VISIBLE || document.visibilityState !== 'visible') return;
         observer.disconnect();
-        play(COMPARE_FIRST_STEP);
+        if (!pressed.current) play(COMPARE_FIRST_STEP);
       },
       { threshold: FIRST_VISIBLE },
     );
@@ -190,8 +198,8 @@ export function ToasterCompare() {
         link.connect(source);
         ready.current = true;
         const waiting = pending.current;
-        pending.current = null;
-        if (waiting) play(waiting);
+        pending.current = [];
+        for (const id of waiting) play(id);
       }
       if (message?.type === 'wheel') scrollPage(message, state.current.lenis);
     };
@@ -219,10 +227,10 @@ export function ToasterCompare() {
   const style = fit ? ({ '--kt-scale': fit.scale, '--kt-shown': fit.shown } as CSSProperties) : undefined;
 
   return (
-    <div className="kt-compare" style={{ '--press-ease': PRESS.easing, '--press-duration': `${PRESS.duration}ms` } as CSSProperties}>
+    <div className="kt-compare" style={PRESS_STYLE}>
       <div role="group" aria-label="Send to both phones" className="kt-controls">
         {COMPARE_STEPS.map((step) => (
-          <button key={step.id} type="button" className="kt-control kit-press" onClick={() => play(step.id)}>
+          <button key={step.id} type="button" className="kt-control kit-press" onClick={() => press(step.id)}>
             {step.label}
           </button>
         ))}

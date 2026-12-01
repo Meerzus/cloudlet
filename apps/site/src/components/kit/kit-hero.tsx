@@ -5,7 +5,8 @@ import { DOCS_PATH } from '@/lib/site';
 import { HeroParts } from './hero-parts';
 import { InstallCommand } from './install-command';
 import { SkyGate } from './sky-gate';
-import { PRESS_STYLE, StarLink } from './star-link';
+import { PRESS_STYLE } from './kit-press';
+import { StarLink } from './star-link';
 
 /** The hero's copy that gets the paint's paper under its lines; the controls draw their own fill. */
 const CALM = '#hero :is(.kh-title, .kh-lede, .kh-label, .kh-note)';

@@ -1,0 +1,145 @@
+import { act, fireEvent, render } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { PRESS_STYLE } from '../../apps/site/src/components/kit/kit-press';
+import { ToasterCompare } from '../../apps/site/src/components/kit/toaster-compare';
+import { FRAME_CHANNEL } from '../../apps/site/src/lib/frame-protocol';
+
+vi.mock('../../apps/site/src/components/hero/device-shell', () => ({ DeviceShell: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
+vi.mock('../../apps/site/src/components/frame/frame-skeleton', () => ({ ScreenSkeleton: () => null }));
+vi.mock('../../apps/site/src/components/site/theme', () => ({ useTheme: () => ({ preference: 'light', resolved: 'light', setPreference() {} }) }));
+vi.mock('../../apps/site/src/components/site/motion', () => ({ useMotion: () => ({ lenis: null }) }));
+
+interface Watcher {
+  readonly callback: IntersectionObserverCallback;
+  readonly options: IntersectionObserverInit | undefined;
+}
+let watchers: Watcher[] = [];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  watchers = [];
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(
+        private readonly callback: IntersectionObserverCallback,
+        private readonly options?: IntersectionObserverInit,
+      ) {}
+      observe() {
+        watchers.push({ callback: this.callback, options: this.options });
+      }
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const report = (watcher: Watcher, isIntersecting: boolean, intersectionRatio: number) =>
+  act(() => {
+    watcher.callback([{ isIntersecting, intersectionRatio } as IntersectionObserverEntry], {} as IntersectionObserver);
+  });
+/** The observer that loads the frame, and the one that starts the first step. */
+const near = () => watchers.find((watcher) => watcher.options?.rootMargin)!;
+const autoplay = () => watchers.find((watcher) => watcher.options?.threshold !== undefined)!;
+
+/** Mounts the scene with its frame in the page; `shown` lists the toasts the real Toaster is sent. */
+function mount() {
+  const view = render(<ToasterCompare />);
+  report(near(), true, 0.2);
+  const frame = view.container.querySelector('iframe')!;
+  const posted: { type: string; id?: string }[] = [];
+  vi.spyOn(frame.contentWindow!, 'postMessage').mockImplementation(((message: { type: string; id?: string }) => {
+    posted.push(message);
+  }) as never);
+  /** The frame reports in. */
+  const ready = () =>
+    act(() => {
+      window.dispatchEvent(new MessageEvent('message', { data: { channel: FRAME_CHANNEL, type: 'ready' }, origin: window.location.origin, source: frame.contentWindow }));
+    });
+  const press = (name: string) => fireEvent.click([...view.container.querySelectorAll('button')].find((button) => button.textContent === name)!);
+  const shown = () => posted.filter((message) => message.type === 'toast-show').map((message) => message.id);
+  const plain = () => view.container.querySelectorAll('.kt-plain-toast').length;
+  return { view, ready, press, shown, plain };
+}
+const wait = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
+
+describe('the Toaster scene on the kit landing', () => {
+  it("takes the press spring from the kit's one shared helper", () => {
+    const { view } = mount();
+    const scene = view.container.querySelector<HTMLElement>('.kt-compare')!;
+    expect(scene.style.getPropertyValue('--press-duration')).toBe(PRESS_STYLE['--press-duration' as keyof typeof PRESS_STYLE]);
+    expect(scene.style.getPropertyValue('--press-ease')).toBe(PRESS_STYLE['--press-ease' as keyof typeof PRESS_STYLE]);
+  });
+
+  it('keeps every press made before the frame is ready and plays them in order once it is', () => {
+    const { ready, press, shown, plain } = mount();
+    press('Send one');
+    press('Update');
+    press('Send one');
+    wait(100);
+    expect(shown()).toEqual([]);
+    expect(plain()).toBe(0);
+    ready();
+    wait(10);
+    expect(shown()).toEqual(['r1-a', 'r2-a', 'r3-a']);
+    expect(plain()).toBe(3);
+  });
+
+  it('plays a press made after the frame is ready at once, as before', () => {
+    const { ready, press, shown } = mount();
+    ready();
+    press('Send one');
+    wait(10);
+    expect(shown()).toEqual(['r1-a']);
+  });
+
+  it('does not start by itself on a first report that shows less of the phones than the scene waits for', () => {
+    const { ready, shown } = mount();
+    ready();
+    report(autoplay(), true, 0.2);
+    wait(2000);
+    expect(shown()).toEqual([]);
+    report(autoplay(), true, 0.6);
+    wait(1000);
+    expect(shown()).toEqual(['r1-a', 'r1-b', 'r1-c']);
+  });
+
+  it('plays its first step once the frame reports in, when the phones came into view first', () => {
+    const { ready, shown } = mount();
+    report(autoplay(), true, 0.8);
+    ready();
+    wait(1000);
+    expect(shown()).toEqual(['r1-a', 'r1-b', 'r1-c']);
+  });
+
+  it('gives way to a press made before it: the first step neither displaces nor joins it', () => {
+    const { ready, press, shown } = mount();
+    press('Send one');
+    report(autoplay(), true, 0.9);
+    ready();
+    wait(1000);
+    expect(shown()).toEqual(['r1-a']);
+  });
+
+  it('does not play its first step after a press made once the frame was ready', () => {
+    const { ready, press, shown } = mount();
+    ready();
+    press('Take back');
+    report(autoplay(), true, 0.9);
+    wait(1000);
+    expect(shown()).toEqual(['r1-a']);
+  });
+});

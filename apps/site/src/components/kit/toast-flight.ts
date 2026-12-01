@@ -1,14 +1,7 @@
 import type { NotificationKind } from '@cloudlet/toast';
 import { pageStill } from '@/lib/reduced-motion';
 import { springEasing } from '@/lib/spring';
-
-/** The kinds' glyphs, as the package draws them (16 px, stroked); loading is its spinner. */
-export const TOAST_GLYPHS: Record<Exclude<NotificationKind, 'loading'>, string> = {
-  success: 'M4.5 8.5 7 11l4.5-5.5',
-  info: 'M8 7.5V11M8 5h.01',
-  warning: 'M8 4.75V8.5M8 11.25h.01',
-  error: 'm5.5 5.5 5 5m0-5-5 5',
-};
+import { TOAST_GLYPHS } from '@/lib/toast-glyphs';
 
 /** A kind's glyph as SVG markup, for a node built outside React. */
 export function glyphMarkup(kind: NotificationKind): string {
