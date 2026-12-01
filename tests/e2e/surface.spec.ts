@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
 import type { SurfaceFixtureApi } from '../../apps/lab/src/surface-fixture.js';
-import { finishAudit, geometry, idle, openRoute, screenshot } from './shell-audit.js';
+import { finishAudit, geometry, idle, openRoute, resetSnapshotPeak, screenshot, snapshotPeak } from './shell-audit.js';
 
 // The measured shell on `?surface` under a narrow viewport without a CSS
 // reset, long text, font/container changes, loading → terminal updates, themes and resource release.
@@ -153,10 +153,11 @@ test('dark theme follows the tokens on the shell path; a dismissed pill leaves t
   await idle(page);
   await expectUnscaledText(page);
   await screenshot(page, info, 'surface-dark-island');
+  await resetSnapshotPeak(page, 'cloudlet-exit');
   await page.evaluate(() => window.surfaceFixture!.dismiss('dark'));
-  await expect(host(page).locator('.cloudlet-exit > *')).toHaveCount(1);
   await expect(shell(page)).toBeHidden();
   await idle(page);
+  expect(await snapshotPeak(page, 'cloudlet-exit')).toBe(1);
   await expect(host(page).locator('.cloudlet-exit > *')).toHaveCount(0);
   expect((await state(page)).ids).toEqual([]);
   const frames = await page.evaluate(() => window.__shellAudit.rafScheduled);

@@ -2,7 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test } from '@playwright/test';
 import type { Page } from '@playwright/test';
-import { finishAudit, geometry, idle, openRoute, snapshotLayers as layers } from './shell-audit.js';
+import { finishAudit, geometry, idle, openRoute, resetSnapshotPeak, snapshotLayers as layers, snapshotPeak } from './shell-audit.js';
 
 // Task 13 (kept in task 18): the shell, morph and slide of the stack → Island model on the production
 // laboratory with `style-src-attr 'none'`: geometry continuity, snapshot bounds, idle frames,
@@ -51,14 +51,15 @@ test('3 notifications → open → navigate → close current → Escape → clo
   if (shoot) await page.screenshot({ path: `artifacts/task18/e2e-${info.project.name}-island.png`, clip: { x: 300, y: 0, width: 680, height: 220 }, caret: 'initial' });
 
   await focusTitle(page);
+  await resetSnapshotPeak(page, 'cloudlet-slide-out');
   await page.keyboard.press('ArrowRight');
   await expect(island(page).getByRole('group', { name: '2 of 3' })).toHaveAttribute('aria-roledescription', 'slide');
   // The shell never moves or changes width while the content slides.
   const sliding = await geometry(shell(page));
   expect(sliding.x).toBe(opened.x);
   expect(sliding.width).toBe(opened.width);
-  await expect(host(page).locator('.cloudlet-slide-out > *')).toHaveCount(1);
   await idle(page);
+  expect(await snapshotPeak(page, 'cloudlet-slide-out')).toBe(1);
   await expect(host(page).locator('.cloudlet-slide-out > *')).toHaveCount(0);
 
   const close = island(page).getByRole('button', { name: 'Close notification' });
@@ -84,13 +85,14 @@ test('3 notifications → open → navigate → close current → Escape → clo
 
   await page.keyboard.press('Enter');
   await expect(island(page).locator('[data-cloudlet-title]')).toBeFocused();
+  await resetSnapshotPeak(page, 'cloudlet-exit');
   for (const _ of [0, 1]) {
     await island(page).getByRole('button', { name: 'Close notification' }).focus();
     await page.keyboard.press('Enter');
   }
   await expect(shell(page)).toBeHidden();
-  await expect(host(page).locator('.cloudlet-exit > *')).toHaveCount(1);
   await idle(page);
+  expect(await snapshotPeak(page, 'cloudlet-exit')).toBe(1);
   await expect(host(page).locator('.cloudlet-exit > *')).toHaveCount(0);
   await expect(page.getByTestId('lab-summary')).toHaveAttribute('data-count', '0');
   // Idle: no frame is scheduled after the exit.
@@ -121,11 +123,30 @@ test('timeScale slows every transition and reduced motion changes the shape at o
   await idle(page);
   await page.getByRole('radio', { name: '0.1', exact: true }).check();
   const before = await geometry(shell(page));
+  // The background's width on every frame of the first 400 ms after the press, by the page's own
+  // clock: a loaded runner's delay in answering the click and the wait must not count as motion time.
+  type Sample = { at: number; width: number };
+  const openSamples = () => page.evaluate(() => (window as unknown as { openSamples: Sample[] }).openSamples);
+  await page.evaluate(() => {
+    const svg = document.querySelector('.cloudlet-host[aria-label="Notifications"] .cloudlet-stack > .cloudlet-shell .cloudlet-bg')!;
+    const samples: Sample[] = [];
+    (window as unknown as { openSamples: Sample[] }).openSamples = samples;
+    let start: number | null = null;
+    document.addEventListener('click', event => { start = event.timeStamp; }, { capture: true, once: true });
+    const sample = () => {
+      if (start !== null) samples.push({ at: performance.now() - start, width: Number(svg.getAttribute('width')) });
+      if (start === null || samples.at(-1)!.at < 400) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
   await pill(page).click();
-  await page.waitForTimeout(400);
+  await expect.poll(async () => (await openSamples()).at(-1)?.at ?? 0).toBeGreaterThanOrEqual(400);
   const slowed = await geometry(shell(page));
+  const samples = await openSamples();
+  const at400 = samples.filter(entry => entry.at <= 400).at(-1);
+  expect(at400, `no frame within 400 ms of the press: ${JSON.stringify(samples)}`).toBeDefined();
   // At 1× the open spring is visually done by ~400 ms; at 0.1× it has barely started.
-  expect(slowed.svgWidth - before.svgWidth).toBeLessThan((slowed.width - before.svgWidth) * 0.5);
+  expect(at400!.width - before.svgWidth).toBeLessThan((slowed.width - before.svgWidth) * 0.5);
   await page.getByRole('radio', { name: '1', exact: true }).check();
   // Lab controls keep the Island open (task 16); a press on the page outside collapses it.
   await page.getByRole('heading', { level: 1 }).click();
