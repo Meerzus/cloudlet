@@ -297,6 +297,45 @@ describe('Island: horizontal swipe navigation', () => {
     expect(motionControl.calls).toContain('slide:-1');
   });
 
+  it('navigates on a 220 px finger flick of 120 ms under a CSS zoom; short of 40 %, the same travel at a fifth of the speed springs back', () => {
+    // The lab's Island: 416 CSS px wide, drawn 416 × zoom viewport px wide.
+    const zoomed = (zoom: number) => {
+      Object.defineProperty(HTMLElement.prototype, 'currentCSSZoom', { configurable: true, get: () => zoom });
+      vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(() => ({
+        width: 416 * zoom, height: 56 * zoom, top: 0, left: 0, right: 416 * zoom, bottom: 56 * zoom, x: 0, y: 0, toJSON() {},
+      }));
+    };
+    /** 8 moves of `total` viewport px over `duration` ms, lifted one step after the last move. */
+    const travel = (total: number, duration: number) => {
+      const start = (time += 1000);
+      const step = duration / 8;
+      pointer('pointerdown', title(), 400, 20, start);
+      for (let index = 1; index <= 8; index += 1) pointer('pointermove', title(), 400 - total * index / 8, 20, start + step * index);
+      pointer('pointerup', title(), 400 - total, 20, start + duration + step);
+    };
+    try {
+      for (const zoom of [0.75, 1, 1.5, 2]) {
+        zoomed(zoom);
+        const { instance, b, c } = three();
+        const view = render(tree(instance));
+        open(instance);
+        motionControl.calls.length = 0;
+        // 220 viewport px is 70 % of the Island at 0.75, 53 % at 1, 35 % at 1.5 and 26 % at 2.
+        if (zoom > 1) {
+          travel(220, 600);
+          expect(instance.getSnapshot().island.current, `slow at zoom ${zoom}`).toBe(c);
+          // Viewport px are divided by the zoom: the content follows the finger on screen.
+          expect(calls('drag').at(-1), `zoom ${zoom}`).toBe(`drag:slide:${Math.round(-220 / zoom)}`);
+        }
+        travel(220, 120);
+        expect(instance.getSnapshot().island.current, `flick at zoom ${zoom}`).toBe(b);
+        view.unmount();
+      }
+    } finally {
+      Reflect.deleteProperty(HTMLElement.prototype, 'currentCSSZoom');
+    }
+  });
+
   it('resists at the edges with a rubber band and no neighbour', () => {
     const { instance, c } = three();
     render(tree(instance));

@@ -144,7 +144,12 @@ for (const { name, query, zoom, legacy } of [
       expect(await current(page)).toBe('slide-3');
       expect(Math.abs((await left(body(page))) - bodyRest)).toBeLessThan(0.5);
 
-      await drag(page, body(page), -220, 0, 8, 15);
+      // Past the threshold: 60 % of the Island's width on screen, which is 60 % of its interface
+      // width under any zoom (the rule commits past 40 %). A fixed 220 px is 147 interface px under
+      // zoom 1.5, 35 % of the Island: short of the distance and, with the runner's ~33 ms between
+      // moves, short of a flick, so whether it navigated depended on timing. The release velocity
+      // under zoom is covered with exact timestamps in tests/react/gestures.test.tsx.
+      await drag(page, body(page), -rest!.width * 0.6, 0, 8, 15);
       await expect.poll(() => current(page)).toBe('slide-2');
       await idle(page);
       await expectFit(page, zoom);

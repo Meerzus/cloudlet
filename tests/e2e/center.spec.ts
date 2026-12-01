@@ -101,7 +101,13 @@ test('the bell counts the page\'s unread notifications; opening the center reads
   await expect(state(page)).toContainText('3 notifications');
   await expect(log(page)).toContainText(/read ws-\d+\n?.*read ws-\d+, ws-\d+/s);
   await expect(unread(page)).toHaveText('Unread: 0');
+  // Escape on a control of the page is the page's: the panel is a non-modal dialog and closes on
+  // Escape only from inside it, from its buttons or from the body (the lab's panels keep it open on a press).
+  await button(page, 'Mark all read').focus();
+  await page.keyboard.press('Escape');
+  await expect(dialog(page)).toBeVisible();
   // Closed, a new one stays unread until the center opens or the page marks it.
+  await dialog(page).getByRole('heading', { level: 2, name: 'Notifications' }).focus();
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();
   await button(page, 'Socket message').click();
@@ -142,7 +148,8 @@ test('after the server: a cleared card stays until the page removes it, a swiped
   const second = card(page, 'New comment');
   await flick(second.getByRole('heading', { level: 3 }));
   await expect(log(page)).toContainText(/dismiss ws-\d+.*dismiss ws-\d+/s);
-  await expect.poll(() => second.evaluate(item => Math.round(item.getBoundingClientRect().left - item.parentElement!.getBoundingClientRect().left)), { timeout: 3000 }).toBe(0);
+  // Back at its place to within half a pixel (a spring settles from either side, so -0.2 counts).
+  await expect.poll(() => second.evaluate(item => Math.abs(item.getBoundingClientRect().left - item.parentElement!.getBoundingClientRect().left)), { timeout: 3000 }).toBeLessThan(0.5);
   await expect(second).toHaveCount(0, { timeout: 3000 });
   await expect(page.getByText('No notifications')).toBeVisible();
 });
