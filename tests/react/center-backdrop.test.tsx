@@ -1,18 +1,28 @@
 import { act, cleanup, render } from '@testing-library/react';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NotificationCenter, createNotificationCenter } from '@cloudlet/toast/center';
-import type { NotificationCenterController } from '@cloudlet/toast/center';
-import type { ReactNode } from 'react';
-import { createCloudlet, type Diagnostic, type ReactCloudletController } from '../../packages/toast/src/index.js';
+import { NotificationCenter } from '@cloudlet/toast/center';
+import type { NotificationCenterProps, NotificationItem } from '@cloudlet/toast/center';
 
-type Center = NotificationCenterController<ReactNode>;
-const controllers: ReactCloudletController[] = [];
-
+/**
+ * The app's side of one panel: its notifications and its open state, which `open()` before the
+ * first render places the panel open with.
+ */
+interface Center { items: NotificationItem[]; initial: boolean; set: ((open: boolean) => void) | null; open(): void; close(): void }
 function setup() {
-  const diagnostics: Diagnostic[] = [];
-  const controller = createCloudlet({ onDiagnostic: (diagnostic) => diagnostics.push(diagnostic) });
-  controllers.push(controller);
-  return { controller, center: createNotificationCenter(controller) as Center, diagnostics };
+  const center: Center = {
+    items: [], initial: false, set: null,
+    open() { if (center.set) center.set(true); else center.initial = true; },
+    close() { center.set?.(false); },
+  };
+  const controller = { show(item: Omit<NotificationItem, 'time'>) { center.items.push({ ...item, time: Date.now() }); } };
+  // The panel reports nothing of its own: a broken value falls back quietly.
+  return { controller, center, diagnostics: [] as unknown[] };
+}
+function Panel({ center, ...props }: Omit<NotificationCenterProps, 'notifications' | 'center'> & { center: Center }) {
+  const [open, setOpen] = useState(center.initial);
+  center.set = setOpen;
+  return <NotificationCenter notifications={center.items} open={open} onOpenChange={setOpen} {...props} />;
 }
 const root = () => document.querySelector<HTMLElement>('[data-cloudlet-center]')!;
 const container = () => root().querySelector<HTMLElement>(':scope > .cloudlet-center-backdrop');
@@ -23,7 +33,7 @@ function rules(): Record<string, string> {
   const result: Record<string, string> = {};
   for (const rule of sheet?.cssRules ?? []) {
     const style = rule as CSSStyleRule;
-    result[style.selectorText.replace(/^#cloudlet-center-\d+\s*/u, '') || ':root'] = style.style.cssText;
+    result[style.selectorText.replace(/^#cloudlet-center-[\w-]+\s*/u, '') || ':root'] = style.style.cssText;
   }
   return result;
 }
@@ -31,7 +41,6 @@ const step = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync
 
 afterEach(() => {
   cleanup();
-  controllers.splice(0).forEach((instance) => instance.dispose());
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
@@ -43,7 +52,7 @@ describe('NotificationCenter backdrop', () => {
   it('draws the backdrop in one container, the first drawn child of the root, the tone last, by default and for blur and tint', () => {
     const { center, diagnostics } = setup();
     act(() => { center.open(); });
-    const { rerender } = render(<NotificationCenter center={center} />);
+    const { rerender } = render(<Panel center={center} />);
     expect(root()).toHaveAttribute('data-backdrop', 'blur');
     const backdrop = container()!;
     expect(backdrop).toHaveAttribute('aria-hidden', 'true');
@@ -54,7 +63,7 @@ describe('NotificationCenter backdrop', () => {
     expect(root().querySelectorAll('.cloudlet-center-tone')).toHaveLength(1);
 
     for (const value of ['blur', 'tint'] as const) {
-      rerender(<NotificationCenter center={center} backdrop={value} />);
+      rerender(<Panel center={center} backdrop={value} />);
       expect(root()).toHaveAttribute('data-backdrop', value);
       expect(container()?.lastElementChild).toHaveClass('cloudlet-center-tone');
     }
@@ -64,7 +73,7 @@ describe('NotificationCenter backdrop', () => {
   it('puts four blur layers under the tone for blur, the strongest last, and says how many in data-backdrop-layers', () => {
     const { center } = setup();
     act(() => { center.open(); });
-    const { rerender } = render(<NotificationCenter center={center} />);
+    const { rerender } = render(<Panel center={center} />);
     expect(root()).toHaveAttribute('data-backdrop-layers', '4');
     // Counted from the edge: the weakest, nearest the column's inner side, comes first.
     expect(blurs().map((layer) => layer.getAttribute('data-cloudlet-layer'))).toEqual(['3', '2', '1', '0']);
@@ -73,14 +82,14 @@ describe('NotificationCenter backdrop', () => {
     for (const layer of blurs()) expect(layer).not.toHaveAttribute('style');
 
     // tint and none have no blur layers and no count; blur brings them back on the fly.
-    rerender(<NotificationCenter center={center} backdrop="tint" />);
+    rerender(<Panel center={center} backdrop="tint" />);
     expect(root()).not.toHaveAttribute('data-backdrop-layers');
     expect(blurs()).toEqual([]);
     expect(container()!.children).toHaveLength(1);
-    rerender(<NotificationCenter center={center} backdrop="none" />);
+    rerender(<Panel center={center} backdrop="none" />);
     expect(root()).not.toHaveAttribute('data-backdrop-layers');
     expect(root().querySelector('.cloudlet-center-blur')).toBeNull();
-    rerender(<NotificationCenter center={center} backdrop="blur" />);
+    rerender(<Panel center={center} backdrop="blur" />);
     expect(root()).toHaveAttribute('data-backdrop-layers', '4');
     expect(blurs()).toHaveLength(4);
   });
@@ -88,20 +97,20 @@ describe('NotificationCenter backdrop', () => {
   it('takes the count of layers from motion.overrides.backdrop.layers, live, and keeps four for anything but an integer from 1 to 8', () => {
     const { center, diagnostics } = setup();
     act(() => { center.open(); });
-    const { rerender } = render(<NotificationCenter center={center} motion={{ overrides: { backdrop: { layers: 1 } } }} />);
+    const { rerender } = render(<Panel center={center} motion={{ overrides: { backdrop: { layers: 1 } } }} />);
     const panel = root();
     expect(panel).toHaveAttribute('data-backdrop-layers', '1');
     expect(blurs().map((layer) => layer.getAttribute('data-cloudlet-layer'))).toEqual(['0']);
-    rerender(<NotificationCenter center={center} motion={{ overrides: { backdrop: { layers: 3, scrollTint: true } } }} />);
+    rerender(<Panel center={center} motion={{ overrides: { backdrop: { layers: 3, scrollTint: true } } }} />);
     expect(root()).toBe(panel);
     expect(panel).toHaveAttribute('data-backdrop-layers', '3');
     expect(blurs().map((layer) => layer.getAttribute('data-cloudlet-layer'))).toEqual(['2', '1', '0']);
     for (const layers of [0, 9, 2.5, Number.NaN, '5']) {
-      rerender(<NotificationCenter center={center} motion={{ overrides: { backdrop: { layers: layers as number } } }} />);
+      rerender(<Panel center={center} motion={{ overrides: { backdrop: { layers: layers as number } } }} />);
       expect(panel).toHaveAttribute('data-backdrop-layers', '4');
       expect(blurs()).toHaveLength(4);
     }
-    rerender(<NotificationCenter center={center} backdrop="tint" motion={{ overrides: { backdrop: { layers: 2 } } }} />);
+    rerender(<Panel center={center} backdrop="tint" motion={{ overrides: { backdrop: { layers: 2 } } }} />);
     expect(panel).not.toHaveAttribute('data-backdrop-layers');
     expect(blurs()).toEqual([]);
     expect(diagnostics).toEqual([]);
@@ -111,36 +120,36 @@ describe('NotificationCenter backdrop', () => {
     const vendor = vi.spyOn(navigator, 'vendor', 'get').mockReturnValue('Apple Computer, Inc.');
     const { center } = setup();
     act(() => { center.open(); });
-    const { rerender } = render(<NotificationCenter center={center} />);
+    const { rerender } = render(<Panel center={center} />);
     expect(root()).toHaveAttribute('data-backdrop-layers', '1');
     expect(blurs()).toHaveLength(1);
     // The engine is not read again on a later render.
     vendor.mockReturnValue('Google Inc.');
-    rerender(<NotificationCenter center={center} side="left" />);
+    rerender(<Panel center={center} side="left" />);
     expect(root()).toHaveAttribute('data-backdrop-layers', '1');
-    rerender(<NotificationCenter center={center} motion={{ overrides: { backdrop: { layers: 5 } } }} />);
+    rerender(<Panel center={center} motion={{ overrides: { backdrop: { layers: 5 } } }} />);
     expect(root()).toHaveAttribute('data-backdrop-layers', '5');
     cleanup();
-    render(<NotificationCenter center={center} />);
+    render(<Panel center={center} />);
     expect(root()).toHaveAttribute('data-backdrop-layers', '4');
   });
 
   it('draws no backdrop at all for none, and switches on the fly without reopening', () => {
     const { center } = setup();
     act(() => { center.open(); });
-    const { rerender } = render(<NotificationCenter center={center} backdrop="none" />);
+    const { rerender } = render(<Panel center={center} backdrop="none" />);
     const panel = root();
     expect(panel).toHaveAttribute('data-backdrop', 'none');
     expect(container()).toBeNull();
     expect(panel.querySelector('.cloudlet-center-tone')).toBeNull();
 
-    rerender(<NotificationCenter center={center} backdrop="tint" />);
+    rerender(<Panel center={center} backdrop="tint" />);
     expect(root()).toBe(panel);
     expect(panel).toHaveAttribute('data-backdrop', 'tint');
     expect(container()?.querySelector('.cloudlet-center-tone')).not.toBeNull();
-    rerender(<NotificationCenter center={center} backdrop="none" />);
+    rerender(<Panel center={center} backdrop="none" />);
     expect(container()).toBeNull();
-    rerender(<NotificationCenter center={center} />);
+    rerender(<Panel center={center} />);
     expect(root()).toBe(panel);
     expect(panel).toHaveAttribute('data-backdrop', 'blur');
     expect(container()).not.toBeNull();
@@ -151,7 +160,7 @@ describe('NotificationCenter backdrop', () => {
     act(() => { center.open(); });
     for (const value of ['frosted', '', null, 3, 'TINT']) {
       cleanup();
-      render(<NotificationCenter center={center} backdrop={value as unknown as 'blur'} />);
+      render(<Panel center={center} backdrop={value as unknown as 'blur'} />);
       expect(root()).toHaveAttribute('data-backdrop', 'blur');
       expect(container()).not.toBeNull();
     }
@@ -172,7 +181,7 @@ describe('NotificationCenter backdrop', () => {
       const observer = new MutationObserver(() => undefined);
       observer.observe(document.body, { childList: true, subtree: true });
       act(() => { center.open(); });
-      render(<NotificationCenter center={center} />);
+      render(<Panel center={center} />);
       // A blur layer drawn and dropped at once would be among the removed nodes.
       const records = observer.takeRecords();
       observer.disconnect();
@@ -191,7 +200,7 @@ describe('NotificationCenter backdrop', () => {
     it('follows the attribute on <body>, an ancestor between <html> and the panel, set and removed while the panel is open', async () => {
       const { center } = setup();
       act(() => { center.open(); });
-      render(<NotificationCenter center={center} />);
+      render(<Panel center={center} />);
       const panel = root();
       expect(panel).toHaveAttribute('data-backdrop', 'blur');
       expect(blurs()).toHaveLength(4);
@@ -222,22 +231,22 @@ describe('NotificationCenter backdrop', () => {
     it('is an "or" with the prop: tint stays tint, none stays none, and blur comes back only when both allow it', async () => {
       const { center } = setup();
       act(() => { center.open(); });
-      const { rerender } = render(<NotificationCenter center={center} backdrop="tint" />);
+      const { rerender } = render(<Panel center={center} backdrop="tint" />);
       expect(root()).toHaveAttribute('data-backdrop', 'tint');
       document.body.setAttribute('data-reduced-transparency', '');
       await settle();
       expect(root()).toHaveAttribute('data-backdrop', 'tint');
-      rerender(<NotificationCenter center={center} backdrop="none" />);
+      rerender(<Panel center={center} backdrop="none" />);
       expect(root()).toHaveAttribute('data-backdrop', 'none');
       expect(container()).toBeNull();
-      rerender(<NotificationCenter center={center} backdrop="blur" motion={{ overrides: { backdrop: { layers: 3 } } }} />);
+      rerender(<Panel center={center} backdrop="blur" motion={{ overrides: { backdrop: { layers: 3 } } }} />);
       expect(root()).toHaveAttribute('data-backdrop', 'tint');
       expect(blurs()).toEqual([]);
       document.body.removeAttribute('data-reduced-transparency');
       await settle();
       expect(root()).toHaveAttribute('data-backdrop', 'blur');
       expect(root()).toHaveAttribute('data-backdrop-layers', '3');
-      rerender(<NotificationCenter center={center} backdrop="tint" />);
+      rerender(<Panel center={center} backdrop="tint" />);
       expect(root()).toHaveAttribute('data-backdrop', 'tint');
     });
   });
@@ -253,7 +262,7 @@ describe('NotificationCenter backdrop', () => {
         if (property === 'opacity') writes.push([this, String(value)]);
         return setProperty.call(this, property, value, priority);
       });
-      render(<NotificationCenter center={center} />);
+      render(<Panel center={center} />);
       act(() => { center.open(); });
       const layers = () => rules()['> .cloudlet-center-backdrop > *'] ?? '';
       const fade = () => Number(/opacity: ([\d.]+)/u.exec(layers())?.[1] ?? 1);
@@ -286,7 +295,7 @@ describe('NotificationCenter backdrop', () => {
 
     it('hides the layers at 0, so a closed or leaving center computes no blur, and fades them as the drawer\'s position', async () => {
       const { center } = setup();
-      render(<NotificationCenter center={center} />);
+      render(<Panel center={center} />);
       act(() => { center.open(); });
       const layers = () => rules()['> .cloudlet-center-backdrop > *'] ?? '';
       const fade = () => Number(/opacity: ([\d.]+)/u.exec(layers())?.[1] ?? 1);
@@ -316,7 +325,7 @@ describe('NotificationCenter backdrop', () => {
 
     it('fades nothing on the root while the drawer moves, also for none', async () => {
       const { center } = setup();
-      render(<NotificationCenter center={center} backdrop="none" />);
+      render(<Panel center={center} backdrop="none" />);
       act(() => { center.open(); });
       await step(48);
       expect(container()).toBeNull();
@@ -349,7 +358,7 @@ describe('NotificationCenter backdrop', () => {
 
     it('fades the blur layers out while the page scrolls under the open center and back 150 ms after, the tone staying', async () => {
       const { center } = setup();
-      render(<NotificationCenter center={center} motion={tinted} />);
+      render(<Panel center={center} motion={tinted} />);
       act(() => { center.open(); });
       await step(1000);
       expect(blurRule()).toBe('');
@@ -379,8 +388,8 @@ describe('NotificationCenter backdrop', () => {
 
     it('ignores the scroll of the center\'s own list', async () => {
       const { controller, center } = setup();
-      act(() => { controller.show({ id: 'a', title: 'First', description: { kind: 'text', text: 'One' } }); });
-      render(<NotificationCenter center={center} motion={tinted} />);
+      act(() => { controller.show({ id: 'a', title: 'First', description: 'One' }); });
+      render(<Panel center={center} motion={tinted} />);
       act(() => { center.open(); });
       await step(1000);
       scroll(root().querySelector('.cloudlet-center-scroll')!);
@@ -394,14 +403,14 @@ describe('NotificationCenter backdrop', () => {
     it('listens only while the center is open with blur layers and the tint on', async () => {
       const seen = listeners();
       const { center } = setup();
-      const { rerender } = render(<NotificationCenter center={center} />);
+      const { rerender } = render(<Panel center={center} />);
       act(() => { center.open(); });
       await step(1000);
       // scrollTint off (the default): no listener at all.
       expect(seen.added).toEqual([]);
-      rerender(<NotificationCenter center={center} backdrop="tint" motion={tinted} />);
+      rerender(<Panel center={center} backdrop="tint" motion={tinted} />);
       expect(seen.added).toEqual([]);
-      rerender(<NotificationCenter center={center} motion={tinted} />);
+      rerender(<Panel center={center} motion={tinted} />);
       expect(seen.added).toHaveLength(1);
       act(() => { center.close(); });
       expect(seen.removed).toEqual(seen.added);
@@ -412,7 +421,7 @@ describe('NotificationCenter backdrop', () => {
 
     it('keeps the blur layers out while the center leaves and shows them when it opens again; turning the tint off shows them', async () => {
       const { center } = setup();
-      const { rerender } = render(<NotificationCenter center={center} motion={tinted} />);
+      const { rerender } = render(<Panel center={center} motion={tinted} />);
       act(() => { center.open(); });
       await step(1000);
       scroll();
@@ -429,14 +438,14 @@ describe('NotificationCenter backdrop', () => {
       scroll();
       await step(140);
       expect(blurFade()).toBe(0);
-      rerender(<NotificationCenter center={center} />);
+      rerender(<Panel center={center} />);
       await step(200);
       expect(blurRule()).toBe('');
     });
 
     it('hides and shows the blur layers at once under reduced motion', async () => {
       const { center } = setup();
-      render(<NotificationCenter center={center} motion={tinted} reducedMotion />);
+      render(<Panel center={center} motion={tinted} reducedMotion />);
       act(() => { center.open(); });
       await step(1000);
       scroll();
@@ -449,7 +458,7 @@ describe('NotificationCenter backdrop', () => {
 
     it('runs no frame at rest, open and scrolled', async () => {
       const { center } = setup();
-      render(<NotificationCenter center={center} motion={tinted} />);
+      render(<Panel center={center} motion={tinted} />);
       act(() => { center.open(); });
       scroll();
       await step(1000);

@@ -2,42 +2,21 @@ import { act, cleanup, fireEvent, render, screen, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
+import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NotificationCenter, createNotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
-import type { NotificationCenterController, NotificationCenterProps } from '@cloudlet/toast/center';
-import type { ReactNode } from 'react';
-import { CloudletProvider, Toaster, createCloudlet, type Diagnostic, type ReactCloudletController, type SemanticEvent } from '../../packages/toast/src/index.js';
-import { createDeferred } from '../support/deferred.js';
+import { NotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
+import type { NotificationCenterProps, NotificationItem } from '@cloudlet/toast/center';
+import { bell, cards, createCenterHarness, panel, rules, titles, type HarnessProps } from '../support/center-harness.js';
 
-type Center = NotificationCenterController<ReactNode>;
-const controllers: ReactCloudletController[] = [];
 const containers: Element[] = [];
-
-function setup(onDiagnostic?: (diagnostic: Diagnostic) => void) {
-  const controller = createCloudlet(onDiagnostic ? { onDiagnostic } : {});
-  controllers.push(controller);
-  const center = createNotificationCenter(controller);
-  const events: SemanticEvent[] = [];
-  controller.onEvent((event) => events.push(event));
-  return { controller, center, events };
-}
-function Bell({ center }: { center: Center }) {
-  const { open, unseen, triggerProps } = useNotificationCenter(center);
-  return <button type="button" {...triggerProps} data-open={open}>Bell {unseen}</button>;
-}
-function App({ center, ...props }: Omit<NotificationCenterProps, 'center'> & { center: Center }) {
-  return <><Bell center={center} /><NotificationCenter center={center} {...props} /></>;
-}
-const bell = () => screen.getByRole('button', { name: /^Bell/u });
-const panel = () => screen.getByRole('dialog', { name: 'Notifications' });
-const cards = () => within(panel()).queryAllByRole('listitem');
-const titles = () => cards().map((card) => within(card).getByRole('heading', { level: 3 }).textContent);
-const text = (value: string) => ({ kind: 'text' as const, text: value });
+const two = (): NotificationItem[] => [
+  { id: 'a', title: 'First', description: 'One', time: Date.now() - 2 },
+  { id: 'b', title: 'Second', description: 'Two', time: Date.now() - 1 },
+];
 
 beforeEach(() => vi.spyOn(document, 'hasFocus').mockReturnValue(true));
 afterEach(() => {
   cleanup();
-  controllers.splice(0).forEach((instance) => instance.dispose());
   containers.splice(0).forEach((element) => element.remove());
   vi.useRealTimers();
   vi.restoreAllMocks();
@@ -46,15 +25,16 @@ afterEach(() => {
 describe('NotificationCenter and useNotificationCenter', () => {
   it('opens and closes with the hook button, which names the panel it controls while it is open', async () => {
     const user = userEvent.setup();
-    const { center, events } = setup();
-    render(<App center={center} />);
+    const changes = vi.fn();
+    const { App, isOpen } = createCenterHarness();
+    render(<App options={{ onOpenChange: changes }} />);
     expect(bell()).toHaveAttribute('aria-expanded', 'false');
     expect(bell()).toHaveAttribute('aria-haspopup', 'dialog');
     expect(bell()).not.toHaveAttribute('aria-controls');
     expect(screen.queryByRole('dialog')).toBeNull();
 
     await user.click(bell());
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
     const dialog = panel();
     expect(bell()).toHaveAttribute('aria-expanded', 'true');
     expect(bell()).toHaveAttribute('aria-controls', dialog.id);
@@ -67,210 +47,219 @@ describe('NotificationCenter and useNotificationCenter', () => {
     expect(dialog.querySelector('.cloudlet-center-scroll')).toHaveAttribute('tabindex', '-1');
 
     await user.click(within(dialog).getByRole('button', { name: 'Close notifications' }));
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     expect(screen.queryByRole('dialog')).toBeNull();
     await user.click(bell());
     await user.click(bell());
     expect(screen.queryByRole('dialog')).toBeNull();
-    // The center's own interface acts as the person; nothing here is an event of the controller.
-    expect(events).toEqual([]);
+    // Each change once: the press on the button is not a press outside too.
+    expect(changes.mock.calls).toEqual([[true], [false], [true], [false]]);
   });
 
-  it('lists the cards newest first, each a heading under the panel with a hidden word for its kind', () => {
-    const { controller, center } = setup();
-    act(() => {
-      controller.show({ id: 'older', title: 'Older', description: text('First') });
-      controller.show({ id: 'newer', title: 'Upload failed', kind: 'error', description: text('No connection') });
-      center.add({ id: 'backend', title: 'From backend', description: text('An hour old'), time: Date.now() - 60 * 60 * 1000 });
-    });
-    render(<App center={center} />);
-    expect(bell()).toHaveTextContent('Bell 3');
-    act(() => { center.open(); });
-    expect(bell()).toHaveTextContent('Bell 0');
+  it('lists the app\'s notifications newest first, each a heading with a hidden word for its kind', () => {
+    const now = Date.now();
+    const { App, open } = createCenterHarness([
+      { id: 'older', title: 'Older', description: 'First', time: now - 1000 },
+      { id: 'backend', title: 'From backend', description: 'An hour old', time: new Date(now - 60 * 60 * 1000) },
+      { id: 'newer', title: 'Upload failed', kind: 'error', description: 'No connection', time: now },
+    ]);
+    render(<App />);
+    open();
     expect(titles()).toEqual(['Upload failed', 'Older', 'From backend']);
     const [first] = cards();
     expect(first).toHaveAttribute('data-kind', 'error');
     expect(first!.querySelector('.cloudlet-live')).toHaveTextContent('Error');
+    expect(first!.querySelector('.cloudlet-icon')).toHaveAttribute('data-kind', 'error');
     expect(within(first!).getByText('No connection')).toBeInTheDocument();
     expect(within(first!).getByRole('heading', { level: 3 })).toHaveClass('cloudlet-title');
     expect(cards()[2]!.querySelector('time')).toHaveTextContent('1h');
+    // A card without a known kind or an icon has none, and says no kind.
+    expect(cards()[1]!.querySelector('.cloudlet-icon')).toBeNull();
+    expect(cards()[1]).toHaveAttribute('data-icon', 'none');
+    expect(cards()[1]!.querySelector('.cloudlet-live')).toBeNull();
+  });
+
+  it('leaves out an item without a string id and the later of two with one id; keeps the array order for equal times', () => {
+    const { App, open } = createCenterHarness([
+      { id: 'x', title: 'X first', time: 5 },
+      { id: 'y', title: 'Y', time: 5 },
+      { id: 'x', title: 'X again', time: 9 },
+      { title: 'No id', time: 9 } as unknown as NotificationItem,
+    ]);
+    render(<App />);
+    open();
+    expect(titles()).toEqual(['X first', 'Y']);
   });
 
   it('opens empty with the header and a muted line', () => {
-    const { center } = setup();
-    render(<App center={center} />);
-    act(() => { center.open(); });
+    const { App, open } = createCenterHarness();
+    render(<App />);
+    open();
     expect(within(panel()).getByText('No notifications')).toHaveClass('cloudlet-center-empty');
     expect(within(panel()).queryByRole('list')).toBeNull();
   });
 
   it('sits at the right edge by default and at the left with side="left", with the theme and direction it is given', () => {
-    const { center } = setup();
-    const { rerender } = render(<App center={center} />);
-    act(() => { center.open(); });
+    const { App, open } = createCenterHarness(two());
+    const { rerender } = render(<App />);
+    open();
     expect(panel()).toHaveAttribute('data-side', 'right');
     expect(panel()).toHaveAttribute('data-theme', 'system');
     expect(panel()).toHaveClass('cloudlet-host', 'cloudlet-center');
-    rerender(<App center={center} side="left" theme="dark" dir="rtl" classNames={{ center: 'app-center', card: 'app-card' }} />);
+    rerender(<App side="left" theme="dark" dir="rtl" classNames={{ center: 'app-center', card: 'app-card' }} />);
     expect(panel()).toHaveAttribute('data-side', 'left');
     expect(panel()).toHaveAttribute('data-theme', 'dark');
     expect(panel()).toHaveAttribute('data-resolved-theme', 'dark');
     expect(panel()).toHaveAttribute('dir', 'rtl');
     expect(panel()).toHaveClass('cloudlet-center', 'app-center');
+    expect(cards()[0]).toHaveClass('cloudlet-card', 'app-card');
     expect(document.querySelectorAll('[style]')).toHaveLength(0);
   });
 
-  it('runs a card action as the person and removes the record on success; a failure stays in the card', async () => {
+  it('calls onAction with the notification and the action; the card stays until the app removes it', async () => {
     const user = userEvent.setup();
-    const { controller, center, events } = setup();
-    const done = vi.fn(() => Promise.resolve());
-    const failing = vi.fn(() => Promise.reject(new Error('offline')));
-    act(() => {
-      controller.show({ id: 'archived', title: 'Archived', action: { kind: 'command', label: 'Undo', run: done } });
-      controller.show({ id: 'sync', title: 'Sync paused', action: { kind: 'command', label: 'Resume', run: failing } });
-    });
-    render(<App center={center} />);
-    act(() => { center.open(); });
-    await user.click(screen.getByRole('button', { name: 'Undo' }));
-    expect(done).toHaveBeenCalledTimes(1);
-    expect(titles()).toEqual(['Sync paused']);
-    expect(events).toContainEqual(expect.objectContaining({ type: 'closed', reason: 'action-success', source: 'user' }));
-
-    await user.click(screen.getByRole('button', { name: 'Resume' }));
-    const resume = screen.getByRole('button', { name: 'Resume' });
-    expect(within(cards()[0]!).getByText('Action failed')).toHaveClass('cloudlet-action-error');
-    expect(resume).toHaveAccessibleDescription('Action failed');
-    expect(titles()).toEqual(['Sync paused']);
-  });
-
-  it('submits a card form: an empty required field shows its message under the field, a filled one sends', async () => {
-    const user = userEvent.setup();
-    const { controller, center } = setup();
-    const run = vi.fn();
-    act(() => {
-      controller.show({ id: 'anna', title: 'Anna asks', description: text('Coming tonight?'),
-        action: { kind: 'form', label: 'Send', fields: [{ name: 'reply', kind: 'text', label: 'Reply', required: true }], run } });
-    });
-    render(<App center={center} />);
-    act(() => { center.open(); });
-    await user.click(screen.getByRole('button', { name: 'Send' }));
-    const field = screen.getByRole('textbox', { name: 'Reply' });
-    expect(field).toHaveAttribute('aria-invalid', 'true');
-    expect(field).toHaveAccessibleDescription('This field is required');
-    expect(field).toHaveFocus();
-    expect(run).not.toHaveBeenCalled();
-
-    await user.type(field, 'Yes');
-    expect(field).not.toHaveAttribute('aria-invalid');
-    await user.click(screen.getByRole('button', { name: 'Send' }));
-    expect(run).toHaveBeenCalledWith(expect.objectContaining({ values: { reply: 'Yes' } }));
+    const { App, open, calls, remove } = createCenterHarness([
+      { id: 'invite', title: 'Anna invites you', time: 1, actions: [{ id: 'accept', label: 'Accept' }, { id: 'decline', label: 'Decline' }] },
+    ]);
+    render(<App />);
+    open();
+    const accept = screen.getByRole('button', { name: 'Accept' });
+    expect(accept).toHaveClass('cloudlet-action', 'cloudlet-primary');
+    expect(screen.getByRole('button', { name: 'Decline' })).not.toHaveClass('cloudlet-primary');
+    await user.click(accept);
+    await user.click(screen.getByRole('button', { name: 'Decline' }));
+    expect(calls.action).toEqual([['invite', 'accept'], ['invite', 'decline']]);
+    expect(titles()).toEqual(['Anna invites you']);
+    remove('invite');
     expect(titles()).toEqual([]);
   });
 
-  it('retries a failed operation and requests cancellation of a running one from its card', async () => {
-    const user = userEvent.setup();
-    const { controller, center } = setup();
-    let attempt = 0;
-    const deferreds = [createDeferred<void>(), createDeferred<void>()];
-    const upload = controller.track(() => deferreds[attempt++]!.promise, {
-      id: 'upload', pending: { title: 'Uploading', description: text('report.pdf') },
-      success: { title: 'Uploaded' }, error: { title: 'Upload failed', description: text('Offline') },
-    });
-    void upload.result.catch(() => undefined);
-    render(<App center={center} />);
-    act(() => { center.open(); });
-    // A running operation draws its ring as a live progressbar and offers cancellation.
-    expect(within(cards()[0]!).getByRole('button', { name: 'Request cancellation' })).toBeInTheDocument();
-    await act(async () => { deferreds[0]!.reject(new Error('offline')); });
-    expect(titles()).toEqual(['Upload failed']);
-    await user.click(screen.getByRole('button', { name: 'Retry' }));
-    expect(attempt).toBe(2);
-    expect(titles()).toEqual(['Uploading']);
-    await user.click(screen.getByRole('button', { name: 'Request cancellation' }));
-    expect(upload.getSnapshot().cancelRequested).toBe(true);
-    expect(within(cards()[0]!).getAllByText('Cancellation requested').length).toBeGreaterThan(0);
+  it('marks unread notifications with a dot and a hidden word, and reports them read once per opening', () => {
+    const now = Date.now();
+    const { App, open, close, calls, add } = createCenterHarness([
+      { id: 'a', title: 'Seen', time: now - 2, read: true },
+      { id: 'b', title: 'Fresh', time: now - 1, read: false },
+    ], true);
+    render(<App />);
+    expect(bell()).toHaveTextContent('Bell 1');
+    expect(calls.read).toEqual([]);
+    open();
+    const fresh = cards()[0]!;
+    expect(fresh).toHaveAttribute('data-read', 'false');
+    expect(fresh.querySelector('.cloudlet-center-unread')).toHaveAttribute('aria-hidden', 'true');
+    expect(within(fresh).getByText('Unread')).toHaveClass('cloudlet-live');
+    expect(cards()[1]).not.toHaveAttribute('data-read');
+    expect(calls.read).toEqual([['b']]);
+    // The app kept it unread: not asked again while open, but an arrival is.
+    add({ id: 'c', title: 'Arrived', read: false });
+    expect(calls.read).toEqual([['b'], ['c']]);
+    close();
+    open();
+    // Asked again at the next opening, newest first.
+    expect(calls.read).toEqual([['b'], ['c'], ['c', 'b']]);
   });
 
-  it('draws a determinate ring at its value at once, as a live progressbar', () => {
-    const { controller, center } = setup();
-    act(() => { controller.show({ id: 'copy', title: 'Copying', kind: 'loading', description: text('42 files'), progress: { kind: 'determinate', value: 0.42 } }); });
-    render(<App center={center} />);
-    act(() => { center.open(); });
-    const ring = within(cards()[0]!).getByRole('progressbar');
-    expect(ring).toHaveAttribute('aria-valuenow', '42');
-    expect(ring.querySelector('.cloudlet-progress-fill')).toHaveAttribute('stroke-dasharray', '42 100');
+  it('marks them read in the app\'s list, so the bell\'s count falls', () => {
+    const { App, open } = createCenterHarness([{ id: 'b', title: 'Fresh', time: 1, read: false }]);
+    render(<App />);
+    expect(bell()).toHaveTextContent('Bell 1');
+    open();
+    expect(bell()).toHaveTextContent('Bell 0');
+    expect(cards()[0]).not.toHaveAttribute('data-read');
   });
 
-  it('clears one card with the button in place of its time, as the person', async () => {
+  it('clears one card with the button in place of its time through onDismiss', async () => {
     const user = userEvent.setup();
-    const { controller, center, events } = setup();
-    act(() => {
-      controller.show({ id: 'a', title: 'First', description: text('One') });
-      controller.show({ id: 'b', title: 'Second', description: text('Two') });
-    });
-    render(<App center={center} />);
-    act(() => { center.open(); });
+    const { App, open, calls } = createCenterHarness(two());
+    render(<App />);
+    open();
     const clear = within(cards()[0]!).getByRole('button', { name: 'Clear notification' });
     expect(clear).toHaveAccessibleDescription('Second');
     expect(within(cards()[0]!).getByText('now').tagName).toBe('TIME');
     await user.click(clear);
+    expect(calls.dismiss).toEqual(['b']);
     expect(titles()).toEqual(['First']);
-    expect(events).toContainEqual(expect.objectContaining({ type: 'closed', handle: controller.getHandle('b') ?? expect.anything(), reason: 'close-button', source: 'user' }));
     // The second click of a double click lands on the card that moved into place and does not clear it.
     fireEvent.click(within(cards()[0]!).getByRole('button', { name: 'Clear notification' }), { detail: 2 });
     expect(titles()).toEqual(['First']);
     await user.click(within(cards()[0]!).getByRole('button', { name: 'Clear notification' }));
     expect(titles()).toEqual([]);
-    expect(events.filter((event) => event.type === 'closed')).toHaveLength(2);
+    expect(calls.dismiss).toEqual(['b', 'a']);
   });
 
-  it('puts a notification that arrives while the center is open at the top of the list, never in the Toaster', () => {
-    const { controller, center } = setup();
-    act(() => { controller.show({ id: 'old', title: 'Old', description: text('Kept') }); });
-    render(<CloudletProvider controller={controller}><Toaster /><App center={center} /></CloudletProvider>);
-    act(() => { center.open(); });
-    act(() => { controller.show({ id: 'new', title: 'New invoice', description: text('Paid') }); });
+  it('asks onClear for one id without onDismiss, and has no clear buttons without either', () => {
+    const onClear = vi.fn();
+    const { App, open } = createCenterHarness(two(), true);
+    const { rerender } = render(<App onDismiss={undefined} onClear={onClear} />);
+    open();
+    fireEvent.click(within(cards()[0]!).getByRole('button', { name: 'Clear notification' }));
+    expect(onClear).toHaveBeenCalledWith(['b']);
+    rerender(<App onDismiss={undefined} onClear={undefined} />);
+    expect(within(panel()).queryByRole('button', { name: /^Clear/u })).toBeNull();
+  });
+
+  it('puts a notification that arrives while the center is open at the top of the list', () => {
+    const { App, open, add } = createCenterHarness([{ id: 'old', title: 'Old', time: Date.now() - 1 }]);
+    render(<App />);
+    open();
+    add({ id: 'new', title: 'New invoice', description: 'Paid' });
     expect(titles()).toEqual(['New invoice', 'Old']);
-    expect(controller.getSnapshot().notifications).toEqual([]);
-    expect(document.querySelector('[data-cloudlet-pill]')).toBeNull();
   });
 
-  it('formats times: now, minutes, hours, days, then a date; a custom formatter wins and a broken one falls back once', () => {
+  it('draws a card through renderNotification from the default parts, keeping its frame', () => {
+    const render$ = vi.fn((item: NotificationItem, parts: Parameters<NonNullable<NotificationCenterProps['renderNotification']>>[1]) =>
+      <div className="app-card">{parts.title}<span>{String((item.data as { from: string }).from)}</span>{parts.time}{parts.actions}
+        <button type="button" onClick={parts.dismiss}>Archive</button><button type="button" onClick={() => parts.action('open')}>Go</button></div>);
+    const { App, open, calls } = createCenterHarness([
+      { id: 'mail', title: 'Mail', description: 'Hi', kind: 'info', time: 1, data: { from: 'Ann' }, actions: [{ id: 'reply', label: 'Reply' }] },
+    ]);
+    render(<App renderNotification={render$} />);
+    open();
+    const card = cards()[0]!;
+    expect(card).toHaveClass('cloudlet-card');
+    expect(card.querySelector('.app-card')).not.toBeNull();
+    expect(within(card).getByRole('heading', { level: 3, name: 'Mail' })).toBeInTheDocument();
+    expect(within(card).getByText('Ann')).toBeInTheDocument();
+    // The description was left out by the app; the parts it placed work.
+    expect(within(card).queryByText('Hi')).toBeNull();
+    const parts = render$.mock.calls[0]![1];
+    expect(parts.titleId).toBe(within(card).getByRole('heading', { level: 3 }).id);
+    expect(parts.icon).not.toBeNull();
+    fireEvent.click(within(card).getByRole('button', { name: 'Reply' }));
+    fireEvent.click(within(card).getByRole('button', { name: 'Go' }));
+    expect(calls.action).toEqual([['mail', 'reply'], ['mail', 'open']]);
+    fireEvent.click(within(card).getByRole('button', { name: 'Archive' }));
+    expect(calls.dismiss).toEqual(['mail']);
+  });
+
+  it('formats times: now, minutes, hours, days, then a date; a custom formatter wins and a broken one falls back', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-30T12:00:00Z'));
-    const diagnostics: Diagnostic[] = [];
-    const { center } = setup((diagnostic) => diagnostics.push(diagnostic));
     const now = Date.now();
-    act(() => {
-      for (const [id, age] of [['m', 2 * 60_000], ['h', 3 * 3_600_000], ['d', 2 * 86_400_000], ['date', 9 * 86_400_000]] as const) {
-        center.add({ id, title: id, description: text(id), time: now - age });
-      }
-    });
+    const { App, open } = createCenterHarness((
+      [['m', 2 * 60_000], ['h', 3 * 3_600_000], ['d', 2 * 86_400_000], ['date', 9 * 86_400_000]] as const
+    ).map(([id, age]) => ({ id, title: id, time: now - age })));
     document.documentElement.lang = 'en-US';
-    const { rerender } = render(<App center={center} />);
-    act(() => { center.open(); });
+    const { rerender } = render(<App />);
+    open();
     const times = () => [...panel().querySelectorAll('time')].map((element) => element.textContent);
     expect(times()).toEqual(['2m', '3h', '2d', 'Nov 21']);
     expect(panel().querySelector('time')).toHaveAttribute('datetime', new Date(now - 2 * 60_000).toISOString());
-    rerender(<App center={center} labels={{ time: (time, at) => `${Math.round((at - time) / 60_000)} min` }} />);
+    rerender(<App labels={{ time: (time, at) => `${Math.round((at - time) / 60_000)} min` }} />);
     expect(times()[0]).toBe('2 min');
     const broken = () => { throw new Error('broken'); };
-    rerender(<App center={center} labels={{ time: broken, kind: () => 'Kind' }} />);
-    rerender(<App center={center} labels={{ time: broken, kind: () => 'Kind' }} />);
+    rerender(<App labels={{ time: broken }} />);
     expect(times()).toEqual(['2m', '3h', '2d', 'Nov 21']);
-    expect(diagnostics).toEqual([expect.objectContaining({ code: 'formatter-error', source: 'NotificationCenter.labels' })]);
     document.documentElement.lang = '';
   });
 
-  it('renders nothing on the server, even open, and hydrates without a mismatch', async () => {
-    const { controller, center } = setup();
-    act(() => { controller.show({ id: 'mail', title: 'Mail', description: text('From Ann') }); });
-    center.open();
-    const html = renderToString(<App center={center} />);
+  it('renders nothing of the panel on the server, even open, and hydrates without a mismatch', async () => {
+    const { App } = createCenterHarness([{ id: 'mail', title: 'Mail', description: 'From Ann', time: 1 }]);
+    const html = renderToString(<App options={{ defaultOpen: true }} />);
     expect(html).not.toContain('role="dialog"');
-    expect(html).not.toContain('cloudlet');
-    expect(html).toContain('aria-expanded="false"');
-    expect(html).not.toContain('aria-controls');
+    expect(html).not.toContain('cloudlet-host');
+    // The button already says the center is open and names the panel the client will draw.
+    expect(html).toMatch(/aria-expanded="true" aria-controls="cloudlet-center-[\w-]+"/u);
 
     const errors = vi.spyOn(console, 'error');
     const container = document.createElement('div');
@@ -278,18 +267,63 @@ describe('NotificationCenter and useNotificationCenter', () => {
     container.innerHTML = html;
     document.body.append(container);
     const recoverable = vi.fn();
-    const root = await act(async () => hydrateRoot(container, <App center={center} />, { onRecoverableError: recoverable }));
+    const root = await act(async () => hydrateRoot(container, <App options={{ defaultOpen: true }} />, { onRecoverableError: recoverable }));
     expect(recoverable).not.toHaveBeenCalled();
     expect(errors).not.toHaveBeenCalled();
     expect(panel()).toBeInTheDocument();
     expect(titles()).toEqual(['Mail']);
-    expect(bell()).toHaveAttribute('aria-expanded', 'true');
+    expect(bell()).toHaveAttribute('aria-controls', panel().id);
     act(() => root.unmount());
   });
+});
 
-  it('refuses a center this package instance did not create', () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    expect(() => render(<NotificationCenter center={{} as Center} />)).toThrow(TypeError);
+describe('controlled open', () => {
+  it('follows the hook\'s open prop and asks onOpenChange; it stays as the app says', async () => {
+    const user = userEvent.setup();
+    const changes = vi.fn();
+    const { App } = createCenterHarness(two());
+    const { rerender } = render(<App options={{ open: false, onOpenChange: changes }} />);
+    await user.click(bell());
+    expect(changes).toHaveBeenCalledWith(true);
+    // The app said no: still closed.
+    expect(screen.queryByRole('dialog')).toBeNull();
+    rerender(<App options={{ open: true, onOpenChange: changes }} />);
+    expect(panel()).toBeInTheDocument();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(changes).toHaveBeenLastCalledWith(false);
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+  });
+
+  it('runs on its own open, defaultOpen and onOpenChange without a center', () => {
+    function Page() {
+      const [open, setOpen] = useState(false);
+      return <>
+        <button type="button" onClick={() => setOpen(true)}>Show</button>
+        <NotificationCenter notifications={two()} open={open} onOpenChange={setOpen} />
+      </>;
+    }
+    render(<Page />);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Show' }));
+    expect(panel()).toBeInTheDocument();
+    fireEvent.click(within(panel()).getByRole('button', { name: 'Close notifications' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    cleanup();
+    render(<NotificationCenter notifications={two()} defaultOpen />);
+    expect(panel()).toBeInTheDocument();
+  });
+
+  it('gives each hook its own state and setOpen, the same function every render', () => {
+    const seen: unknown[] = [];
+    function Probe() {
+      const center = useNotificationCenter();
+      seen.push(center.setOpen);
+      return <button type="button" onClick={() => center.setOpen(!center.open)}>Toggle {String(center.open)}</button>;
+    }
+    render(<Probe />);
+    fireEvent.click(screen.getByRole('button'));
+    expect(screen.getByRole('button')).toHaveTextContent('Toggle true');
+    expect(new Set(seen).size).toBe(1);
   });
 });
 
@@ -298,12 +332,12 @@ describe('NotificationCenter closing, focus and announcements', () => {
 
   it('moves focus to its heading when it opens and back to the hook button when Escape or its close button closes it', async () => {
     const user = userEvent.setup();
-    const { center } = setup();
-    render(<App center={center} />);
+    const { App, isOpen } = createCenterHarness();
+    render(<App />);
     await user.click(bell());
     expect(heading()).toHaveFocus();
     await user.keyboard('{Escape}');
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     expect(bell()).toHaveFocus();
 
     await user.click(bell());
@@ -314,40 +348,23 @@ describe('NotificationCenter closing, focus and announcements', () => {
     expect(bell()).toHaveFocus();
   });
 
-  it('closes on Escape from a form field in a card and keeps the draft in the record', async () => {
-    const user = userEvent.setup();
-    const { controller, center } = setup();
-    act(() => {
-      controller.show({ id: 'anna', title: 'Anna asks', description: text('Coming tonight?'),
-        action: { kind: 'form', label: 'Send', fields: [{ name: 'reply', kind: 'text', label: 'Reply' }], run: vi.fn() } });
-    });
-    render(<App center={center} />);
-    await user.click(bell());
-    await user.type(screen.getByRole('textbox', { name: 'Reply' }), 'Ye');
-    await user.keyboard('{Escape}');
-    expect(center.getSnapshot().open).toBe(false);
-    expect(bell()).toHaveFocus();
-    await user.click(bell());
-    expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('Ye');
-  });
-
   it('closes on Escape from the hook button and from the body, and the page behind does not hear it', () => {
-    const { center } = setup();
+    const { App, open, isOpen } = createCenterHarness();
     const page = vi.fn();
     window.addEventListener('keydown', page);
     try {
-      render(<App center={center} />);
-      act(() => { center.open(); });
+      render(<App />);
+      open();
       act(() => bell().focus());
       fireEvent.keyDown(bell(), { key: 'Escape' });
-      expect(center.getSnapshot().open).toBe(false);
+      expect(isOpen()).toBe(false);
       expect(bell()).toHaveFocus();
 
-      act(() => { center.open(); });
+      open();
       act(() => heading().blur());
       expect(document.activeElement).toBe(document.body);
       fireEvent.keyDown(document.body, { key: 'Escape' });
-      expect(center.getSnapshot().open).toBe(false);
+      expect(isOpen()).toBe(false);
       // Focus was on the body, so it goes to the hook button.
       expect(bell()).toHaveFocus();
       expect(page).not.toHaveBeenCalled();
@@ -357,87 +374,76 @@ describe('NotificationCenter closing, focus and announcements', () => {
   });
 
   it('leaves Escape alone in a field of the page, during an IME composition and while closed', () => {
-    const { center } = setup();
+    const { App, open, close, isOpen } = createCenterHarness();
     const page = vi.fn();
-    render(<><App center={center} /><input aria-label="Search" onKeyDown={(event) => page(event.key)} /></>);
-    act(() => { center.open(); });
+    render(<App><input aria-label="Search" onKeyDown={(event) => page(event.key)} /></App>);
+    open();
     fireEvent.keyDown(heading(), { key: 'Escape', isComposing: true });
     fireEvent.keyDown(heading(), { key: 'Escape', keyCode: 229 });
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
     const search = screen.getByRole('textbox', { name: 'Search' });
     act(() => search.focus());
     fireEvent.keyDown(search, { key: 'Escape' });
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
     expect(page).toHaveBeenCalledWith('Escape');
     // Closed by the app while focus is in the page: focus stays where the person put it.
-    act(() => { center.close(); });
+    close();
     expect(search).toHaveFocus();
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
   });
 
   it('closes on a primary press outside the panel and the hook button, and the click still reaches the page', async () => {
     const user = userEvent.setup();
-    const { controller, center } = setup();
-    act(() => { controller.show({ id: 'a', title: 'First', description: text('One') }); });
+    const { App, isOpen } = createCenterHarness([{ id: 'a', title: 'First', description: 'One', time: 1 }]);
     const clicked = vi.fn();
-    render(<><App center={center} /><button type="button" onClick={clicked}>Page action</button><p>Page text</p></>);
+    render(<App><button type="button" onClick={clicked}>Page action</button><p>Page text</p></App>);
     await user.click(bell());
     // Presses inside the panel, the gaps of the column included, keep it open.
     await user.click(heading());
     await user.click(cards()[0]!);
     await user.click(panel().querySelector('.cloudlet-center-column')!);
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
     // A secondary press outside does not close it.
     await user.pointer({ keys: '[MouseRight]', target: screen.getByText('Page text') });
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
 
     await user.click(screen.getByRole('button', { name: 'Page action' }));
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     expect(clicked).toHaveBeenCalledTimes(1);
   });
 
-  it('toggles from the hook button exactly once per click: the press on the button is not a press outside', async () => {
-    const user = userEvent.setup();
-    const { center } = setup();
-    const changes = vi.fn();
-    center.subscribe(changes);
-    render(<App center={center} />);
-    await user.click(bell());
-    expect(center.getSnapshot().open).toBe(true);
-    await user.click(bell());
-    expect(center.getSnapshot().open).toBe(false);
-    expect(screen.queryByRole('dialog')).toBeNull();
-    expect(changes).toHaveBeenCalledTimes(2);
-  });
-
   it('without a hook button gives focus back to what had it before the panel opened, if a person can reach it', () => {
-    const { center } = setup();
-    const { rerender } = render(<><button type="button">Before</button><NotificationCenter center={center} /></>);
+    const control: { set?: (open: boolean) => void } = {};
+    function Page({ hidden = false }: { hidden?: boolean }) {
+      const [open, setOpen] = useState(false);
+      control.set = setOpen;
+      return <><button type="button" hidden={hidden}>Before</button><NotificationCenter notifications={[]} open={open} onOpenChange={setOpen} /></>;
+    }
+    const { rerender } = render(<Page />);
     const before = screen.getByRole('button', { name: 'Before' });
     act(() => before.focus());
-    act(() => { center.open(); });
+    act(() => control.set!(true));
     expect(heading()).toHaveFocus();
     fireEvent.keyDown(heading(), { key: 'Escape' });
     expect(before).toHaveFocus();
 
-    act(() => { center.open(); });
-    rerender(<><button type="button" hidden>Before</button><NotificationCenter center={center} /></>);
-    act(() => { center.open(); });
+    rerender(<Page hidden />);
+    act(() => control.set!(true));
     fireEvent.keyDown(heading(), { key: 'Escape' });
     expect(before).not.toHaveFocus();
   });
 
-  it('hands focus from a cleared card to the card that followed it, and to the heading after the last one', async () => {
+  it('hands focus from a removed card to the card that followed it, and to the heading after the last one', async () => {
     const user = userEvent.setup();
-    const { controller, center } = setup();
-    act(() => {
-      controller.show({ id: 'a', title: 'First', description: text('One') });
-      controller.show({ id: 'b', title: 'Second', description: text('Two') });
-      controller.show({ id: 'c', title: 'Third', description: text('Three') });
-    });
-    render(<App center={center} />);
-    act(() => { center.open(); });
+    const now = Date.now();
+    const { App, open, add } = createCenterHarness([
+      { id: 'a', title: 'First', time: now - 3 },
+      { id: 'b', title: 'Second', time: now - 2 },
+      { id: 'c', title: 'Third', time: now - 1 },
+    ]);
+    render(<App />);
+    open();
     const clearOf = (index: number) => within(cards()[index]!).getByRole('button', { name: 'Clear notification' });
     act(() => clearOf(1).focus());
     await user.keyboard('{Enter}');
@@ -449,18 +455,17 @@ describe('NotificationCenter closing, focus and announcements', () => {
     expect(heading()).toHaveFocus();
     // An arrival above leaves focus where it is.
     act(() => clearOf(0).focus());
-    act(() => { controller.show({ id: 'd', title: 'Fourth', description: text('Four') }); });
+    add({ id: 'd', title: 'Fourth' });
     expect(clearOf(1)).toHaveFocus();
   });
 
   it('speaks a notification that arrives while it is open, politely and after the card is shown; a closed center is silent', async () => {
     vi.useFakeTimers();
-    const { controller, center } = setup();
-    act(() => { controller.show({ id: 'old', title: 'Old', description: text('Kept') }); });
-    render(<App center={center} />);
+    const { App, open, close, add } = createCenterHarness([{ id: 'old', title: 'Old', description: 'Kept', time: 1 }]);
+    render(<App />);
     const region = () => document.querySelector('[data-cloudlet-center-announcer]');
     expect(region()).toBeNull();
-    act(() => { center.open(); });
+    open();
     expect(region()).toHaveAttribute('aria-live', 'polite');
     expect(region()).toHaveAttribute('aria-atomic', 'true');
     // Inserted with the panel and again on the next frame, as the Toaster's regions.
@@ -469,21 +474,19 @@ describe('NotificationCenter closing, focus and announcements', () => {
     // What was listed when it opened is not spoken.
     expect(region()).toHaveTextContent('');
 
-    act(() => { controller.show({ id: 'new', title: 'New invoice', description: text('Paid') }); });
+    add({ id: 'new', title: 'New invoice', description: 'Paid' });
     expect(region()).toHaveTextContent('');
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     expect(region()).toHaveTextContent('New invoice. Paid');
 
-    act(() => {
-      center.add({ id: 'quiet', title: 'Quiet', announcementPriority: 'off' });
-      controller.show({ id: 'next', title: 'Second invoice', center: true });
-    });
+    add({ id: 'next', title: 'Second invoice' }, { id: 'third', title: <em>Third invoice</em> });
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    expect(region()!.textContent).toBe('Second invoice');
+    // Together, in the list's order: the newest first.
+    expect(region()!.textContent).toBe('Third invoice. Second invoice');
 
-    act(() => { center.close(); });
+    close();
     expect(region()).toBeNull();
-    act(() => { controller.show({ id: 'later', title: 'Later', center: true }); });
+    add({ id: 'later', title: 'Later' });
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     expect(document.querySelector('[aria-live]')).toBeNull();
     // The closing drawer leaves the document once its spring has settled.
@@ -495,16 +498,6 @@ describe('NotificationCenter closing, focus and announcements', () => {
 
 describe('NotificationCenter motion', () => {
   const root = () => document.querySelector<HTMLElement>('[data-cloudlet-center]');
-  /** The panel's own CSSOM rules as `selector → declarations`, scope stripped. */
-  function rules(): Record<string, string> {
-    const sheet = document.querySelector<HTMLStyleElement>('style[data-cloudlet-center-motion]')?.sheet;
-    const result: Record<string, string> = {};
-    for (const rule of sheet?.cssRules ?? []) {
-      const style = rule as CSSStyleRule;
-      result[style.selectorText.replace(/^#cloudlet-center-\d+\s*/u, '') || ':root'] = style.style.cssText;
-    }
-    return result;
-  }
   const lead = () => rules()['[data-cloudlet-lag="0"]'] ?? '';
   const offset = () => Number(/translate: (-?[\d.]+)px/u.exec(lead())?.[1] ?? 0);
   const step = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
@@ -534,13 +527,9 @@ describe('NotificationCenter motion', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }); });
 
   it('slides the drawer in from its edge on the position spring, the cards trailing, and writes only CSSOM rules', async () => {
-    const { controller, center } = setup();
-    act(() => {
-      controller.show({ id: 'a', title: 'First', description: text('One') });
-      controller.show({ id: 'b', title: 'Second', description: text('Two') });
-    });
-    render(<App center={center} nonce="abc" />);
-    act(() => { center.open(); });
+    const { App, open } = createCenterHarness(two());
+    render(<App nonce="abc" />);
+    open();
     expect(document.querySelector('style[data-cloudlet-center-motion]')).toHaveAttribute('nonce', 'abc');
     // Closed on the first frame: 352 px of column (the stubbed box) plus the travel, at the right.
     expect(offset()).toBe(408);
@@ -558,13 +547,12 @@ describe('NotificationCenter motion', () => {
   });
 
   it('turns back without a jerk when the button is pressed again mid-way, and leaves the document only once closed', async () => {
-    const { controller, center } = setup();
-    act(() => { controller.show({ id: 'a', title: 'First', description: text('One') }); });
-    render(<App center={center} />);
-    act(() => { center.open(); });
+    const { App, open, isOpen } = createCenterHarness([{ id: 'a', title: 'First', time: 1 }]);
+    render(<App />);
+    open();
     await step(1000);
     fireEvent.click(bell());
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     // Closing: still in the document, inert and hidden from assistive technology, listening to nothing.
     expect(root()).toHaveAttribute('inert');
     expect(root()).toHaveAttribute('aria-hidden', 'true');
@@ -573,9 +561,9 @@ describe('NotificationCenter motion', () => {
     const midway = offset();
     expect(midway).toBeGreaterThan(0);
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     fireEvent.click(bell());
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
     expect(root()).not.toHaveAttribute('inert');
     // From where it is: the turn samples the same curve, no jump back to open or to closed.
     const path = [midway, offset()];
@@ -596,23 +584,21 @@ describe('NotificationCenter motion', () => {
   });
 
   it('places a center already open at the first client render without motion', () => {
-    const { center } = setup();
-    act(() => { center.open(); });
-    render(<App center={center} />);
+    const { App } = createCenterHarness(two());
+    render(<App options={{ defaultOpen: true }} />);
+    expect(panel()).toBeInTheDocument();
     expect(lead()).toBe('');
     expect(rules()['> .cloudlet-center-backdrop > *'] ?? '').toBe('');
+    // Placed, not opened by the person: focus stays where it was.
+    expect(document.activeElement).toBe(document.body);
   });
 
-  it('grows an arriving card in at the top and lets a cleared one leave as an inert copy while the others move up', async () => {
-    const { controller, center } = setup();
-    act(() => {
-      controller.show({ id: 'a', title: 'First', description: text('One') });
-      controller.show({ id: 'b', title: 'Second', description: text('Two') });
-    });
-    render(<App center={center} />);
-    act(() => { center.open(); });
+  it('animates the difference between two arrays: an arrival grows in at the top, a removal leaves as an inert copy while the others move up', async () => {
+    const { App, open, add, set, items } = createCenterHarness(two());
+    render(<App />);
+    open();
     await step(1000);
-    act(() => { controller.show({ id: 'c', title: 'Third', description: text('Three') }); });
+    add({ id: 'c', title: 'Third', description: 'Three' });
     const key = cards()[0]!.getAttribute('data-cloudlet-motion-key');
     const arriving = rules()[`[data-cloudlet-motion-key="${key}"]`];
     expect(arriving).toContain('scale(0.25)');
@@ -620,7 +606,8 @@ describe('NotificationCenter motion', () => {
     await step(1000);
     expect(rules()[`[data-cloudlet-motion-key="${key}"]`]).toBe('');
 
-    fireEvent.click(within(cards()[1]!).getByRole('button', { name: 'Clear notification' }));
+    // The app sends a new array without "Second" (a server's answer, say): it leaves, "First" moves up.
+    set(items().filter((item) => item.id !== 'b'));
     expect(titles()).toEqual(['Third', 'First']);
     const exits = root()!.querySelector('.cloudlet-center-exits')!;
     expect(exits).toHaveAttribute('aria-hidden', 'true');
@@ -630,6 +617,11 @@ describe('NotificationCenter motion', () => {
     expect(copy.querySelectorAll('[id], [role], [tabindex], [aria-describedby], [aria-label]')).toHaveLength(0);
     await step(1000);
     expect(exits.children).toHaveLength(0);
+
+    // A new array with the same ids in new objects changes nothing that moves.
+    set(items().map((item) => ({ ...item })));
+    expect(exits.children).toHaveLength(0);
+    expect(Object.values(rules()).filter((rule) => /scale\(0\.25\)/u.test(rule))).toEqual([]);
   });
 
   it.each([
@@ -640,13 +632,9 @@ describe('NotificationCenter motion', () => {
     const props = arrange();
     try {
       const writes = spatialWrites();
-      const { controller, center } = setup();
-      act(() => {
-        controller.show({ id: 'a', title: 'First', description: text('One') });
-        controller.show({ id: 'b', title: 'Second', description: text('Two') });
-      });
-      render(<App center={center} {...props} />);
-      act(() => { center.open(); });
+      const { App, open, add } = createCenterHarness(two());
+      render(<App {...props} />);
+      open();
       expect(root()).toHaveAttribute('data-reduced-motion', 'true');
       // The column fades, never the root (whose opacity would cut a blur behind it off from the page).
       expect(rules()['> .cloudlet-center-column']).toContain('opacity: 0');
@@ -654,7 +642,7 @@ describe('NotificationCenter motion', () => {
       expect(titles()).toEqual(['Second', 'First']);
       await step(100);
       expect(rules()['> .cloudlet-center-column']).not.toContain('opacity');
-      act(() => { controller.show({ id: 'c', title: 'Third', description: text('Three') }); });
+      add({ id: 'c', title: 'Third', description: 'Three' });
       await step(100);
       fireEvent.click(within(cards()[1]!).getByRole('button', { name: 'Clear notification' }));
       await step(100);
@@ -679,10 +667,9 @@ describe('NotificationCenter motion', () => {
       if (property === 'opacity') opacities.push([this, String(value)]);
       return setProperty.call(this, property, value, priority);
     });
-    const { controller, center } = setup();
-    act(() => { controller.show({ id: 'a', title: 'First', description: text('One') }); });
-    render(<App center={center} reducedMotion />);
-    act(() => { center.open(); });
+    const { App, open, close } = createCenterHarness([{ id: 'a', title: 'First', time: 1 }]);
+    render(<App reducedMotion />);
+    open();
     const column = () => rules()['> .cloudlet-center-column'] ?? '';
     const layers = () => rules()['> .cloudlet-center-backdrop > *'] ?? '';
     const value = (rule: string) => Number(/opacity: ([\d.]+)/u.exec(rule)?.[1] ?? 1);
@@ -697,7 +684,7 @@ describe('NotificationCenter motion', () => {
     await step(100);
     expect(column()).toBe('');
     expect(layers()).toBe('');
-    act(() => { center.close(); });
+    close();
     await step(32);
     expect(value(column())).toBeGreaterThan(0);
     expect(value(column())).toBeLessThan(1);
@@ -712,10 +699,9 @@ describe('NotificationCenter motion', () => {
   it('turns calm on the fly when the system preference changes', async () => {
     const system = stubReducedMotion(false);
     try {
-      const { controller, center } = setup();
-      act(() => { controller.show({ id: 'a', title: 'First', description: text('One') }); });
-      render(<App center={center} />);
-      act(() => { center.open(); });
+      const { App, open } = createCenterHarness([{ id: 'a', title: 'First', time: 1 }]);
+      render(<App />);
+      open();
       await step(48);
       expect(offset()).toBeGreaterThan(0);
       expect(root()).toHaveAttribute('data-reduced-motion', 'false');
@@ -732,15 +718,6 @@ let stubbed: { restore(): void } | undefined;
 describe('NotificationCenter gestures', () => {
   const root = () => document.querySelector<HTMLElement>('[data-cloudlet-center]');
   const heading = () => root()!.querySelector<HTMLElement>('.cloudlet-center-heading')!;
-  function rules(): Record<string, string> {
-    const sheet = document.querySelector<HTMLStyleElement>('style[data-cloudlet-center-motion]')?.sheet;
-    const result: Record<string, string> = {};
-    for (const rule of sheet?.cssRules ?? []) {
-      const style = rule as CSSStyleRule;
-      result[style.selectorText.replace(/^#cloudlet-center-\d+\s*/u, '') || ':root'] = style.style.cssText;
-    }
-    return result;
-  }
   /** The drawer's lead card offset (px, signed: + towards the right). */
   const offset = () => Number(/translate: (-?[\d.]+)px/u.exec(rules()['[data-cloudlet-lag="0"]'] ?? '')?.[1] ?? 0);
   const keyOf = (card: Element) => card.getAttribute('data-cloudlet-motion-key')!;
@@ -765,15 +742,11 @@ describe('NotificationCenter gestures', () => {
     return event;
   }
   const captures = new Set<number>();
-  function opened(props: Omit<NotificationCenterProps, 'center'> = {}) {
-    const { controller, center, events } = setup();
-    act(() => {
-      controller.show({ id: 'a', title: 'First', description: text('One') });
-      controller.show({ id: 'b', title: 'Second', description: text('Two') });
-    });
-    render(<App center={center} {...props} />);
-    act(() => { center.open(); });
-    return { controller, center, events };
+  function opened(props: HarnessProps = {}, keep = false) {
+    const harness = createCenterHarness(two(), keep);
+    render(<harness.App {...props} />);
+    harness.open();
+    return harness;
   }
 
   beforeEach(() => {
@@ -792,7 +765,7 @@ describe('NotificationCenter gestures', () => {
   });
 
   it('drags the drawer towards its edge with two fingers: short of the threshold it springs back, past it it closes', async () => {
-    const { center } = opened();
+    const { isOpen } = opened();
     await step(1000);
     // Slow travel (3 px per frame): the first 8 px decide the axis, then the drawer follows the fingers.
     const slow = stream(heading(), -3, 12);
@@ -810,30 +783,30 @@ describe('NotificationCenter gestures', () => {
     await step(1000);
     expect(offset()).toBe(0);
     expect(layers()).toBe('');
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
 
-    // Past 30 % of the column (352 px) the drawer closes as the person, while the fingers still move.
-    stream(heading(), -3, 35);
-    expect(center.getSnapshot().open).toBe(true);
+    // Past 40 % of the column (352 px, so 141 px) the drawer closes, while the fingers still move.
+    stream(heading(), -3, 46);
+    expect(isOpen()).toBe(true);
     wheel(heading(), -3);
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     expect(root()).toHaveAttribute('inert');
     // The momentum that follows is swallowed, now over the page under the inert panel too, and opens nothing.
     expect([wheel(heading(), -3), wheel(document.body, -2), wheel(document.body, -1)].every((event) => event.defaultPrevented)).toBe(true);
     await step(48);
-    expect(offset()).toBeGreaterThan(108);
+    expect(offset()).toBeGreaterThan(141);
     await step(1000);
     expect(root()).toBeNull();
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     // Once that stream is over, the page's own wheel events are its own again.
     expect(wheel(document.body, -30).defaultPrevented).toBe(false);
   });
 
   it('springs back from a short swipe whose events came in a burst without flying past where a swipe would close', async () => {
-    const { center } = opened();
+    const { isOpen } = opened();
     await step(1000);
     // Four events a hundredth of a millisecond apart (a stream delivered at once, as after a stall
-    // or over a remote connection): 20 px, short of the 24 px a flick needs, at a speed no finger has.
+    // or over a remote connection): 20 px at a speed no finger has, short of the 60 px a flick needs.
     for (let index = 0; index < 4; index++) wheel(heading(), -5, 0, 0.01);
     expect(offset()).toBe(20);
     const card = cards()[0]!;
@@ -843,10 +816,10 @@ describe('NotificationCenter gestures', () => {
       await step(16);
       furthest = Math.max(furthest, offset());
     }
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
     expect(offset()).toBe(0);
-    // The return keeps well short of the 30 % threshold (122 px of the 408 px way).
-    expect(furthest).toBeLessThan(122);
+    // The return keeps well short of the 40 % threshold (141 px).
+    expect(furthest).toBeLessThan(141);
 
     // A card's short burst away from the edge springs back the same way.
     for (let index = 0; index < 4; index++) wheel(within(card).getByText('Two'), 5, 0, 0.01);
@@ -858,11 +831,11 @@ describe('NotificationCenter gestures', () => {
     }
     expect(titles()).toEqual(['Second', 'First']);
     expect(cardX(key)).toBe(0);
-    expect(farthest).toBeLessThan(0.3 * 392);
+    expect(farthest).toBeLessThan(0.4 * 352);
   });
 
-  it('clears a card swiped away from the edge: it follows and fades, then flies on while the others move up', async () => {
-    const { center, events } = opened();
+  it('asks the app to dismiss a card swiped away from the edge: it follows and fades, then flies on once the app removes it', async () => {
+    const { isOpen, calls } = opened();
     await step(1000);
     const [second, first] = cards();
     const key = keyOf(second!);
@@ -875,17 +848,18 @@ describe('NotificationCenter gestures', () => {
     await step(1000);
     expect(cardRule(key)).toBe('');
     expect(titles()).toEqual(['Second', 'First']);
+    expect(calls.dismiss).toEqual([]);
 
-    // Past 30 % of the card's width it is cleared as the person, with reason swipe.
-    stream(body, 3, 36);
+    // Past 40 % of the card's width (141 px) the app is asked to dismiss it.
+    stream(body, 3, 47);
+    expect(calls.dismiss).toEqual(['b']);
     expect(titles()).toEqual(['First']);
-    expect(events).toContainEqual(expect.objectContaining({ type: 'closed', reason: 'swipe', source: 'user' }));
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
     const copy = root()!.querySelector('.cloudlet-center-exits')!.firstElementChild!;
     expect(copy).toHaveTextContent('Second');
     const copyKey = keyOf(copy);
     const release = cardX(copyKey);
-    expect(release).toBe(-108);
+    expect(release).toBe(-141);
     expect(cardX(keyOf(first!))).toBe(0);
     await step(48);
     // The copy keeps flying away from the edge from where it was let go.
@@ -898,8 +872,27 @@ describe('NotificationCenter gestures', () => {
     expect(root()!.querySelector('.cloudlet-center-exits')!.children).toHaveLength(0);
   });
 
+  it('springs a swiped card back when the app keeps it, and swipes no card without a dismiss callback', async () => {
+    const { calls } = opened({}, true);
+    await step(1000);
+    const key = keyOf(cards()[0]!);
+    stream(within(cards()[0]!).getByText('Two'), 3, 47);
+    expect(calls.dismiss).toEqual(['b']);
+    await step(1000);
+    expect(titles()).toEqual(['Second', 'First']);
+    expect(cardX(key)).toBe(0);
+    expect(root()!.querySelector('.cloudlet-center-exits')!.children).toHaveLength(0);
+    cleanup();
+
+    opened({ onDismiss: undefined, onClear: undefined });
+    await step(1000);
+    const still = keyOf(cards()[0]!);
+    stream(within(cards()[0]!).getByText('Two'), 3, 20);
+    expect(cardX(still)).toBe(0);
+  });
+
   it('moves nothing away from the edge outside a card, yet keeps sideways streams from the browser; vertical scrolling stays native', async () => {
-    const { center } = opened();
+    const { isOpen } = opened();
     await step(1000);
     expect(stream(heading(), 3, 12).every((event) => event.defaultPrevented)).toBe(true);
     expect(offset()).toBe(0);
@@ -912,11 +905,11 @@ describe('NotificationCenter gestures', () => {
     await step(200);
     // The page outside the panel is not the center's.
     expect([wheel(document.body, -40), wheel(document.body, -40)].map((event) => event.defaultPrevented)).toEqual([false, false]);
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
   });
 
   it('follows a finger: the drawer towards the edge, a card away from it; buttons start nothing and the click after a drag is suppressed', async () => {
-    const { center, events } = opened();
+    const { isOpen, calls } = opened();
     await step(1000);
     pointer('pointerdown', heading(), 100);
     expect(pointer('pointermove', heading(), 106).defaultPrevented).toBe(false);
@@ -930,7 +923,7 @@ describe('NotificationCenter gestures', () => {
     expect(click.defaultPrevented).toBe(true);
     await step(1000);
     expect(offset()).toBe(0);
-    expect(center.getSnapshot().open).toBe(true);
+    expect(isOpen()).toBe(true);
 
     // The clear button (any control) starts no swipe.
     const clear = within(cards()[0]!).getByRole('button', { name: 'Clear notification' });
@@ -940,70 +933,70 @@ describe('NotificationCenter gestures', () => {
     expect(cards().map((card) => cardX(keyOf(card)))).toEqual([0, 0]);
     expect(titles()).toEqual(['Second', 'First']);
 
-    // A card dragged away from the edge past the threshold is cleared.
+    // A card dragged slowly away from the edge past 40 % of its width is dismissed.
     const body = within(cards()[0]!).getByText('Two');
     pointer('pointerdown', body, 300);
     pointer('pointermove', body, 280, stamp += 200);
-    pointer('pointermove', body, 180, stamp += 200);
-    expect(cardX(keyOf(cards()[0]!))).toBe(-120);
-    pointer('pointerup', body, 180, stamp += 200);
+    pointer('pointermove', body, 150, stamp += 200);
+    expect(cardX(keyOf(cards()[0]!))).toBe(-150);
+    pointer('pointerup', body, 150, stamp += 200);
+    expect(calls.dismiss).toEqual(['b']);
     expect(titles()).toEqual(['First']);
-    expect(events).toContainEqual(expect.objectContaining({ type: 'closed', reason: 'swipe', source: 'user' }));
 
     // A flick towards the edge closes the drawer, which goes on with the finger's speed.
     pointer('pointerdown', heading(), 100);
     pointer('pointermove', heading(), 130);
     pointer('pointermove', heading(), 180);
     pointer('pointerup', heading(), 180);
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     await step(16);
     expect(offset()).toBeGreaterThan(80);
   });
 
   it('lets go of nothing when the center closes under a finger', async () => {
-    const { center } = opened();
+    const { isOpen } = opened();
     await step(1000);
     pointer('pointerdown', heading(), 100);
     pointer('pointermove', heading(), 140, stamp += 300);
     expect(offset()).toBe(40);
     fireEvent.keyDown(document.body, { key: 'Escape' });
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     expect(captures.size).toBe(0);
     pointer('pointermove', heading(), 100, stamp += 300);
     pointer('pointerup', heading(), 100, stamp += 300);
     await step(1000);
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
     expect(root()).toBeNull();
   });
 
   it('counts directions from the physical edge: side="left" in RTL closes leftwards and clears rightwards', async () => {
-    const { center, events } = opened({ side: 'left', dir: 'rtl' });
+    const { isOpen, calls } = opened({ side: 'left', dir: 'rtl' });
     await step(1000);
-    // Away from the left edge (fingers moving right) on a card: the card follows and is cleared.
+    // Away from the left edge (fingers moving right) on a card: the card follows and is dismissed.
     const body = within(cards()[0]!).getByText('Two');
     const key = keyOf(cards()[0]!);
     stream(body, -3, 12);
     expect(cardX(key)).toBe(36);
-    stream(body, -3, 24);
+    stream(body, -3, 35);
+    expect(calls.dismiss).toEqual(['b']);
     expect(titles()).toEqual(['First']);
-    expect(events).toContainEqual(expect.objectContaining({ type: 'closed', reason: 'swipe', source: 'user' }));
     await step(1000);
     // Towards the left edge (fingers moving left) anywhere: the drawer follows and closes.
     stream(heading(), 3, 12);
     expect(offset()).toBe(-36);
-    expect(center.getSnapshot().open).toBe(true);
-    stream(heading(), 3, 24);
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(true);
+    stream(heading(), 3, 35);
+    expect(isOpen()).toBe(false);
   });
 
   it('turns the swipes off under reduced motion; the buttons stay', async () => {
-    const { center } = opened({ reducedMotion: true });
+    const { isOpen } = opened({ reducedMotion: true });
     await step(200);
-    expect(stream(heading(), -3, 40).every((event) => event.defaultPrevented)).toBe(true);
-    expect(center.getSnapshot().open).toBe(true);
+    expect(stream(heading(), -3, 60).every((event) => event.defaultPrevented)).toBe(true);
+    expect(isOpen()).toBe(true);
     await step(200);
     const body = within(cards()[0]!).getByText('Two');
-    stream(body, 3, 40);
+    stream(body, 3, 60);
     pointer('pointerdown', body, 300);
     pointer('pointermove', body, 100);
     pointer('pointerup', body, 100);
@@ -1012,6 +1005,6 @@ describe('NotificationCenter gestures', () => {
     fireEvent.click(within(cards()[0]!).getByRole('button', { name: 'Clear notification' }));
     expect(titles()).toEqual(['First']);
     fireEvent.click(within(panel()).getByRole('button', { name: 'Close notifications' }));
-    expect(center.getSnapshot().open).toBe(false);
+    expect(isOpen()).toBe(false);
   });
 });

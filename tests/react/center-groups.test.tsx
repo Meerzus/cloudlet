@@ -1,51 +1,32 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NotificationCenter, createNotificationCenter, useNotificationCenter } from '@cloudlet/toast/center';
-import type { NotificationCenterController, NotificationCenterProps } from '@cloudlet/toast/center';
-import type { ReactNode } from 'react';
-import { CloudletProvider, Toaster, createCloudlet, type Diagnostic, type ReactCloudletController, type SemanticEvent } from '../../packages/toast/src/index.js';
+import type { NotificationItem } from '@cloudlet/toast/center';
+import { createCenterHarness, panel, rules, type CenterHarness, type HarnessProps } from '../support/center-harness.js';
 
-type Center = NotificationCenterController<ReactNode>;
-const controllers: ReactCloudletController[] = [];
-const text = (value: string) => ({ kind: 'text' as const, text: value });
 const MINUTE = 60_000;
 
-function setup(onDiagnostic?: (diagnostic: Diagnostic) => void) {
-  const controller = createCloudlet(onDiagnostic ? { onDiagnostic } : {});
-  controllers.push(controller);
-  const center = createNotificationCenter(controller);
-  const events: SemanticEvent[] = [];
-  controller.onEvent((event) => events.push(event));
-  return { controller, center, events };
-}
 /** Three deploys (the newest on top), a mail of its own key and a note without one, older than the deploys. */
-function seed(center: Center, deploys = 3) {
+function seed(deploys = 3): NotificationItem[] {
   const now = Date.now();
-  act(() => {
-    center.add({ id: 'note', title: 'Note', description: text('No group'), time: now - 30 * MINUTE });
-    center.add({ id: 'mail', title: 'Mail', description: text('One of its kind'), group: 'mail', time: now - 20 * MINUTE });
-    for (let index = 1; index <= deploys; index++) {
-      center.add({ id: `deploy-${index}`, title: `Deploy ${index}`, description: text(`Build ${index}`), group: 'Deploys', time: now - (10 - index) * MINUTE,
-        ...(index === deploys ? { action: { kind: 'command' as const, label: 'Retry deploy', run: () => Promise.resolve() } } : {}) });
-    }
-  });
+  const items: NotificationItem[] = [
+    { id: 'note', title: 'Note', description: 'No group', time: now - 30 * MINUTE },
+    { id: 'mail', title: 'Mail', description: 'One of its kind', group: 'mail', time: now - 20 * MINUTE },
+  ];
+  for (let index = 1; index <= deploys; index++) {
+    items.push({ id: `deploy-${index}`, title: `Deploy ${index}`, description: `Build ${index}`, group: 'Deploys', time: now - (10 - index) * MINUTE,
+      ...(index === deploys ? { actions: [{ id: 'retry', label: 'Retry deploy' }] } : {}) });
+  }
+  return items;
 }
-function Bell({ center }: { center: Center }) {
-  const { triggerProps } = useNotificationCenter(center);
-  return <button type="button" {...triggerProps}>Bell</button>;
+function opened(props: HarnessProps = {}, deploys = 3, items = seed(deploys)): CenterHarness {
+  const harness = createCenterHarness(items);
+  render(<harness.App {...props} />);
+  harness.open();
+  return harness;
 }
-function App({ center, ...props }: Omit<NotificationCenterProps, 'center'> & { center: Center }) {
-  return <><Bell center={center} /><NotificationCenter center={center} {...props} /></>;
-}
-function opened(props: Omit<NotificationCenterProps, 'center'> = {}, deploys = 3) {
-  const context = setup();
-  seed(context.center, deploys);
-  render(<App center={context.center} {...props} />);
-  act(() => { context.center.open(); });
-  return context;
-}
-const panel = () => screen.getByRole('dialog', { name: 'Notifications' });
+/** The app's list, newest first. */
+const ids = (harness: CenterHarness) => [...harness.items()].sort((a, b) => Number(b.time) - Number(a.time)).map((item) => item.id);
 const list = () => panel().querySelector<HTMLElement>('.cloudlet-center-list')!;
 /** The list's own items: cards and groups. */
 const items = () => [...list().children] as HTMLElement[];
@@ -53,19 +34,18 @@ const stack = (name = 'Deploys, 3 notifications') => within(panel()).getByRole('
 const more = () => within(panel()).getByRole('button', { name: /more$/u });
 const nameButton = () => within(stack()).getByRole('button', { expanded: true, name: /^Deploys/u });
 const showLess = () => within(stack()).getByRole('button', { name: 'Show less' });
-const expanded = (center: Center) => center.getSnapshot().groups.find((group) => group.key === 'Deploys')?.expanded;
+const expanded = () => panel().querySelector('.cloudlet-center-group')?.getAttribute('data-expanded') === 'true';
 
 beforeEach(() => vi.spyOn(document, 'hasFocus').mockReturnValue(true));
 afterEach(() => {
   cleanup();
-  controllers.splice(0).forEach((instance) => instance.dispose());
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
 describe('NotificationCenter groups', () => {
   it('draws a group of three as a collapsed stack: the top card, two edges and the button that names the rest', () => {
-    const { center } = opened();
+    opened();
     // The stack stands where its newest notification does, the single cards after it.
     expect(items()).toHaveLength(3);
     const [group, mail, note] = items();
@@ -97,7 +77,7 @@ describe('NotificationCenter groups', () => {
     expect(more()).toHaveTextContent('Deploys · 2 more');
     expect(more()).toHaveAttribute('aria-expanded', 'false');
     expect(within(stack()).queryByRole('button', { name: 'Show less' })).toBeNull();
-    expect(expanded(center)).toBe(false);
+    expect(expanded()).toBe(false);
   });
 
   it('shows at most two edges: a stack of two has one, a stack of five two and the rest hidden behind them and in its count', () => {
@@ -147,10 +127,9 @@ describe('NotificationCenter groups', () => {
 
   it('expands on a click on the top card, an edge or the button, and collapses with Show less and the name', async () => {
     const user = userEvent.setup();
-    const { center, events } = opened();
-    const before = events.length;
+    const { calls } = opened();
     await user.click(within(stack()).getByText('Build 3'));
-    expect(expanded(center)).toBe(true);
+    expect(expanded()).toBe(true);
     const group = items()[0]!;
     expect(group).toHaveAttribute('data-expanded', 'true');
     expect(group).not.toHaveAttribute('data-peeks');
@@ -170,22 +149,22 @@ describe('NotificationCenter groups', () => {
     expect(within(stack()).queryByRole('button', { name: /more$/u })).toBeNull();
 
     await user.click(showLess());
-    expect(expanded(center)).toBe(false);
+    expect(expanded()).toBe(false);
     expect(within(stack()).queryByRole('heading', { level: 4 })).toBeNull();
     // An edge takes no pointer in a browser; a click that reaches it expands too.
     fireEvent.click(stack().querySelector('[data-cloudlet-place="edge"]')!);
-    expect(expanded(center)).toBe(true);
+    expect(expanded()).toBe(true);
     await user.click(nameButton());
-    expect(expanded(center)).toBe(false);
+    expect(expanded()).toBe(false);
     await user.click(more());
-    expect(expanded(center)).toBe(true);
+    expect(expanded()).toBe(true);
     // A double click on the name collapses once: its second click, on the stack now, expands nothing.
     await user.dblClick(nameButton());
-    expect(expanded(center)).toBe(false);
+    expect(expanded()).toBe(false);
     fireEvent.click(stack().querySelector('[data-cloudlet-place="top"]')!, { detail: 2 });
-    expect(expanded(center)).toBe(false);
-    // Expanding and collapsing are the person's own, without events of the controller.
-    expect(events.slice(before)).toEqual([]);
+    expect(expanded()).toBe(false);
+    // Expanding and collapsing are the panel's own: the app hears nothing of them.
+    expect(calls).toEqual({ dismiss: [], clear: [], action: [], read: [] });
   });
 
   it('moves focus from the button to the name when it expands and back to the button when it collapses, from the keyboard', async () => {
@@ -213,12 +192,12 @@ describe('NotificationCenter groups', () => {
 
   it('leaves focus where it is when the pressed spot stays: a click on the stack with focus elsewhere', async () => {
     const user = userEvent.setup();
-    const { center } = opened();
+    opened();
     const heading = within(panel()).getByRole('heading', { level: 2, name: 'Notifications' });
     expect(heading).toHaveFocus();
     // The pointer presses the stack's surface, not one of its controls: focus stays on the heading.
     fireEvent.click(stack().querySelector('.cloudlet-center-group-list')!);
-    expect(expanded(center)).toBe(true);
+    expect(expanded()).toBe(true);
     expect(heading).toHaveFocus();
     await user.click(showLess());
     expect(more()).toHaveFocus();
@@ -226,14 +205,11 @@ describe('NotificationCenter groups', () => {
 
   it('turns a keyed card into a stack when a second one arrives, and back into a card when one is cleared', async () => {
     const user = userEvent.setup();
-    const { center } = setup();
-    act(() => { center.add({ id: 'one', title: 'One', description: text('First'), group: 'Deploys', time: Date.now() - MINUTE }); });
-    render(<App center={center} />);
-    act(() => { center.open(); });
+    const { add } = opened({}, 0, [{ id: 'one', title: 'One', description: 'First', group: 'Deploys', time: Date.now() - MINUTE }]);
     expect(within(panel()).queryByRole('group')).toBeNull();
     const clear = within(items()[0]!).getByRole('button', { name: 'Clear notification' });
     act(() => { clear.focus(); });
-    act(() => { center.add({ id: 'two', title: 'Two', description: text('Second'), group: 'Deploys' }); });
+    add({ id: 'two', title: 'Two', description: 'Second', group: 'Deploys' });
     expect(stack('Deploys, 2 notifications')).toBeInTheDocument();
     expect(items()).toHaveLength(1);
     // The card that had focus went behind the stack: focus goes to the stack's button.
@@ -255,7 +231,7 @@ describe('NotificationCenter groups', () => {
 
   it('hands focus from a cleared card of an expanded group to the next card, and from the last one to what follows the group', async () => {
     const user = userEvent.setup();
-    const { center } = opened();
+    const harness = opened();
     await user.click(more());
     const clearOf = (title: string) => within(within(panel()).getByRole('heading', { level: 4, name: title }).closest('li')!).getByRole('button', { name: 'Clear notification' });
     await user.click(clearOf('Deploy 2'));
@@ -264,29 +240,28 @@ describe('NotificationCenter groups', () => {
     // The group of one left is a card again; focus goes on to the next item of the list.
     expect(within(items()[1]!).getByRole('button', { name: 'Clear notification' })).toHaveFocus();
     expect(within(items()[1]!).getByRole('heading', { level: 3, name: 'Mail' })).toBeInTheDocument();
-    expect(center.getSnapshot().entries.map((entry) => entry.handle.id)).toEqual(['deploy-3', 'mail', 'note']);
+    expect(ids(harness)).toEqual(['deploy-3', 'mail', 'note']);
+    expect(harness.calls.dismiss).toEqual(['deploy-2', 'deploy-1']);
   });
 
   it('collapses every group when the center opens again', async () => {
     const user = userEvent.setup();
-    const { center } = opened();
+    const { open, close } = opened();
     await user.click(more());
-    expect(expanded(center)).toBe(true);
-    act(() => { center.close(); });
-    act(() => { center.open(); });
+    expect(expanded()).toBe(true);
+    close();
+    open();
     expect(items()[0]).toHaveAttribute('data-expanded', 'false');
     expect(more()).toBeInTheDocument();
   });
 
-  it('takes its own labels and parts; a broken formatter falls back once with a diagnostic', () => {
-    const diagnostics: Diagnostic[] = [];
-    const { center } = setup((diagnostic) => diagnostics.push(diagnostic));
-    seed(center);
+  it('takes its own labels and parts; a broken formatter falls back', () => {
+    const harness = createCenterHarness(seed());
     const broken = () => { throw new Error('broken'); };
     const classNames = { group: 'app-group', 'group-list': 'app-list', edge: 'app-edge', more: 'app-more', 'group-header': 'app-header', 'group-title': 'app-title', 'show-less': 'app-less' };
-    const { rerender } = render(<App center={center} classNames={classNames}
+    render(<harness.App classNames={classNames}
       labels={{ group: (key) => key.toUpperCase(), more: (label, count) => `${count} more in ${label}`, stack: broken, showLess: 'Fewer' }} />);
-    act(() => { center.open(); });
+    harness.open();
     expect(stack('DEPLOYS, 3 notifications').closest('li')).toHaveClass('cloudlet-center-group', 'app-group');
     expect(stack('DEPLOYS, 3 notifications').querySelector('.cloudlet-center-group-list')).toHaveClass('app-list');
     expect(stack('DEPLOYS, 3 notifications').querySelectorAll('.app-edge')).toHaveLength(2);
@@ -296,21 +271,10 @@ describe('NotificationCenter groups', () => {
     expect(stack('DEPLOYS, 3 notifications').querySelector('.cloudlet-center-group-header')).toHaveClass('app-header');
     expect(within(stack('DEPLOYS, 3 notifications')).getByRole('button', { name: 'DEPLOYS 3' })).toHaveClass('app-title');
     expect(within(stack('DEPLOYS, 3 notifications')).getByRole('button', { name: 'Fewer' })).toHaveClass('cloudlet-center-show-less', 'app-less');
-    rerender(<App center={center} labels={{ stack: broken }} />);
-    expect(diagnostics.filter((item) => item.code === 'formatter-error')).toHaveLength(1);
   });
 });
 
 describe('NotificationCenter groups: places and swipes', () => {
-  function rules(): Record<string, string> {
-    const sheet = document.querySelector<HTMLStyleElement>('style[data-cloudlet-center-motion]')?.sheet;
-    const result: Record<string, string> = {};
-    for (const rule of sheet?.cssRules ?? []) {
-      const style = rule as CSSStyleRule;
-      result[style.selectorText.replace(/^#cloudlet-center-\d+\s*/u, '') || ':root'] = style.style.cssText;
-    }
-    return result;
-  }
   const step = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   let stamp = 0;
   function wheel(target: Element, deltaX: number) {
@@ -324,14 +288,13 @@ describe('NotificationCenter groups: places and swipes', () => {
   beforeEach(() => { vi.useFakeTimers({ toFake: ['performance', 'requestAnimationFrame', 'cancelAnimationFrame', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] }); });
 
   it('writes the stack geometry from the motion constants, overrides included, as CSSOM rules', async () => {
-    const { center } = setup();
-    seed(center);
-    const { rerender } = render(<App center={center} />);
-    act(() => { center.open(); });
+    const harness = createCenterHarness(seed());
+    const { rerender } = render(<harness.App />);
+    harness.open();
     await step(1000);
     expect(rules()[':root']).toContain('--cloudlet-center-stack-step: 10px');
     expect(rules()[':root']).toContain('--cloudlet-center-stack-shrink: 0.06');
-    rerender(<App center={center} motion={{ overrides: { stack: { step: 12, shrink: -1 } } }} />);
+    rerender(<harness.App motion={{ overrides: { stack: { step: 12, shrink: -1 } } }} />);
     expect(rules()[':root']).toContain('--cloudlet-center-stack-step: 12px');
     // Out of range keeps the default.
     expect(rules()[':root']).toContain('--cloudlet-center-stack-shrink: 0.06');
@@ -339,23 +302,22 @@ describe('NotificationCenter groups: places and swipes', () => {
   });
 
   it('clears nothing with a swipe away from the edge over a collapsed stack; a card of an expanded group swipes as one', async () => {
-    const { center, events } = opened();
-    const before = events.length;
+    const harness = opened();
     await step(1000);
     const top = stack().querySelector('[data-cloudlet-place="top"]')!;
     const key = top.getAttribute('data-cloudlet-motion-key')!;
     expect(stream(within(top as HTMLElement).getByText('Build 3'), 3, 40).every((event) => event.defaultPrevented)).toBe(true);
     expect(rules()[`[data-cloudlet-motion-key="${key}"]`] ?? '').toBe('');
     await step(1000);
-    expect(center.getSnapshot().entries).toHaveLength(5);
-    expect(events.slice(before)).toEqual([]);
+    expect(harness.items()).toHaveLength(5);
+    expect(harness.calls.dismiss).toEqual([]);
 
     act(() => { (more() as HTMLButtonElement).click(); });
     await step(1000);
     const card = within(stack()).getByRole('heading', { level: 4, name: 'Deploy 2' }).closest('li')!;
-    stream(within(card).getByText('Build 2'), 3, 40);
-    expect(center.getSnapshot().entries.map((entry) => entry.handle.id)).not.toContain('deploy-2');
-    expect(events).toContainEqual(expect.objectContaining({ type: 'closed', reason: 'swipe', source: 'user' }));
+    stream(within(card).getByText('Build 2'), 3, 50);
+    expect(harness.calls.dismiss).toEqual(['deploy-2']);
+    expect(ids(harness)).not.toContain('deploy-2');
     // Its copy leaves from where the card stood in the group, not from the top of the list.
     const copy = panel().querySelector<HTMLElement>('.cloudlet-center-exits > .cloudlet-card')!;
     expect(copy).toHaveTextContent('Deploy 2');
@@ -375,7 +337,7 @@ describe('NotificationCenter groups: places and swipes', () => {
   it('spreads the cards out of the stack on its spring and gathers them back, turning mid-way without a jerk', async () => {
     // The test DOM has no layout: every box is 0 px tall at 0, so an edge's place differs from the
     // list's by its own step and narrowing only.
-    const { center } = opened();
+    const { add } = opened();
     await step(1000);
     const [top, first, second] = deployCards();
     act(() => { (more() as HTMLButtonElement).click(); });
@@ -391,7 +353,7 @@ describe('NotificationCenter groups: places and swipes', () => {
     // "Show less" mid-way: the second card is an edge again, its CSS lowers it 20 px and narrows it
     // to 88 % from its bottom, and its channels pick it up where it looks.
     act(() => { (showLess() as HTMLButtonElement).click(); });
-    expect(expanded(center)).toBe(false);
+    expect(expanded()).toBe(false);
     // (Within the rounding of the written values.)
     const turned = transform(second!);
     expect(Math.abs(20 + 0.88 * turned.y - midway.y)).toBeLessThan(0.05);
@@ -399,27 +361,27 @@ describe('NotificationCenter groups: places and swipes', () => {
     await step(1000);
     for (const card of deployCards()) expect(rules()[`[data-cloudlet-motion-key="${card.getAttribute('data-cloudlet-motion-key')}"]`] ?? '').toBe('');
     // An arrival into the open center still grows in at the top.
-    act(() => { center.add({ id: 'late', title: 'Late', description: text('New') }); });
+    add({ id: 'late', title: 'Late', description: 'New' });
     const late = within(items()[0]!).getByRole('heading', { level: 3, name: 'Late' }).closest('li')!;
     expect(rules()[`[data-cloudlet-motion-key="${late.getAttribute('data-cloudlet-motion-key')}"]`]).toMatch(/scale/u);
   });
 
   it('turns the cards back with a click on them while they still spread out, not once they stand or on a control', async () => {
-    const { center } = opened();
+    opened();
     await step(1000);
     act(() => { (more() as HTMLButtonElement).click(); });
     await step(48);
     fireEvent.click(within(stack()).getByText('Build 2'));
-    expect(expanded(center)).toBe(false);
+    expect(expanded()).toBe(false);
     act(() => { (more() as HTMLButtonElement).click(); });
     await step(48);
     // A control acts on its own.
     fireEvent.click(within(stack()).getByRole('button', { name: 'Show less' }));
-    expect(expanded(center)).toBe(false);
+    expect(expanded()).toBe(false);
     act(() => { (more() as HTMLButtonElement).click(); });
     await step(1000);
     fireEvent.click(within(stack()).getByText('Build 2'));
-    expect(expanded(center)).toBe(true);
+    expect(expanded()).toBe(true);
   });
 
   it('fades the cards behind the edges in as they spread out and out as they gather, hidden again at full opacity', async () => {
@@ -443,7 +405,7 @@ describe('NotificationCenter groups: places and swipes', () => {
   });
 
   it('puts the cards in their places at once under reduced motion, with the same result', async () => {
-    const { center } = opened({ reducedMotion: true }, 5);
+    opened({ reducedMotion: true }, 5);
     await step(1000);
     const writes: string[] = [];
     const setProperty = CSSStyleDeclaration.prototype.setProperty;
@@ -458,7 +420,7 @@ describe('NotificationCenter groups: places and swipes', () => {
     act(() => { (more() as HTMLButtonElement).click(); });
     await step(1000);
     expect(writes).toEqual([]);
-    expect(expanded(center)).toBe(true);
+    expect(expanded()).toBe(true);
     expect(within(stack('Deploys, 5 notifications')).getAllByRole('heading', { level: 4 })).toHaveLength(5);
     expect(Object.entries(rules()).filter(([selector, declarations]) => selector.includes('motion-key') && declarations !== '')).toEqual([]);
   });
@@ -495,19 +457,11 @@ describe('NotificationCenter groups: two-step clears', () => {
   const stackClear = () => deploys().querySelector<HTMLElement>('[data-cloudlet-control="stack-clear"]')!;
   const collapse = () => within(deploys()).getByRole('button', { name: 'Show less' });
   const status = () => within(panel()).getByRole('status');
-  const ids = (center: Center) => center.getSnapshot().entries.map((entry) => entry.handle.id);
   const heading = () => within(panel()).getByRole('heading', { level: 2, name: 'Notifications' });
 
-  it('clears an expanded group from its heading row on the second press, live toasts too, and hands focus to the next item', async () => {
+  it('clears an expanded group from its heading row on the second press through onClear, and hands focus to the next item', async () => {
     const user = userEvent.setup();
-    const { controller, center, events } = setup();
-    seed(center);
-    // A live toast of the group, shown by the Toaster before the center opens.
-    render(<CloudletProvider controller={controller}><Toaster /><App center={center} /></CloudletProvider>);
-    act(() => { controller.show({ id: 'deploy-live', title: 'Deploy live', description: text('Building'), group: 'Deploys', duration: null }); });
-    const live = controller.getHandle('deploy-live')!;
-    expect(center.getSnapshot().entries.find((entry) => entry.handle === live)?.toast).toBe(true);
-    act(() => { center.open(); });
+    const harness = opened({}, 4);
     await user.click(more());
     const button = groupClear();
     expect(button).toHaveClass('cloudlet-clear', 'cloudlet-center-group-clear');
@@ -521,63 +475,56 @@ describe('NotificationCenter groups: two-step clears', () => {
     expect(button).toHaveAttribute('data-armed', 'true');
     expect(button).toHaveAccessibleName('Clear 4');
     expect(status()).toHaveTextContent('Clear 4');
-    expect(ids(center)).toHaveLength(6);
+    expect(harness.calls.clear).toEqual([]);
 
     await user.click(button);
-    expect(ids(center)).toEqual(['mail', 'note']);
-    expect(controller.getSnapshot().notifications).toEqual([]);
-    const closed = events.filter((event) => event.type === 'closed');
-    expect(closed.map((event) => [event.reason, event.source])).toEqual(Array.from({ length: 4 }, () => ['clear-button', 'user']));
-    expect(closed[0]!.handle).toBe(live);
+    // The group's ids, newest first, in one call.
+    expect(harness.calls.clear).toEqual([['deploy-4', 'deploy-3', 'deploy-2', 'deploy-1']]);
+    expect(ids(harness)).toEqual(['mail', 'note']);
     expect(within(items()[0]!).getByRole('button', { name: 'Clear notification' })).toHaveFocus();
     expect(status()).toHaveTextContent('');
   });
 
   it('clears a collapsed stack with its clear button in two presses, without expanding it', async () => {
     const user = userEvent.setup();
-    const { center } = opened();
+    const harness = opened();
     const button = stackClear();
     expect(button.closest('.cloudlet-when')).toBe(stack().querySelector('[data-cloudlet-place="top"] .cloudlet-when'));
     expect(button).toHaveAccessibleName('Clear Deploys');
     await user.click(button);
-    expect(expanded(center)).toBe(false);
+    expect(expanded()).toBe(false);
     expect(button).toHaveAttribute('data-armed', 'true');
     expect(button).toHaveAccessibleName('Clear 3');
     expect(button).toHaveTextContent('Clear 3');
     expect(status()).toHaveTextContent('Clear 3');
     await user.click(button);
-    expect(ids(center)).toEqual(['mail', 'note']);
+    expect(harness.calls.clear).toEqual([['deploy-3', 'deploy-2', 'deploy-1']]);
+    expect(ids(harness)).toEqual(['mail', 'note']);
     expect(within(items()[0]!).getByRole('button', { name: 'Clear notification' })).toHaveFocus();
   });
 
   it('hands focus to the heading when the cleared group was the last item, and to a stack\'s clear button when one follows', async () => {
     const user = userEvent.setup();
-    const context = setup();
     const now = Date.now();
-    act(() => {
-      for (const [id, group, age] of [['a-1', 'Alpha', 4], ['a-2', 'Alpha', 3], ['b-1', 'Beta', 9], ['b-2', 'Beta', 8]] as const) {
-        context.center.add({ id, title: id, group, time: now - age * MINUTE });
-      }
-    });
-    render(<App center={context.center} />);
-    act(() => { context.center.open(); });
+    const context = opened({}, 0, ([['a-1', 'Alpha', 4], ['a-2', 'Alpha', 3], ['b-1', 'Beta', 9], ['b-2', 'Beta', 8]] as const)
+      .map(([id, group, age]) => ({ id, title: id, group, time: now - age * MINUTE })));
     act(() => { stack('Alpha, 2 notifications').querySelector<HTMLElement>('[data-cloudlet-control="stack-clear"]')!.focus(); });
     await user.keyboard('{Enter}');
     await user.keyboard('{Enter}');
-    expect(ids(context.center)).toEqual(['b-2', 'b-1']);
+    expect(ids(context)).toEqual(['b-2', 'b-1']);
     const beta = stack('Beta, 2 notifications').querySelector<HTMLElement>('[data-cloudlet-control="stack-clear"]')!;
     expect(beta).toHaveFocus();
     expect(beta).toHaveAttribute('data-armed', 'false');
     await user.keyboard('{Enter}');
     await user.keyboard('{Enter}');
-    expect(ids(context.center)).toEqual([]);
+    expect(ids(context)).toEqual([]);
     expect(heading()).toHaveFocus();
     expect(within(panel()).getByText('No notifications')).toBeInTheDocument();
   });
 
   it('clears the whole center from the header on the second press: the empty line shows and focus waits on the heading', async () => {
     const user = userEvent.setup();
-    const { center, events } = opened();
+    const harness = opened();
     const button = clearAll();
     expect(button).toHaveClass('cloudlet-clear', 'cloudlet-center-clear-all');
     // In the header between the heading and the close button.
@@ -588,34 +535,31 @@ describe('NotificationCenter groups: two-step clears', () => {
     expect(button).toHaveAccessibleName('Clear 5');
     expect(status()).toHaveTextContent('Clear 5');
     await user.click(button);
-    expect(ids(center)).toEqual([]);
-    expect(events.filter((event) => event.type === 'closed')).toHaveLength(5);
+    expect(harness.calls.clear).toEqual([['deploy-3', 'deploy-2', 'deploy-1', 'mail', 'note']]);
+    expect(ids(harness)).toEqual([]);
     expect(within(panel()).getByText('No notifications')).toBeInTheDocument();
     expect(within(header()).queryByRole('button', { name: /^Clear/u })).toBeNull();
     expect(heading()).toHaveFocus();
-    expect(center.getSnapshot().open).toBe(true);
+    expect(harness.isOpen()).toBe(true);
   });
 
   it('shows Clear all from two notifications only, and disarms it when the center falls to one', async () => {
     const user = userEvent.setup();
-    const context = setup();
-    act(() => { context.center.add({ id: 'one', title: 'One' }); });
-    render(<App center={context.center} />);
-    act(() => { context.center.open(); });
+    const context = opened({}, 0, [{ id: 'one', title: 'One', time: 1 }]);
     expect(within(header()).queryByRole('button', { name: /^Clear/u })).toBeNull();
-    act(() => { context.center.add({ id: 'two', title: 'Two' }); });
+    context.add({ id: 'two', title: 'Two' });
     await user.click(clearAll());
     expect(clearAll()).toHaveAttribute('data-armed', 'true');
-    act(() => { context.controller.dismiss(context.center.getSnapshot().entries[0]!.handle); });
+    context.remove('two');
     expect(within(header()).queryByRole('button', { name: /^Clear/u })).toBeNull();
-    act(() => { context.center.add({ id: 'three', title: 'Three' }); });
+    context.add({ id: 'three', title: 'Three' });
     expect(clearAll()).toHaveAttribute('data-armed', 'false');
     expect(status()).toHaveTextContent('');
   });
 
   it('disarms after three seconds: the next press arms again and clears nothing', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    const { center } = opened();
+    const harness = opened();
     fireEvent.click(stackClear());
     act(() => { vi.advanceTimersByTime(2_999); });
     expect(stackClear()).toHaveAttribute('data-armed', 'true');
@@ -623,16 +567,16 @@ describe('NotificationCenter groups: two-step clears', () => {
     expect(stackClear()).toHaveAttribute('data-armed', 'false');
     expect(stackClear()).toHaveAccessibleName('Clear Deploys');
     fireEvent.click(stackClear());
-    expect(ids(center)).toHaveLength(5);
+    expect(ids(harness)).toHaveLength(5);
     expect(stackClear()).toHaveAttribute('data-armed', 'true');
     // A press again restarts nothing: it clears.
     fireEvent.click(stackClear());
-    expect(ids(center)).toEqual(['mail', 'note']);
+    expect(ids(harness)).toEqual(['mail', 'note']);
   });
 
   it('disarms when focus leaves the button', async () => {
     const user = userEvent.setup();
-    const { center } = opened();
+    const harness = opened();
     await user.click(more());
     act(() => { groupClear().focus(); });
     await user.keyboard('{Enter}');
@@ -641,12 +585,12 @@ describe('NotificationCenter groups: two-step clears', () => {
     expect(groupClear()).toHaveAttribute('data-armed', 'false');
     await user.tab({ shift: true });
     await user.keyboard('{Enter}');
-    expect(ids(center)).toHaveLength(5);
+    expect(ids(harness)).toHaveLength(5);
   });
 
   it('disarms when the group collapses or expands, and when it shrinks to one card', async () => {
     const user = userEvent.setup();
-    const { controller, center } = opened({}, 2);
+    const harness = opened({}, 2);
     await user.click(stackClear());
     expect(stackClear()).toHaveAttribute('data-armed', 'true');
     // A click on the stack's button expands it: the stack's clear button left with it.
@@ -658,48 +602,47 @@ describe('NotificationCenter groups: two-step clears', () => {
     await user.click(more());
     expect(groupClear()).toHaveAttribute('data-armed', 'false');
     await user.click(groupClear());
-    act(() => { controller.dismiss(center.getSnapshot().entries[0]!.handle); });
+    harness.remove('deploy-2');
     expect(within(panel()).queryByRole('group', { name: /^Deploys/u })).toBeNull();
-    act(() => { center.add({ id: 'deploy-9', title: 'Deploy 9', group: 'Deploys' }); });
+    harness.add({ id: 'deploy-9', title: 'Deploy 9', group: 'Deploys' });
     expect(within(deploys()).getByRole('button', { name: /^Clear/u })).toHaveAttribute('data-armed', 'false');
     expect(status()).toHaveTextContent('');
   });
 
   it('arms one button at a time, follows the group\'s count while armed and clears what the group holds then', async () => {
     const user = userEvent.setup();
-    const { center } = opened();
+    const harness = opened();
     await user.click(clearAll());
     expect(clearAll()).toHaveAttribute('data-armed', 'true');
     await user.click(stackClear());
     expect(clearAll()).toHaveAttribute('data-armed', 'false');
     expect(stackClear()).toHaveAttribute('data-armed', 'true');
-    act(() => { center.add({ id: 'deploy-4', title: 'Deploy 4', group: 'Deploys' }); });
+    harness.add({ id: 'deploy-4', title: 'Deploy 4', group: 'Deploys' });
     expect(stackClear()).toHaveAccessibleName('Clear 4');
     expect(status()).toHaveTextContent('Clear 4');
     await user.click(stackClear());
-    expect(ids(center)).toEqual(['mail', 'note']);
+    expect(ids(harness)).toEqual(['mail', 'note']);
   });
 
   it('disarms when the center closes, and a double click only arms', async () => {
     const user = userEvent.setup();
-    const { center } = opened();
+    const harness = opened();
     await user.click(clearAll());
-    act(() => { center.close(); });
-    act(() => { center.open(); });
+    harness.close();
+    harness.open();
     expect(clearAll()).toHaveAttribute('data-armed', 'false');
     await user.dblClick(clearAll());
     expect(clearAll()).toHaveAttribute('data-armed', 'true');
-    expect(ids(center)).toHaveLength(5);
+    expect(ids(harness)).toHaveLength(5);
   });
 
   it('takes its own labels and parts', async () => {
     const user = userEvent.setup();
-    const { center } = setup();
-    seed(center);
-    render(<App center={center} classNames={{ 'clear-all': 'app-all', 'group-clear': 'app-group-clear', 'stack-clear': 'app-stack-clear' }}
+    const harness = createCenterHarness(seed());
+    render(<harness.App classNames={{ 'clear-all': 'app-all', 'group-clear': 'app-group-clear', 'stack-clear': 'app-stack-clear' }}
       labels={{ clearAll: 'Remove all', clearAllConfirm: (count) => `Remove ${count}?`, clearGroup: 'Remove', clearGroupConfirm: (count) => `Remove ${count}?`,
         clearStack: (label) => `Remove ${label}` }} />);
-    act(() => { center.open(); });
+    harness.open();
     expect(within(header()).getByRole('button', { name: 'Remove all' })).toHaveClass('app-all');
     const crest = within(stack()).getByRole('button', { name: 'Remove Deploys' });
     expect(crest).toHaveClass('cloudlet-center-stack-clear', 'app-stack-clear');
@@ -707,5 +650,23 @@ describe('NotificationCenter groups: two-step clears', () => {
     expect(crest).toHaveAccessibleName('Remove 3?');
     await user.click(more());
     expect(within(stack()).getByRole('button', { name: 'Remove' })).toHaveClass('app-group-clear');
+  });
+
+  it('has no two-step buttons without onClear and onDismiss; with onDismiss alone they dismiss each id', async () => {
+    const user = userEvent.setup();
+    const harness = createCenterHarness(seed());
+    const onDismiss = vi.fn();
+    const { rerender } = render(<harness.App onDismiss={undefined} onClear={undefined} />);
+    harness.open();
+    expect(within(header()).queryByRole('button', { name: /^Clear/u })).toBeNull();
+    expect(deploys().querySelector('[data-cloudlet-control="stack-clear"]')).toBeNull();
+    // The top card keeps its time in place of the stack's clear button.
+    expect(deploys().querySelector('[data-cloudlet-place="top"] .cloudlet-when time')).toBeInTheDocument();
+    await user.click(more());
+    expect(within(deploys()).queryByRole('button', { name: /^Clear/u })).toBeNull();
+    rerender(<harness.App onDismiss={onDismiss} onClear={undefined} />);
+    await user.click(groupClear());
+    await user.click(groupClear());
+    expect(onDismiss.mock.calls).toEqual([['deploy-3'], ['deploy-2'], ['deploy-1']]);
   });
 });

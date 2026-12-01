@@ -1,5 +1,5 @@
 import type { NotificationHandle, OperationAttemptToken, Unsubscribe } from './identity.js';
-import type { NotificationContent, NotificationData, OperationAdmissionResult, Priority, CloseNotice } from './notifications.js';
+import type { NotificationContent, OperationAdmissionResult, Priority, CloseNotice } from './notifications.js';
 
 /** Minimal abort port: native AbortSignal can implement it; core requires no DOM lib. */
 export interface CancellationSignal {
@@ -42,12 +42,6 @@ export interface TrackOptions<T, Slot = never, Signal extends CancellationSignal
   readonly isCancellation?: (error: unknown, context: OperationContext<Signal>) => boolean;
   readonly onClose?: (notice: CloseNotice) => void;
   readonly dedupeKey?: never;
-  /** Key of the group the operation's notification joins in the notification center. */
-  readonly group?: string;
-  /** `true` sends the operation's notification to the center, `false` keeps it out; omitted, the center's rule decides. */
-  readonly center?: boolean;
-  /** The app's own JSON data about the operation's notification, as `data` of a notification spec. */
-  readonly data?: NotificationData;
 }
 
 export interface OperationAttempt<T> {

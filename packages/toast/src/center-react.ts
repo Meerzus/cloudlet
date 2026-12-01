@@ -1,12 +1,73 @@
 'use client';
 
 import type { ReactElement, ReactNode } from 'react';
-import type { NotificationCenterController } from './contracts/center.js';
-import type { NotificationKind } from './contracts/notifications.js';
-import type { CloudletLabels, CloudletSpring, CloudletTimedSpring } from './react.js';
+import type { CloudletSpring, CloudletTimedSpring } from './react.js';
 
 // The notification center's React interface. `center.ts` re-exports it, as the root entry does
 // `react.ts`, so the subpath stays readable on the server while these values are client code.
+
+/** A button of a notification; a press calls `onAction(item.id, action.id)`. */
+export interface NotificationItemAction {
+  /** Unique among the notification's actions. */
+  readonly id: string;
+  readonly label: string;
+}
+
+/**
+ * One notification of the app's list. The app owns the list: it loads it from wherever it likes (a
+ * REST endpoint, a WebSocket, local state) and gives the center a new array whenever it changes;
+ * the center never changes it itself.
+ */
+export interface NotificationItem {
+  /** Stable and unique in the list: the center follows a notification by its id across arrays. */
+  readonly id: string;
+  readonly title: ReactNode;
+  readonly description?: ReactNode;
+  /** When it happened: a `Date` or milliseconds since the epoch. The list shows the newest first. */
+  readonly time: Date | number;
+  /** Notifications with the same nonempty `group` stack into one group; without it one stands alone. */
+  readonly group?: string;
+  /**
+   * `success`, `error`, `info`, `warning` or `loading` draw the Toaster's status icon and tint; any
+   * other string is the app's own kind (`data-kind` on the card) and draws no icon of its own.
+   */
+  readonly kind?: string;
+  /** `false` marks the notification unread (`data-read="false"` and a dot); omitted, it reads as read. */
+  readonly read?: boolean;
+  /** Replaces the kind's icon. */
+  readonly icon?: ReactNode;
+  readonly actions?: readonly NotificationItemAction[];
+  /** The app's own data, passed back untouched in `renderNotification`. */
+  readonly data?: unknown;
+}
+
+/**
+ * The parts of the default card, for `renderNotification` to place as it likes. The center keeps
+ * the card's frame (`li`, its motion and swipe); what the function returns is its content.
+ */
+export interface NotificationParts {
+  /** The status icon or `item.icon`; null without either. */
+  readonly icon: ReactNode;
+  /** The title as the card's heading, with `titleId`. */
+  readonly title: ReactElement;
+  /** The description in its part; null without one. */
+  readonly description: ReactNode;
+  /** The action buttons in their row; null without actions. */
+  readonly actions: ReactNode;
+  /**
+   * The time and, in its place on hover and focus, the clear button. Leave it out and the card has
+   * no clear button: it still clears by swipe and with its group.
+   */
+  readonly time: ReactElement;
+  /** The id of the title's heading, for the app's own `aria-labelledby`. */
+  readonly titleId: string;
+  /** Asks the app to dismiss this notification, as its clear button does (`onDismiss`). */
+  readonly dismiss: () => void;
+  /** Runs an action of this notification, as its button does (`onAction`). */
+  readonly action: (actionId: string) => void;
+  /** The default content: the head (icon, title, time) and the body (description, actions). */
+  readonly content: ReactElement;
+}
 
 export interface NotificationCenterLabels {
   /** The panel's visible heading and accessible name, "Notifications" by default. */
@@ -18,12 +79,12 @@ export interface NotificationCenterLabels {
   /** The line of an open center without notifications. */
   readonly empty: string;
   /** The hidden word before a card's title that tells a screen reader its kind; an empty string says nothing. */
-  readonly kind: (kind: NotificationKind) => string;
+  readonly kind: (kind: string) => string;
+  /** The hidden word before the title of an unread notification, "Unread" by default. */
+  readonly unread: string;
   /** A card's time: `time` and `now` are milliseconds since the epoch. "now", "2m", "1h", "3d", then a date, by default. */
   readonly time: (time: number, now: number) => string;
-  readonly retry: CloudletLabels['retry'];
-  readonly cancel: CloudletLabels['cancel'];
-  /** A group's name from its key (the entries' `group`): the key as it is by default. */
+  /** A group's name from its key (the notifications' `group`): the key as it is by default. */
   readonly group: (key: string) => string;
   /** The button under a collapsed stack that expands it: "Deploys · 2 more" by default; `count` is the notifications under the top one. */
   readonly more: (label: string, count: number) => string;
@@ -40,16 +101,16 @@ export interface NotificationCenterLabels {
    * Deploys" by default. Armed, it reads `clearGroupConfirm`.
    */
   readonly clearStack: (label: string) => string;
-  /** The two-step button in the panel's header that clears the whole center, shown from two notifications: "Clear all" by default. */
+  /** The two-step button in the panel's header that clears every notification, shown from two: "Clear all" by default. */
   readonly clearAll: string;
-  /** The same button armed, and the polite status then: "Clear 5" by default; `count` is every notification of the center. */
+  /** The same button armed, and the polite status then: "Clear 5" by default; `count` is every notification of the list. */
   readonly clearAllConfirm: (count: number) => string;
 }
 
 /** Styling hooks of the notification center; see `NotificationCenterProps.classNames`. */
 export type NotificationCenterPart = 'center' | 'header' | 'heading' | 'dismiss' | 'list' | 'card' | 'time' | 'clear' | 'empty'
   | 'group' | 'group-header' | 'group-title' | 'show-less' | 'group-list' | 'edge' | 'more' | 'clear-all' | 'group-clear' | 'stack-clear'
-  | 'icon' | 'title' | 'body' | 'description' | 'actions' | 'action' | 'form' | 'field' | 'field-error';
+  | 'icon' | 'title' | 'body' | 'description' | 'actions' | 'action' | 'unread';
 
 /**
  * The notification center's motion constants: durations in ms at `timeScale: 1`, offsets and blur
@@ -66,7 +127,7 @@ export interface NotificationCenterMotionConstants {
   readonly lag: number;
   /** A card arriving in the open center: scale from `scale` on the spring, opacity over `fade` ms. */
   readonly enter: CloudletTimedSpring & { readonly scale: number; readonly fade: number };
-  /** A cleared card leaving. */
+  /** A card leaving the list. */
   readonly exit: CloudletTimedSpring;
   /** The other cards moving to their new places. */
   readonly reflow: CloudletSpring;
@@ -135,9 +196,47 @@ export interface NotificationCenterMotion {
   readonly overrides?: NotificationCenterMotionOverrides;
 }
 
-export interface NotificationCenterProps {
-  /** The center from `createNotificationCenter(controller)`. */
-  readonly center: NotificationCenterController<ReactNode>;
+/** Whether the center is open, uncontrolled or controlled; for `useNotificationCenter` and the panel. */
+export interface NotificationCenterOpenOptions {
+  /** Controls the open state; pair it with `onOpenChange`. */
+  readonly open?: boolean | undefined;
+  /** The first open state of an uncontrolled center; `false` by default. */
+  readonly defaultOpen?: boolean | undefined;
+  /** Called with the next state when a trigger, Escape, a press outside, the close button or a swipe asks to open or close. */
+  readonly onOpenChange?: ((open: boolean) => void) | undefined;
+}
+
+export interface NotificationCenterProps extends NotificationCenterOpenOptions {
+  /**
+   * The center's open state and its triggers, from `useNotificationCenter()`. Without it the panel
+   * keeps its own state from `open`, `defaultOpen` and `onOpenChange`, and has no trigger of its own.
+   */
+  readonly center?: UseNotificationCenterResult;
+  /**
+   * The app's notifications, in any order (the panel shows the newest first). Give a new array when
+   * it changes: the panel animates what arrived, left and moved. Of two with one id the first counts.
+   */
+  readonly notifications: readonly NotificationItem[];
+  /**
+   * A card's clear button or a swipe asks to dismiss it. Without it a card has no clear button and
+   * does not swipe; with only `onClear`, these call `onClear([id])`.
+   */
+  readonly onDismiss?: ((id: string) => void) | undefined;
+  /**
+   * A group's two-step Clear (its ids) or the header's Clear all (every id of the list) asks to clear
+   * these notifications. Without it the two-step buttons call `onDismiss` for each id, and with
+   * neither callback there are none.
+   */
+  readonly onClear?: ((ids: readonly string[]) => void) | undefined;
+  /** A press of one of a notification's `actions`. The card stays: the app removes it if it wants. */
+  readonly onAction?: ((id: string, actionId: string) => void) | undefined;
+  /**
+   * Unread notifications (`read: false`) the person has seen: those listed when the panel opens and
+   * those that arrive while it is open (on a visible page), each id once per opening.
+   */
+  readonly onRead?: ((ids: readonly string[]) => void) | undefined;
+  /** Draws a card's content from the default parts; the center keeps its frame, motion and swipe. */
+  readonly renderNotification?: ((item: NotificationItem, parts: NotificationParts) => ReactNode) | undefined;
   /** Physical: the panel stays at that edge in RTL too. Default `right`. */
   readonly side?: 'left' | 'right';
   readonly theme?: 'system' | 'light' | 'dark';
@@ -174,27 +273,28 @@ export interface NotificationCenterProps {
 }
 
 /**
- * Spread on the app's own button: it opens and closes the center as the person. A center takes as
- * many buttons as these props are spread on; focus returns to the one that opened it.
+ * Spread on the app's own button: it opens and closes the center. A center takes as many buttons
+ * as these props are spread on; focus returns to the one that opened it.
  */
 export interface NotificationCenterTriggerProps {
-  readonly ref: (element: HTMLElement | null) => void;
+  /** Returns a cleanup for the element under React 19 and later, which call it in place of `null`. */
+  readonly ref: (element: HTMLElement | null) => (() => void) | undefined;
   readonly 'aria-expanded': boolean;
   /** The panel's id while it is open. */
   readonly 'aria-controls': string | undefined;
   readonly 'aria-haspopup': 'dialog';
-  readonly onClick: () => void;
+  readonly onClick: (event?: { readonly currentTarget: EventTarget | null }) => void;
 }
 
 export interface UseNotificationCenterResult {
   readonly open: boolean;
-  /** Notifications that arrived while the center was closed, since it was last opened. */
-  readonly unseen: number;
+  /** Opens or closes the center, as the app; a controlled center asks through `onOpenChange`. The same function every render. */
+  readonly setOpen: (open: boolean) => void;
   readonly triggerProps: NotificationCenterTriggerProps;
 }
 
 /** Public component and hook signatures. */
 export type NotificationCenterComponent = (props: NotificationCenterProps) => ReactElement | null;
-export type UseNotificationCenter = (center: NotificationCenterController<ReactNode>) => UseNotificationCenterResult;
+export type UseNotificationCenter = (options?: NotificationCenterOpenOptions) => UseNotificationCenterResult;
 
 export { NotificationCenter, useNotificationCenter } from './react/center.js';

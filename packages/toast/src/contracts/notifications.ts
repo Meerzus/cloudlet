@@ -122,39 +122,15 @@ export interface CloseNotice {
   readonly source: ChangeSource;
 }
 
-/**
- * A JSON value: `null`, a boolean, a finite number, a string, an array of JSON values or a plain
- * object of them.
- */
-export type NotificationData =
-  | null
-  | boolean
-  | number
-  | string
-  | readonly NotificationData[]
-  | { readonly [key: string]: NotificationData };
-
 export interface NotificationSpec<Slot = never, Name extends string = string> extends NotificationContent<Slot, Name> {
   readonly id?: string;
   readonly kind?: NotificationKind;
   readonly priority?: Priority;
   readonly dedupeKey?: string;
-  /** Key of the group the notification joins in the notification center; without it the notification stands alone. */
-  readonly group?: string;
-  /** `true` sends the notification to the center, `false` keeps it out; omitted, the center's rule decides. */
-  readonly center?: boolean;
-  /**
-   * The app's own data about the notification, as JSON: what it needs to recognise the notification
-   * later, such as which button to give it back after a reload, or which record of its own it stands
-   * for. Copied and frozen when the notification is admitted; no patch changes it. At most 4096
-   * characters as `JSON.stringify` writes it; anything else, a cycle or an accessor included, is
-   * `invalid-input` with a path under `data`. The notification center shows it as `entry.data`.
-   */
-  readonly data?: NotificationData;
   readonly onClose?: (notice: CloseNotice) => void;
 }
 
-/** Omitted preserves; null removes optional content. IDs, dedupe keys and data are immutable. */
+/** Omitted preserves; null removes optional content. IDs/dedupe keys are immutable. */
 export interface NotificationPatch<Slot = never, Name extends string = string> {
   readonly title?: string;
   readonly kind?: NotificationKind;

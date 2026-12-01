@@ -2,377 +2,151 @@
 
 ## Unreleased
 
-The notification center. A new subpath, `@cloudlet/toast/center`, keeps the notifications the
-Toaster let go: a panel at the edge of the page that lists them newest first, gathered into groups,
-until the person or your app clears them. Connect it with `createNotificationCenter(controller)`
-right after you create the controller, render `<NotificationCenter center={center} />` next to the
-`Toaster`, and open it from your own button with `useNotificationCenter(center)`. Your backend can
-add notifications to it without a toast, `persist` keeps them across reloads, and
-`toasterAgent(controller, { center })` lets an agent read and drive it. The root entry does not load
-the subpath, and a controller without a center behaves exactly as before. Documentation:
+The notification center. A new subpath, `@cloudlet/toast/center`, shows your app's own
+notifications in a panel at the edge of the page: newest first, gathered into groups that stack and
+expand, with an unread state, actions and swipes. It takes an array from your app, wherever the
+notifications come from (a REST API, a WebSocket, local state), and never changes it: dismissing,
+clearing, actions and reading come back to you as callbacks, you update the array, and the panel
+animates the difference. Connect it in three lines: `const center = useNotificationCenter()`, spread
+`center.triggerProps` on your own button, and render
+`<NotificationCenter center={center} notifications={items} onDismiss={…} />`. It is apart from the
+Toaster: toasts never go into it, and the root entry does not load it. Documentation:
 https://cloudlet.dev/docs/components/notification-center. In a shadcn/ui project the registry item
 `notification-center` (`npx shadcn@latest add @cloudlet/notification-center`) adds the panel and a
-bell button with the unseen count on your theme's tokens, on top of this package. New for every app:
-`show` and `track` take `data`, `group` and `center`, and `toasterAgent`'s `subscribe` gets two
-fixes.
+bell button with a badge of the count you give it, on your theme's tokens. Swipes of the Toaster,
+the Island and the center no longer fly away after a few pixels on a trackpad.
 
 ### The center
 
-- `createNotificationCenter(controller, options?)` connects the notification center of a
-  controller. Connect it right after the controller is created: notifications admitted before it
-  connected never reach it. A second call on the same controller returns the same center and keeps
-  the first call's settings; a foreign controller throws a `TypeError`, and so do settings that are
-  not a plain object, an unknown field, a `groupBy` that is not a function and a `persist` that is
-  not a plain object with a nonempty `key`, a `storage` with `getItem` and `setItem` and a `revive`
-  function, the last two optional. `createNotificationCenter` connects and reads on the server
-  without the DOM.
-- A notification goes to the center by its `center` field, or else when it has a description, an
-  action or an operation, whatever its `attention`. "Saved" and other toasts that do not go to the
-  center behave as before: they close with `timeout`, still show while the center is open, and stay
-  when the center is cleared.
-- `getSnapshot()` lists the center's entries: live toasts that go to the center (`toast: true`) and
-  the notifications that have left the Toaster for it (`toast: false`), each with its wall-clock
-  `time` and its `group`, along with `open`, the `unseen` count and the `groups` (see Groups).
-  Entries keep their order by `time`, newest first, the later arrival first on a tie. The snapshot
-  object stays the same until the center changes, `subscribe` reports only such changes, and
-  `getServerSnapshot()` is a frozen empty one, so it fits `useSyncExternalStore`.
-- A toast that goes to the center stays 8 seconds when its spec gives no `duration` (a number or
-  `null` still decides), and an Island that opened by itself no longer holds its time; one the
-  person opened still does. When its time runs out it leaves the Toaster for the center as the same
-  notification: no `closed` event and no `onClose`, the same handle, `toast: false` in the center's
-  snapshot. There `getHandle`, `update` and `dismiss` still work, its operation settles and retries,
-  and an action started before it left still closes it on success or shows its failure;
-  `requestFocus` answers `not-visible`, `controller.clear()` and the Island's Clear all leave it
-  alone, `dispose()` closes it, and a `show` with its `dedupeKey` starts a new notification (its `id`
-  is still taken).
-- `open()` takes every live toast that goes to the center out of the Toaster at once, permanent
-  ones and those with an operation or an action in progress or a form being filled in included (the
-  values go with them), and the snapshot shows `open: true` and `unseen: 0`. An open Island on such a
-  toast moves to the next one that stays, or collapses; an auto-open, an agent's request and focus on
-  it are dropped. While the center is open, a new notification that goes to it is admitted straight
-  into the center: `admitted` (and `operation-started`) as usual, but no toast, no `presented`, no
-  auto-open and nothing the Toaster announces, and a full Toaster does not refuse it. `close()` only
-  closes the center: nothing comes back to the Toaster, and new arrivals count as unseen again. Both
-  answer `unchanged` when the center already is in that state and `disposed` after the controller is
-  disposed.
-- `add(spec)` puts a notification straight into the center without a toast, open or closed, such as
-  one your backend kept, with its own wall-clock `time` (milliseconds since the epoch; omitted, the
-  time it is added) and its `group`. The spec is checked as `show` checks one, `time` must be a
-  finite number, and `dedupeKey` and `center` are refused; the answer is `created`, or `rejected`
-  with `invalid-input`, `disposed`, `id-conflict` (the `id` belongs to a live toast or a notification
-  in the center, so loading the same notifications twice gives no duplicates) or `capacity`. It
-  sends `admitted` and counts as unseen while the center is closed.
-- The center keeps at most 100 notifications that have left the Toaster: one more closes the oldest
-  by time (`closed` with `clear` from `system`, and its `onClose`), and an `add` older than all of a
-  full center is refused with `capacity`; live toasts and the Toaster's missed count are not
-  affected.
-- `clear()` closes every notification of the center and every live toast that goes to it in one
-  commit (`clear` from `app`) and answers with how many it closed. `controller.clear()` and the
-  Island's Clear all still close only the Toaster's toasts, live ones that go to the center included;
-  the notifications that have left the Toaster stay.
+- `NotificationCenter` takes `notifications`, an array of `NotificationItem`: `id` (stable and
+  unique: the panel follows a notification by it across arrays), `title`, `description`, `time` (a
+  `Date` or milliseconds since the epoch), `group`, `kind`, `read`, `icon`, `actions`
+  (`{ id, label }[]`) and `data` (the app's own, handed back untouched). The panel shows them newest
+  first by `time` (equal times keep the array's order); an item without a string `id`, or with the
+  `id` of an earlier one, is left out. `kind` `success`, `error`, `info`, `warning` or `loading`
+  draws the Toaster's status icon and tint and a hidden word for screen readers; any other string is
+  the app's own kind (`data-kind` on the card).
+- The panel never changes the list. `onDismiss(id)` is asked by a card's clear button and by a
+  swipe, `onClear(ids)` by a group's two-step Clear (its ids, newest first) and by the header's
+  Clear all (every id), `onAction(id, actionId)` by an action button (the card stays unless the app
+  removes it), and `onRead(ids)` reports the unread notifications (`read: false`) the person has
+  seen: those listed when the panel opens and those that arrive while it is open on a visible page,
+  each id once per opening. With only `onClear`, a dismiss calls `onClear([id])`; with only
+  `onDismiss`, a clear calls it for each id; with neither, there are no clear buttons and no swipes.
+- Each new array is laid out against the previous one: a notification that arrives while the panel
+  is open grows in at the top and is spoken in the panel's polite live region; one the app took out
+  leaves as an inert copy while the others move to their places. A card swiped away flies on with
+  the swipe's speed when the app takes it out at once, and springs back when the app keeps it (a
+  server that confirms later, or refuses).
+- `renderNotification(item, parts)` draws a card's content from the default parts: `icon`, `title`
+  (the heading with `titleId`), `description`, `actions`, `time` (with the clear button in its
+  place), `content` (all of them as the default card lays them out), `dismiss()` and
+  `action(actionId)`. The panel keeps the card's frame, its motion and its swipe.
+- An unread notification (`read: false`) has a dot and `data-read="false"`, and a hidden "Unread"
+  before its title. The bell's count is the app's own, from its `read` flags.
 
-### New fields of `show` and `track`
+### The panel and your buttons
 
-- `group` (a nonempty key that gathers notifications into one group of the notification center)
-  and `center` (`true` sends the notification to the center, `false` keeps it out, omitted lets the
-  center's rule decide). Both are validated with their field path, kept with the notification,
-  absent from the Toaster's snapshot, and an `update` patch cannot change either. Without a
-  connected center nothing acts on them.
-- `data`, also taken by the center's `add`: the app's own JSON data about the notification
-  (`NotificationData`, exported from the root), such as which record of the app it stands for. It is
-  a plain JSON value of at most 4096 characters as `JSON.stringify` writes it; anything else (a
-  function, `NaN`, a `Date`, a cycle, an accessor) is rejected as `invalid-input` with a path under
-  `data`. The notification keeps a frozen copy, so changing the app's object afterwards changes
-  nothing; an `update` patch cannot change it. The notification center shows it as `entry.data`
-  (null without it); the Toaster's snapshot does not carry it.
-
-### The panel and your button
-
-- `useNotificationCenter(center)` gives `open`, `unseen` and `triggerProps` for the app's own button
-  (`aria-expanded`, `aria-haspopup: 'dialog'`, `aria-controls` naming the panel while it is open, and
-  a click that opens or closes the center as the person). A center takes as many buttons as the app
-  spreads these props on, from several hooks or from one: each of them opens and closes it, and a
-  button is the center's until its `ref` lets it go or it leaves the document.
-- `<NotificationCenter center={center} />` is a non-modal dialog portalled into `document.body` on
-  the Toaster's layer, named by its visible heading "Notifications", with a round close button and a
-  column of cards at the right edge (`side="left"` for the left; physical, also in RTL), newest
-  first, or "No notifications". Each card is the Island's card: its status icon and an `h3` title
-  (with a hidden word for its kind), the description, the form, the action, the link, retry and
-  cancellation of its operation, its progress ring at its value and an action's error, all acting as
-  the person; its time ("now", "2m", "1h", "3d", then a date) gives way to a clear button on hover
-  and while focus is in the card, and that button closes the notification with `close-button` from
-  `user`. A link in a card leaves the notification in the center. Tab goes from the header's buttons
-  to the cards from top to bottom, with no stop on the list itself. The server and the first client
-  render draw no panel, even for an open center.
-- Props: `center`, `side`, `theme`, `dir`, `labels`, `classNames` by part, `backdrop` (see
-  Backdrop), `motion`, `reducedMotion` and `nonce`. The labels are `title`, `close`, `clear`,
-  `empty`, `kind`, `time`, `retry` and `cancel`, with those of groups below. The column is
-  `--cloudlet-center-width` wide (392px, never more than the viewport less 12px); the panel's root
-  carries `.cloudlet-host`, so the Toaster's tokens and themes style it too.
-- The panel closes the way a non-modal panel does. Escape closes it while focus is in the panel (a
-  form field in a card included; its draft stays with the notification), on one of the center's
-  buttons or on the page's body, and no other Escape handler hears it; Escape in a field of the page
-  or during an IME composition is left alone. A primary press anywhere outside the panel and the
-  center's buttons closes it too, and the press goes on to the page, so the page under the center
-  stays live; a press on any of its buttons toggles it once.
-- Focus and announcements. Opening moves focus to the panel's heading (unless an agent opened it);
-  closing from inside the panel (or with focus on the body) moves it to the first of these a person
-  can still reach: the button that opened the center, what had focus before the panel opened, the
-  center's first button on the page. A card
-  cleared while focus is in it hands focus to the card that followed it, else to the heading. A
-  notification that arrives while the center is open is spoken in the center's own polite live
-  region ("title. description", 300 ms after it is shown); what was listed when it opened stays
-  silent, `announcementPriority: 'off'` is respected, and a closed center says nothing. The Toaster's
-  announcements do not change.
-- Motion. The drawer slides in from its edge and out again on one critically damped spring of its
-  position, the cards trailing one another (each next card 12 % of the way behind, up to the
-  eighth), the header appearing in the second half of the way and the backdrop following the
-  position; pressing the button again in the middle turns the drawer from where it is with the speed
-  it has. A closing panel is inert and hidden from assistive technology at once and leaves the
-  document when its drawer has left. A card that arrives in the open center grows in at the top like
-  the Toaster's first pill, a cleared card leaves like the Toaster's dismissed pill while the others
-  move up into place, and the time and the clear button in its place swap with a 4 px blur. A center
-  already open at the first client render is placed without motion. `motion` takes `timeScale` and
-  `overrides`, the same debugging channel as the Toaster's; `reducedMotion` works as the Toaster's
-  (the system and `data-reduced-motion` on an ancestor still win); `nonce` goes on the panel's own
-  `<style>`, whose CSSOM rules carry every frame (no style attribute). Under reduced motion, set live
-  by any of the three, the drawer and the list do not move: the column, the backdrop's layers and the
-  cards fade for 80 ms instead of the whole panel, so the blur keeps seeing the page while they fade,
-  and the progress spinner stands still.
-- The panel follows the fingers. Two fingers on a trackpad, or a finger, moving towards the drawer's
-  edge anywhere on its column drag the drawer with them (it resists outwards past open); let go past
-  30 % of the column's width, or with a flick, it closes as the person and keeps the speed it was
-  let go with, short of that it springs back open with that speed, at most 2 px a millisecond, so a
-  stream whose events arrive in a burst does not throw it past closed. Moving away from the edge on
-  a card drags the card, which fades as it goes; past the same threshold it is cleared as the person
-  with reason `swipe` and flies on while the others move up, short of it the card springs back at
-  the same speed at most. The thresholds, the 140 ms pause that ends a trackpad swipe and the 400 ms
-  lock on its momentum are the Toaster's. The list and the page outside the panel scroll vertically
-  as before; a sideways trackpad stream over the panel never reaches the browser's back and forward
-  swipe, and the momentum of a swipe that closed or cleared is swallowed to its end. Buttons and
-  fields start no swipe, the click after a drag is suppressed, sides count from the physical edge
-  (also in RTL), and reduced motion turns the swipes off while the buttons stay. The Toaster's swipes
-  do not change.
+- `useNotificationCenter(options?)` gives `open`, `setOpen` and `triggerProps` for the app's own
+  button (`aria-expanded`, `aria-haspopup: 'dialog'`, `aria-controls` naming the panel while it is
+  open, a `ref` and a click that opens or closes the center). Uncontrolled with `defaultOpen`, or
+  controlled with `open` and `onOpenChange`; `setOpen` is the same function every render. Spread
+  `triggerProps` on as many buttons as you like: each opens and closes the center, and focus comes
+  back to the one that opened it. `NotificationCenter` takes the result as `center`; without it the
+  panel takes `open`, `defaultOpen` and `onOpenChange` itself.
+- `<NotificationCenter />` is a non-modal dialog portalled into `document.body` on the Toaster's
+  layer, named by its visible heading "Notifications", with a round close button and a column of
+  cards at the right edge (`side="left"` for the left; physical, also in RTL), or "No
+  notifications". A card's time ("now", "2m", "1h", "3d", then a date) gives way to its clear button
+  on hover and while focus is in the card. Tab goes from the header's buttons to the cards from top
+  to bottom, with no stop on the list itself. The server and the first client render draw no panel,
+  even for an open center.
+- Props: `center`, `open`, `defaultOpen`, `onOpenChange`, `notifications`, `onDismiss`, `onClear`,
+  `onAction`, `onRead`, `renderNotification`, `side`, `theme`, `dir`, `labels`, `classNames` by
+  part, `backdrop`, `motion`, `reducedMotion` and `nonce`. The labels are `title`, `close`, `clear`,
+  `empty`, `kind`, `unread`, `time` and those of groups below; the column is
+  `--cloudlet-center-width` wide (392px, never more than the viewport less 12px), and the panel's
+  root carries `.cloudlet-host`, so the Toaster's tokens and themes style it too.
+- The panel closes the way a non-modal panel does: Escape while focus is in the panel, on one of the
+  center's buttons or on the page's body (no other Escape handler hears it; Escape in a field of the
+  page or during an IME composition is left alone), and a primary press anywhere outside the panel
+  and the center's buttons, which goes on to the page. Opening moves focus to the panel's heading;
+  closing from inside moves it to the button that opened the center, else to what had focus before,
+  else to the center's first button. A card that leaves while focus is in it hands focus to the card
+  that followed it, else to the heading.
+- Motion. The drawer slides in from its edge and out on one critically damped spring of its
+  position, the cards trailing one another (12 % of the way each, up to the eighth), the header
+  appearing in the second half of the way; pressing the button again mid-way turns it from where it
+  is. A closing panel is inert and hidden from assistive technology at once. `motion` takes
+  `timeScale` and `overrides`, the Toaster's debugging channel; `reducedMotion` works as the
+  Toaster's (the system and `data-reduced-motion` on an ancestor still win), and under reduced motion
+  the column, the backdrop's layers and the cards fade for 80 ms instead of moving; `nonce` goes on
+  the panel's own `<style>`, whose CSSOM rules carry every frame (no style attribute).
+- Swipes. Two fingers on a trackpad, or a finger, towards the drawer's edge drag the drawer (it
+  resists outwards past open); let go past the threshold, it asks the app to close the center and
+  keeps the swipe's speed. Away from the edge on a card, the card follows and fades; past the
+  threshold it asks the app to dismiss it. A sideways trackpad stream over the panel never reaches
+  the browser's back and forward swipe; buttons start no swipe, sides count from the physical edge,
+  and reduced motion turns the swipes off while the buttons stay.
 
 ### Groups
 
-- The snapshot's `groups` gather the entries with the same `group`, newest first, each group
-  standing where its newest entry stands, so a new notification of a group brings the group to the
-  top; an entry without a group is a group of its own with `key: null`. Each group carries
-  `expanded`, which only a group of two entries or more can be: it is changed by the person through
-  the center's own interface, never by an app method, every group is collapsed again when the center
-  opens, and a group that shrinks to one entry forgets it. Groups and their arrays stay the same
-  objects until they change, and the server snapshot has `groups: []`.
-- `createNotificationCenter(controller, { groupBy })` takes a function that gives an entry's group
-  key in place of the spec's `group` (the entry it receives carries the spec's): `null`, `undefined`
-  or anything but a nonempty string lets the entry stand alone, it is asked again only when the
-  entry changes, and when it throws the spec's `group` stands and one `callback-error` diagnostic
-  comes from `center.groupBy`; `entry.group` is the key the entry stands in.
-- The panel draws a group of two notifications or more as a stack: its newest card in full, up to
-  two edges of the cards under it, and a button below, "Deploys · 2 more", that expands it, as a
-  click anywhere on the stack does. The top card's actions and fields are inert and its own clear
-  button is not there; its title and description read, and the stack's Tab stops are its clear
-  button and the button. Expanded, the group shows all its cards under a row with its name and
-  count, which collapses it, and "Show less". A notification without a group and a group of one are
-  single cards. The group is a `role="group"` named "Deploys, 3 notifications", the button under a
-  collapsed stack has `aria-expanded="false"` and the name of an expanded one
-  `aria-expanded="true"`; its cards' titles are `h4`. When the pressed button leaves with the change,
-  focus goes to the name after expanding and to the button after collapsing; a swipe away from the
-  edge over a collapsed stack does nothing, and a card of an expanded group swipes on its own.
-- A group and the whole center clear in two presses, as the Island's Clear all does. An expanded
-  group's heading row gets "Clear" after "Show less", a collapsed stack a clear button in place of
-  its top card's time on hover and focus, and the panel's header "Clear all" before the close button
-  while the center holds two notifications or more. The first press arms the button: "Clear" and
-  "Clear all" turn into "Clear 3" in the same width, the stack's cross grows into a "Clear 3" pill,
-  all in the error tint, and a polite status says "Clear 3". The second press within 3 seconds
-  clears the group's notifications (live toasts included) or every notification of the center, each
-  `closed` with `clear-button` from `user`. A button disarms when its time runs out, when focus
-  leaves it, and when it leaves (the group collapsed or expanded, shrank to one card, the center fell
-  to one notification or closed); one is armed at a time, its count follows the group, and a double
-  click only arms it. After a group is cleared, focus goes to the first control of the next item of
-  the list, else to the panel's heading; after Clear all, to the heading over "No notifications".
-  Under reduced motion the labels change without a blur.
-- The stacks move. Expanding a group spreads its cards out of the stack to their places in the list,
-  and collapsing gathers them back, each card from where it looks (an edge lower and narrower) on a
-  spring that a click mid-way turns from its place and speed; the cards behind the edges stay in the
-  document, inert and hidden, and fade in and out as they come and go, an edge's content shows with a
-  blur, the cards below the group move on the reflow, and the heading row and the button under the
-  stack swap with a blur. While the cards still spread out, a click on them (not on a control)
-  collapses the group again. A notification arriving in a collapsed stack grows in on top as the old
-  top card sinks into the first edge; a cleared group or center leaves as inert copies all at once,
-  edges included, while the rest moves up and "No notifications" fades in. Under reduced motion the
-  cards take their places at once and only opacity changes.
-- New labels `group`, `more`, `stack`, `showLess`, `clearGroup`, `clearGroupConfirm`, `clearStack`
-  ("Clear Deploys", the stack's clear button), `clearAll` and `clearAllConfirm`; new parts `group`,
-  `group-header`, `group-title`, `show-less`, `group-list`, `edge`, `more`, `clear-all`,
-  `group-clear` and `stack-clear`. A motion constant `stack`, which `motion.overrides` takes, springs
-  partially: `step` (10 px) and `shrink` (0.06) for the edges, `expand` (stiffness 900, damping 60,
-  mass 2) and `collapse` (900, 45, mass 1), the springs of the Island's shape, `reveal` (160 ms),
-  `blur` (4 px) and `cascade` (0).
+- Notifications with the same nonempty `group` form a group, standing where its newest notification
+  stands. Two or more are a stack: the newest card in full, up to two edges of the cards under it,
+  and a button below, "Deploys · 2 more", that expands it, as a click on the stack does. Expanded,
+  the group shows all its cards under a row with its name and count and "Show less". The group is a
+  `role="group"` named "Deploys, 3 notifications"; its cards' titles are `h4`. Every group is
+  collapsed again when the center opens.
+- A group and the whole list clear in two presses, as the Island's Clear all does: "Clear" in an
+  expanded group's heading row, a clear button in place of a collapsed stack's top card's time, and
+  "Clear all" in the header from two notifications. The first press arms the button ("Clear 3", in
+  the error tint, said by a polite status); the second within 3 seconds calls `onClear` with the
+  ids. A button disarms when its time runs out, when focus leaves it and when it leaves.
+- The stacks move: expanding spreads the cards out of the stack on a spring that a click mid-way
+  turns, collapsing gathers them back, the heading row and the button under the stack swap with a
+  blur, and a notification arriving in a collapsed stack grows in on top.
+- Labels `group`, `more`, `stack`, `showLess`, `clearGroup`, `clearGroupConfirm`, `clearStack`,
+  `clearAll` and `clearAllConfirm`; parts `group`, `group-header`, `group-title`, `show-less`,
+  `group-list`, `edge`, `more`, `clear-all`, `group-clear` and `stack-clear`; a motion constant
+  `stack` (`step` 10 px, `shrink` 0.06, `expand` and `collapse` the Island's shape springs, `reveal`
+  160 ms, `blur` 4 px, `cascade` 0).
 
 ### Backdrop
 
-- `backdrop` is `blur` (the default), `tint` or `none`, any other value being `blur`; it changes live
-  without reopening, and the panel's root says which in `data-backdrop`. `blur` blurs the page under
-  the column and a band past it progressively: four layers of `backdrop-filter`, the strongest at the
-  edge and each next one half as strong towards the column's inner side, every layer in a box only
-  as wide as its masked band, under a tone; Safari and every browser on iOS and iPadOS get one blur
-  layer fading in from the band's inner edge, and the root says how many in `data-backdrop-layers`.
-  In a window narrower than 48rem and in a browser without `backdrop-filter` (Safari before 18 among
-  them) `blur` shows the tone of `tint`. `tint` is a tone of the background, even under the whole
-  column and fading out across the band; `none` draws nothing under the column, so the header and
-  "No notifications" stand on the page, their contrast the app's.
-- The blur turns into the tone of `tint` under the system's `prefers-reduced-transparency: reduce`
-  and under `data-reduced-transparency` on an ancestor of the panel (by presence, live, `<html>` or
-  `<body>`; the way for Safari, which does not tell the page the system's setting), which also makes
-  `data-backdrop` say `tint`; an app cannot turn the blur on against either.
-- New tokens on `.cloudlet-host` set its look without JavaScript: `--cloudlet-center-tint` (70%, the
-  tone's share of the background under the column), `--cloudlet-center-backdrop-reach` (160px, how
-  far the band reaches past the column), `--cloudlet-center-blur` (16px, the strongest radius) and
-  `--cloudlet-center-blur-tint` (the tone over the blur: 38% in the light theme and 58% in the dark
-  one, so a rule of yours for it names the theme as one for the dark colours does,
-  `.cloudlet-host[data-theme]`). With them the text that stands on the backdrop keeps 4.5:1 over a
-  busy page in both themes; on a backdrop the empty line, the button
-  under a stack and a group's count are in the foreground colour (muted with `none`), the button
-  under a stack shows a hover background as a group's heading does, and the header's Clear all and
-  close button and an expanded group's Show less and Clear are solid pills, armed or not, so the
-  page does not show through under their labels and the cross. In forced colours a center with a
-  backdrop gets a solid `Canvas` column instead, and one with `none` nothing.
-- The backdrop stands still while the drawer moves: it fades in as the drawer opens and pales as it
-  closes or follows the fingers towards its edge, each layer on its own, and a closed or leaving
-  center at the end of its way draws no blur. `motion.overrides` takes `backdrop: { layers,
-  scrollTint }` for the laboratory (`layers` from 1 to 8, which also applies in Apple engines;
-  `scrollTint: true` shows the tone alone while the page scrolls under the open center, the blur
-  layers fading out over 120 ms and back 150 ms after the last scroll, at once under reduced motion,
-  the center's own list not counting), and `NotificationCenterBackdropConstants` is exported.
-
-### Keeping notifications across reloads
-
-- `createNotificationCenter` takes a `persist` setting, `{ key, storage?, revive? }`: after every
-  change of its entries the center writes them to `localStorage` (or the `storage` given: anything
-  with `getItem` and `setItem`, such as `sessionStorage` or localforage) under `key`, at most once
-  per microtask and only when the text differs, as `{"version":1,"entries":[…]}`, newest first. An
-  entry is stored as data only (id, time, kind, priority, title, the text of its description, the
-  spec's `group`, a link in full or the kind and label of a command or a form, `data` and whether it
-  is unseen); an entry still loading is not stored, and values typed into a form never are. A
-  cleared center keeps the key with no entries, only the removals other tabs need (random
-  identifiers, no text). Without `persist`, and on the server, no storage is touched; a failed write
-  reports one `callback-error` diagnostic from `center.storage` and the center goes on in memory.
-- In a microtask after it connects, the center reads `key` and brings the stored entries back the
-  way `add` admits one, with their id, time, group and unseen mark; the app's `revive(stored)` gives
-  each back what the storage could not keep (a command, a form, rich content, an icon), returns
-  `null` to drop it, or nothing to take it as stored (a link works, a command or a form is gone, rich
-  content shows its announcement; it is stored again that way, its `data` kept for a later
-  `revive`). A notification already shown with the same id of the app wins over the stored one; text
-  that is not a stored document leaves the center empty with one `invalid-input` diagnostic from
-  `center.persist`, and a `revive` that throws or gives invalid content reports one diagnostic from
-  `center.revive`. Nothing is written until the entries are back; `clear()` before then drops them
-  and stores them as removed. A `getItem` that throws or rejects reports one `callback-error` diagnostic
-  from `center.storage`, and the center goes on in memory without writing until the page is loaded
-  again: it does not write its own entries over those it could not read.
-- A storage may answer with promises (over IndexedDB or a server): the entries come back when
-  `getItem` fulfils, keeping what the center admitted meanwhile, and writes go one at a time, a newer
-  one taking the place of the one waiting, so the storage receives the latest entries last; a
-  rejection is reported once, never left unhandled.
-- Open tabs of one origin keep one center under the same key. A notification that reaches the
-  center in one tab appears in the others quietly (no toast, counted as unseen, through `revive`,
-  with the system as the source of its `admitted` event); clearing one entry, a group or everything
-  closes it in every tab (reason `clear`, source `system`); opening the center in one tab marks its
-  entries seen in all of them, except that an entry arriving into the open center of a hidden tab
-  stays unseen there until the center opens again. Whether the center is open, expanded groups,
-  operations in progress and a later `update` of an entry's text stay with each tab. Tabs hear each
-  other through the `storage` event of `localStorage` and a `BroadcastChannel` named after the key,
-  so a storage of the app's own syncs too where `BroadcastChannel` exists; no option turns it off.
-  Each stored entry gets a random `uid`, and the document a `removed` list (`{ uid, time }`, the 200
-  newest), still `version: 1`; the document is written in one order (newest first, then by `uid`,
-  at most 100 entries), so tabs that agree stop writing. Two tabs writing at the same moment lose
-  nothing; one notification with the same app `id` in two tabs is one entry; an entry `revive`
-  drops with `null` is removed in every tab. A failed reading, the first or one after another tab
-  wrote, stops the tab touching the storage until the page is loaded again.
-
-### Agents
-
-- `toasterAgent(controller, { center })` from `@cloudlet/toast/agent` takes the notification center
-  of the same controller (another one, or anything else, throws a `TypeError`) and returns a
-  `ToasterCenterAgent`. Without `center` the adapter is unchanged, and an app that does not import
-  the center loads none of its code.
-- Its snapshot keeps the Toaster's records and adds the center's. Each toast's record says where it
-  stands in the center (`center: { group, time, unseen }`, or null for one that does not go there);
-  then come the center's record (`<name>:center`, `component: 'center'`, with `open`, `mounted`
-  (a `NotificationCenter` panel is mounted), `count` and `unseen`), and the groups in the order the
-  center shows them: a record for each group with a key (`<name>:group:<n>`,
-  `component: 'center-group'`, with `label`, `count`, `unseen`, `expanded` and the `entries` refs)
-  followed by its notifications that have left the Toaster (`component: 'center-notification'`, the
-  fields of a toast's record without `location`, `remainingMs` and `pauseReasons`, with `time` in
-  ISO 8601 UTC, `unseen` and `group`). A notification keeps one `ref` for its whole life: a toast
-  that leaves for the center becomes a `center-notification` record under the same ref. Neither
-  `data` nor a form's values reach the snapshot.
-- Its `subscribe` reports the center's changes and who made them. A toast that leaves for the center
-  keeps its `ref` and is `place` (`'toaster'` to `'center'`), by the system when its time ran out and
-  by whoever opened the center otherwise; a notification that arrives straight in the center (from
-  `add`, from storage, or while the center is open) is `present: true`, and its close
-  `present: false`. The center's record reports `open`, a group's record `expanded` (opening the
-  center collapses every group as whoever opened it). A record in the center reports `action`,
-  `operation` and `field:<name>` as a toast's record does; the unseen count, the counts and the
-  members of a group give no records. Without `center`, a toast that leaves for the center is now
-  `present: false` with the reason `center` instead of going quiet, and nothing is said of it
-  afterwards.
-- Steps an agent takes on its own, each as the agent (`source: 'agent'` in the change records) and
-  allowed unless the bridge's `allow` says no: `open` and `close` on the center's record; `expand`
-  and `collapse` on a group of two notifications or more while the center is open; `dismiss`,
-  `show`, `fill` (`args: [name, value]`), `cancel` and `retry` on a `center-notification`. `open`
-  and `show` need a mounted `NotificationCenter` and are refused while the person is using the
-  Toaster; `show` opens the center and expands the notification's group without moving focus.
-  `close` is refused while a form in the center holds text the person typed; `dismiss` closes the
-  notification for the reason `programmatic` (a running action or operation does not stop it) and is
-  refused when the person typed in its form; `fill` never writes over the person's text.
-- Steps that need a person. `press` and `submit` on a `center-notification` follow the action's
-  `agent` marker, as on a toast: `allow` runs, `confirm` runs only when the bridge's `allow` approves
-  it, `deny` is never listed and never runs. `clear` on the center's record (whenever the center
-  holds something) and on a group's record closes what the center lists there, live toasts that go
-  to it included, for the reason `clear` by the agent, and always needs the app's approval: the
-  approval is for the notifications the check saw, so a notification that joins or leaves before the
-  step runs makes it stale and nothing is cleared. Both are refused while a form there holds text the
-  person typed. A step that needs a person brings the center in front of them without moving focus:
-  on the notification, with its group expanded, for a press or a submit; open for a clear. While the
-  person is using the Toaster it waits for the end of the interaction and the attention delay, as
-  the Island does, and the newest request, for the Island or the center, wins; without a mounted
-  `NotificationCenter` it says so (`reached: false`). A toast's steps, and the Island they open, are
-  unchanged.
-- `verbs` describes the `center`, `center-group` and `center-notification` records, says when each
-  step needs a person, and that dismissing notifications one at a time is no way around a person
-  clearing a group or the whole center. With `{ center }`, the text it gives for the Toaster's
-  `clear` says what the step closes: every toast the Toaster shows, those that would go to the
-  notification center included, while the notifications already in the center stay, and that
-  clearing the center is `clear` on its record, a person's step. The step itself, and `verbs`
-  without `center`, are unchanged.
-- A press or a submit an agent started on a toast that then leaves for the notification center waits
-  for its outcome there: a failure in the center is reported as a failure, and a wait that ends while
-  the notification is open in the center is still pending rather than gone.
+- `backdrop` is `blur` (the default), `tint` or `none`, live, said in the root's `data-backdrop`.
+  `blur` blurs the page under the column and a band past it progressively: four layers of
+  `backdrop-filter` under a tone, one in Safari and every browser on iOS and iPadOS, and the tone of
+  `tint` in a window narrower than 48rem and without `backdrop-filter`. `tint` is a tone of the
+  background, even under the column and fading out across the band; `none` draws nothing.
+- The blur turns into the tone of `tint` under `prefers-reduced-transparency: reduce` and under
+  `data-reduced-transparency` on an ancestor of the panel. Tokens `--cloudlet-center-tint`,
+  `--cloudlet-center-backdrop-reach`, `--cloudlet-center-blur` and `--cloudlet-center-blur-tint`
+  set its look without JavaScript and keep the text on the backdrop at 4.5:1 over a busy page; in
+  forced colours a center with a backdrop gets a solid `Canvas` column. The backdrop fades with the
+  drawer, and `motion.overrides.backdrop` takes `layers` and `scrollTint` for the laboratory.
 
 ### API
 
-- `@cloudlet/toast/center` exports `createNotificationCenter`, `NotificationCenter` and
-  `useNotificationCenter`, and the types `NotificationCenterController`, `NotificationCenterEntry`,
-  `NotificationCenterGroup`, `NotificationCenterOptions`, `NotificationCenterSnapshot`,
-  `NotificationCenterSpec`, `NotificationCenterPersist`, `NotificationCenterStorage`,
-  `NotificationCenterStoredEntry`, `NotificationCenterRevived`, `NotificationCenterProps`,
-  `NotificationCenterComponent`, `NotificationCenterLabels`, `NotificationCenterPart`,
-  `NotificationCenterMotion`, `NotificationCenterMotionConstants`,
+- `@cloudlet/toast/center` exports `NotificationCenter` and `useNotificationCenter`, and the types
+  `NotificationItem`, `NotificationItemAction`, `NotificationParts`, `NotificationCenterProps`,
+  `NotificationCenterOpenOptions`, `NotificationCenterComponent`, `NotificationCenterLabels`,
+  `NotificationCenterPart`, `NotificationCenterMotion`, `NotificationCenterMotionConstants`,
   `NotificationCenterMotionOverrides`, `NotificationCenterBackdropConstants`,
-  `NotificationCenterTriggerProps`, `UseNotificationCenter` and `UseNotificationCenterResult`.
-- The root exports `NotificationData`; `NotificationSpec` and the options of `track` gain `group`,
-  `center` and `data`.
-- `@cloudlet/toast/agent` exports `ToasterCenterAgent`, `ToasterCenterAgentEntry`, `CenterEntry`,
-  `CenterGroupEntry`, `CenterNotificationEntry` and `CenterPlace`; `toasterAgent` takes
-  `options.center`.
+  `NotificationCenterTriggerProps`, `UseNotificationCenter` and `UseNotificationCenterResult`. The
+  root entry and `@cloudlet/toast/agent` are unchanged.
 
 ### Fixes
 
-- `toasterAgent`'s `subscribe`: every listener that throws reaches the controller's diagnostics as
-  its own `listener-error`, not only the first, and a second subscriber that subscribes while a
-  change is still being delivered no longer hears that change again (it gets an empty array, as the
-  first subscriber always did).
+- Swipes no longer fly away after a few pixels on a trackpad. The release speed was the last step
+  of the event stream, so wheel events delivered in a burst gave huge speeds and a flick of 24 px
+  committed. Now the speed is measured over the last 100 ms of the swipe and capped at 3 px a
+  millisecond, and a swipe commits past 40 % of the swiped dimension or as a real flick: at least
+  60 px released at 0.6 px a millisecond or faster (a flick back still cancels, and a pause before
+  letting go is no flick). The content follows the finger 1:1. This applies to the Toaster's pill,
+  the Island's slides and its collapse, and the notification center.
+- A pending operation's cancel button always reads `labels.cancel`: it leaves once cancellation is
+  requested, so `labels.cancellationRequested` was never shown and is now documented as kept for
+  compatibility only.
 
 ## 1.4.1 — 2026-11-29
 

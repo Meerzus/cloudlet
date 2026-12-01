@@ -226,10 +226,10 @@ const TOAST_RUNTIME = ['CloudletProvider', 'Toaster', 'createCloudlet', 'useClou
 const REACT_PEERS = ['react', 'react/jsx-runtime', 'react-dom', 'react-dom/server'];
 // The adapter and its port: whoever imports only the package root must not load them.
 const AGENT_MODULES = ['dist/agent.js', 'dist/core/agent-port.js'];
-// The notification center's entry, its core module, its storage, its client facade, its panel and
-// the panel's backdrop: likewise never loaded by the root.
-const CENTER_MODULES = ['dist/center.js', 'dist/core/center.js', 'dist/core/center-persist.js', 'dist/center-react.js', 'dist/react/center.js', 'dist/react/center-backdrop.js'];
-const CENTER_EXPORTS = ['NotificationCenter', 'createNotificationCenter', 'useNotificationCenter'];
+// The notification center's entry, its client facade, its panel and the panel's backdrop: likewise
+// never loaded by the root.
+const CENTER_MODULES = ['dist/center.js', 'dist/center-react.js', 'dist/react/center.js', 'dist/react/center-backdrop.js'];
+const CENTER_EXPORTS = ['NotificationCenter', 'useNotificationCenter'];
 
 async function checkToast(directory, archive) {
   const { manifest, packageRoot } = archive;
@@ -272,18 +272,14 @@ async function checkToast(directory, archive) {
   for (const module of ['dist/core/bridge.js', 'dist/react.js', 'dist/react/renderer.js']) {
     assert.ok(!agentGraph.has(module), `The agent entry reaches ${module}`);
   }
-  // The adapter reads a notification center through the core's hook: an app with the adapter and
-  // no center loads none of the center's modules.
   for (const module of CENTER_MODULES) assert.ok(!agentGraph.has(module), `The agent entry reaches ${module}`);
-  // The center reaches the core through its kernel and builds its cards from the Island's card
-  // parts, never through the Toaster's host, the renderer, the bridge or the agent adapter. Its React
-  // values pass through their own client facade.
+  // The center shows the app's own list: it reaches no controller, never the Toaster's host, the
+  // renderer, the bridge or the agent adapter. Its React values pass through their own client facade.
   const centerEntry = await readFile(join(packageRoot, 'dist/center.js'), 'utf8');
   assert.match(centerEntry, /from\s+["']\.\/center-react\.js["']/u, 'The center\'s React exports must pass through the client boundary');
   const centerGraph = await moduleGraph(packageRoot, 'dist/center.js');
-  assert.ok(CENTER_MODULES.every((module) => centerGraph.has(module)) && centerGraph.has('dist/core/controller.js'), 'The center entry must reach its modules and the core');
-  assert.ok(centerGraph.has('dist/react/card.js'), 'The center entry must build its cards from the card parts');
-  for (const module of ['dist/react.js', 'dist/react/host.js', 'dist/react/renderer.js', 'dist/react/bindings.js', 'dist/core/bridge.js', ...AGENT_MODULES]) {
+  assert.ok(CENTER_MODULES.every((module) => centerGraph.has(module)), 'The center entry must reach its modules');
+  for (const module of ['dist/react.js', 'dist/react/host.js', 'dist/react/renderer.js', 'dist/react/bindings.js', 'dist/core/bridge.js', 'dist/core/controller.js', ...AGENT_MODULES]) {
     assert.ok(!centerGraph.has(module), `The center entry reaches ${module}`);
   }
   for (const path of files.filter((path) => path.startsWith('dist/'))) {
@@ -393,64 +389,18 @@ async function checkToast(directory, archive) {
     read.dispose();
     assert.deepEqual(view.snapshot(), [], 'A disposed controller yields no records');
 
-    // The notification center connects and reads on the server: no DOM, timers or listeners either.
+    // The notification center imports and renders on the server: no panel, no DOM, timers or listeners.
     const centerEntry = await import(${JSON.stringify(`${manifest.name}/center`)});
-    assert.deepEqual(Object.keys(centerEntry).sort(), ${JSON.stringify(CENTER_EXPORTS)}, 'The center subpath exports exactly createNotificationCenter, NotificationCenter and useNotificationCenter');
-    const kept = namespace.createCloudlet();
-    const center = centerEntry.createNotificationCenter(kept);
-    assert.equal(centerEntry.createNotificationCenter(kept), center, 'A second call returns the same center');
-    assert.deepEqual(center.getSnapshot(), { open: false, entries: [], groups: [], unseen: 0 });
-    assert.equal(center.getSnapshot(), center.getSnapshot(), 'An unchanged center returns the same snapshot');
-    const stopCenter = center.subscribe(() => {});
-    kept.show({ title: 'Saved' });
-    kept.show({ title: 'Kept', description: { kind: 'text', text: 'For the center' }, group: 'packed' });
-    const centerRead = center.getSnapshot();
-    assert.deepEqual(centerRead.entries.map((entry) => [entry.content.title, entry.group, entry.toast, typeof entry.time]), [['Kept', 'packed', true, 'number']]);
-    assert.equal(centerRead.unseen, 1);
-    assert.deepEqual(centerRead.groups.map((group) => [group.key, group.entries.length, group.expanded]), [['packed', 1, false]]);
-    // The adapter reads the center on the server too, through the core: no panel is mounted there.
-    const centerView = adapter.toasterAgent(kept, { center });
-    assert.deepEqual(centerView.snapshot().map((entry) => [entry.ref, entry.component]),
-      [['toaster', 'toaster'], ['toaster:1', 'notification'], ['toaster:2', 'notification'], ['toaster:center', 'center'], ['toaster:group:1', 'center-group']]);
-    assert.equal(centerView.snapshot()[3].mounted, false);
-    assert.equal(centerView.snapshot()[1].center.group, 'toaster:group:1');
-    const stranger = namespace.createCloudlet();
-    assert.throws(() => adapter.toasterAgent(stranger, { center }), TypeError, 'A center of another controller is refused');
-    stranger.dispose();
-    assert.deepEqual(center.getServerSnapshot(), { open: false, entries: [], groups: [], unseen: 0 });
-    // The panel renders nothing on the server, even for an open center; the hook's button renders closed.
-    assert.equal(center.open().status, 'applied');
-    function Bell() {
-      const { triggerProps } = centerEntry.useNotificationCenter(center);
-      const { ref, ...rest } = triggerProps;
-      return createElement('button', { type: 'button', ...rest }, 'Bell');
+    assert.deepEqual(Object.keys(centerEntry).sort(), ${JSON.stringify(CENTER_EXPORTS)}, 'The center subpath exports exactly NotificationCenter and useNotificationCenter');
+    function Inbox() {
+      const center = centerEntry.useNotificationCenter({ defaultOpen: true });
+      const { ref, ...rest } = center.triggerProps;
+      return createElement('div', null, createElement('button', { type: 'button', ...rest }, 'Bell'),
+        createElement(centerEntry.NotificationCenter, { center, notifications: [{ id: 'a', title: 'Kept', time: 0, read: false }] }));
     }
-    const centerHtml = renderToString(createElement('div', null, createElement(Bell), createElement(centerEntry.NotificationCenter, { center })));
-    assert.equal(centerHtml, '<div><button type="button" aria-expanded="false" aria-haspopup="dialog">Bell</button></div>', 'The center renders no panel on the server');
-    stopCenter();
-    kept.dispose();
-    // A center that keeps its entries never calls its storage on the server. It looks for a
-    // \`document\` to know it runs in a page, so here the document is absent, as on a real server,
-    // rather than guarded; \`localStorage\` stays guarded.
-    delete globalThis.document;
-    const storageCalls = [];
-    const trap = { getItem: (key) => { storageCalls.push(['getItem', key]); return null; },
-      setItem: (key) => { storageCalls.push(['setItem', key]); }, removeItem: (key) => { storageCalls.push(['removeItem', key]); } };
-    const stored = namespace.createCloudlet();
-    const storedCenter = centerEntry.createNotificationCenter(stored, { persist: { key: 'probe:center', storage: trap } });
-    storedCenter.add({ title: 'Stored', time: 0 });
-    stored.show({ title: 'Live', description: { kind: 'text', text: 'For the center' } });
-    await Promise.resolve();
-    storedCenter.clear();
-    await Promise.resolve();
-    stored.dispose();
-    assert.deepEqual(storageCalls, [], 'The center calls no storage on the server');
-    const local = namespace.createCloudlet();
-    centerEntry.createNotificationCenter(local, { persist: { key: 'probe:local' } }).add({ title: 'Local', time: 0 });
-    await Promise.resolve();
-    local.dispose();
-    Object.defineProperty(globalThis, 'document', { configurable: true, get: fail('document') });
-    assert.deepEqual(resourceCalls, [], 'Cloudlet first import, SSR, unmounted lifecycle, the agent read and the center read must not read DOM or allocate timers/listeners');
+    const centerHtml = renderToString(createElement(Inbox));
+    assert.ok(centerHtml.startsWith('<div><button type="button" aria-expanded="true" aria-controls="cloudlet-center-') && centerHtml.endsWith('" aria-haspopup="dialog">Bell</button></div>'), 'The center renders no panel on the server, even open: ' + centerHtml);
+    assert.deepEqual(resourceCalls, [], 'Cloudlet first import, SSR, unmounted lifecycle, the agent read and the center render must not read DOM or allocate timers/listeners');
   `;
   run(directory, 'module', probe);
   const commonJsProbe = `
@@ -466,11 +416,11 @@ async function checkToast(directory, archive) {
     assert.deepEqual(Object.keys(adapter).filter((key) => key !== '__esModule'), ['toasterAgent'], 'require() of the agent subpath exposes exactly toasterAgent');
     assert.ok(require.resolve(${JSON.stringify(`${manifest.name}/center`)}).endsWith('/dist/center.js'), 'CommonJS resolution must reach the center subpath');
     const centerEntry = require(${JSON.stringify(`${manifest.name}/center`)});
-    assert.deepEqual(Object.keys(centerEntry).filter((key) => key !== '__esModule').sort(), ${JSON.stringify(CENTER_EXPORTS)}, 'require() of the center subpath exposes exactly its three values');
+    assert.deepEqual(Object.keys(centerEntry).filter((key) => key !== '__esModule').sort(), ${JSON.stringify(CENTER_EXPORTS)}, 'require() of the center subpath exposes exactly its two values');
   `;
   run(directory, 'commonjs', commonJsProbe);
   await typecheckConsumer(directory, 'package-contracts.ts', ['ES2022', 'DOM']);
-  console.log(`${manifest.name}: ${files.length} packed files, ESM/CSS/agent/center exports, peer boundaries, navigable declaration maps, client boundary, root graph free of the agent adapter and the notification center (${rootGraph.size} modules), center subpath graph through its client facade and the card parts, free of the host, renderer, bridge and agent adapter (${centerGraph.size} modules), cold no-DOM import/SSR, CommonJS require() through the default condition, guarded notification/operation lifecycle, server-side agent snapshot and notification center snapshot, ${common.rejectedDeepImports} rejected deep imports, strict tarball React consumer typecheck.`);
+  console.log(`${manifest.name}: ${files.length} packed files, ESM/CSS/agent/center exports, peer boundaries, navigable declaration maps, client boundary, root graph free of the agent adapter and the notification center (${rootGraph.size} modules), center subpath graph through its client facade, free of the controller, host, renderer, bridge and agent adapter (${centerGraph.size} modules), cold no-DOM import/SSR, CommonJS require() through the default condition, guarded notification/operation lifecycle, server-side agent snapshot, notification center server render, ${common.rejectedDeepImports} rejected deep imports, strict tarball React consumer typecheck.`);
 }
 
 async function checkAgent(directory, archive) {
