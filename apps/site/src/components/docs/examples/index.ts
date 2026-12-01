@@ -12,6 +12,7 @@ import { KeepAcrossReloads } from './notification-center/keep';
 import { CenteredSteps } from './onboarding/centered';
 import { Checklist } from './onboarding/checklist';
 import { ControlledStep } from './onboarding/controlled';
+import { DragTour } from './onboarding/drag';
 import { MenuTour } from './onboarding/menu';
 import { RingTour } from './onboarding/no-overlay';
 import { Remind } from './onboarding/remind';
@@ -49,6 +50,7 @@ export const EXAMPLES: Readonly<Record<string, ComponentType>> = {
   'onboarding/centered': CenteredSteps,
   'onboarding/checklist': Checklist,
   'onboarding/controlled': ControlledStep,
+  'onboarding/drag': DragTour,
   'onboarding/menu': MenuTour,
   'onboarding/no-overlay': RingTour,
   'onboarding/remind': Remind,

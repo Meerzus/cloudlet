@@ -3,8 +3,8 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { springEasing, type SpringConfig } from '@/lib/spring';
-import { resolveTarget, targetShown } from './geometry';
-import { MOTION, Onboarding, prefersStill, snapshot, useControllable, type OnboardingFinish, type OnboardingStep, type OnboardingWait } from './onboarding';
+import { resolveTarget, targetShown, type ResolveOptions } from './geometry';
+import { MOTION, Onboarding, prefersStill, snapshot, useControllable, useTargetWarnings, type OnboardingFinish, type OnboardingStep, type OnboardingWait } from './onboarding';
 import { SPRING_STEP, SpringChannel } from './spring-channel';
 import {
   checklistProgress,
@@ -112,6 +112,8 @@ export interface OnboardingChecklistProps {
   readonly labels?: Partial<OnboardingChecklistLabels>;
   /** Moves without growth, like the system's reduced motion or a `data-reduced-motion` ancestor of `<body>`. */
   readonly reducedMotion?: boolean;
+  /** The attribute a `{ testId }` target is found by, as in the tour: `data-testid` by default. */
+  readonly testIdAttribute?: string | undefined;
   /** Class on the checklist; set `--onboarding-*` and `--onboarding-checklist-*` variables through it. */
   readonly className?: string;
 }
@@ -297,8 +299,8 @@ const focusLost = (document: Document) => {
 const NO_DONE: readonly string[] = [];
 
 /** The step's target is on the page and shown, as the tour looks for it. */
-function targetThere(step: OnboardingStep, document: Document): boolean {
-  const element = resolveTarget(step.target, document);
+function targetThere(step: OnboardingStep, document: Document, options: ResolveOptions): boolean {
+  const element = resolveTarget(step.target, document, options);
   return element !== null && targetShown(element);
 }
 
@@ -308,9 +310,14 @@ function waitsNot(step: OnboardingStep): boolean {
   return Number.isNaN(limit) || limit <= 0;
 }
 
-/** A task with a target is done by acting on it: without its own `advanceOn`, by pressing it. */
+/**
+ * A task with a target is done by acting on it — its `advanceOn`, or a press without one — and, unless
+ * the step says `requireAction: false`, only so: its show has no Done, so a task is not marked done
+ * without being done. With `requireAction: false` the show's Done marks it too.
+ */
 function asShown(step: OnboardingStep): OnboardingStep {
-  return step.target === undefined || step.advanceOn !== undefined ? step : { ...step, advanceOn: 'click' };
+  if (step.target === undefined) return step;
+  return { ...step, advanceOn: step.advanceOn ?? 'click', requireAction: step.requireAction ?? true };
 }
 
 /** The task the checklist's tour shows: `open` until the show leaves, `exit` how it leaves when the checklist closes it. */
@@ -343,9 +350,11 @@ interface Show {
  * tour's `Onboarding` of that one step, grown out of the pill: a ring on its target (`overlay="dim"`
  * darkens the page around it) and a pill with the step's title and text. The step's `before`, its
  * wait for the target and its `advanceOn` work as in the tour. Acting on the target — pressing it, or
- * the step's own `advanceOn` event — marks the task done; a task without a target stands in the
- * centre and its Done marks it; a target that was not found leaves the pill in the centre with Close
- * alone, and nothing is marked. Close and Esc end the show. Focus goes back to the pill.
+ * the step's own `advanceOn` event — marks the task done, and only that: the show has no Done unless
+ * the step says `requireAction: false`, when its Done marks the task too. A task without a target
+ * stands in the centre and its Done marks it; a target that was not found leaves the pill in the
+ * centre with Close alone, and nothing is marked. Close and Esc end the show. Focus goes back to the
+ * pill.
  *
  * Renders into `<body>` with `position: fixed`, below the tour's layer, nothing on the server. With
  * `storageKey` it remembers what was done and how it finished. Styles: checklist.css, imported here
@@ -370,9 +379,11 @@ export function OnboardingChecklist({
   overlay = 'none',
   labels: partial,
   reducedMotion = false,
+  testIdAttribute,
   className,
 }: OnboardingChecklistProps) {
   const labels = { ...DEFAULT_CHECKLIST_LABELS, ...partial };
+  useTargetWarnings(steps, testIdAttribute);
   const [open, setOpen, setOwnOpen] = useControllable(openProp, defaultOpen, onOpenChange);
   const [expanded, setExpanded, setOwnExpanded] = useControllable(expandedProp, defaultExpanded, onExpandedChange);
   const [active, setActive, setOwnActive] = useControllable<string | null>(activeProp, null, onActiveChange);
@@ -645,17 +656,23 @@ export function OnboardingChecklist({
   // A task's show. The active task — pressed, or set by the app — folds the panel, then the next
   // commit puts focus on the pill and opens the tour with that one step, so the show grows out of the
   // pill and its close brings focus back there. Acting on the target (the tour's `completed`) marks
-  // the task done; Close, Esc and Skip only end the show. A task with a target that was not found
-  // (the tour stopped waiting without it) is not marked: its pill has no Done, and → closes it.
+  // the task done, as does Done where the step allows it; Close, Esc and Skip only end the show. A
+  // task with a target that was not found (the tour stopped waiting without it) is not marked: its
+  // pill has no Done, and → closes it.
   const [show, setShow] = useState<Show | null>(null);
   const [arming, setArming] = useState<string | null>(null);
-  /** The shown task's target was not found: the tour's `completed` does not mark it. */
+  /** The shown task's target was not found: the tour's `completed` does not mark it, and its pill shows no Done. */
   const lost = useRef(false);
+  const [lostShown, setLostShown] = useState(false);
+  const markLost = (value: boolean) => {
+    lost.current = value;
+    setLostShown(value);
+  };
   /** The task whose show the person ended: the change of `active` it asked for is not asked again. */
   const released = useRef<string | null>(null);
   const activeKey = showing && active !== null && !doneSet.has(active) && steps.some((step) => step.id === active) ? active : null;
-  const current = useRef({ steps, show, active, showing, doneSet });
-  current.current = { steps, show, active, showing, doneSet };
+  const current = useRef({ steps, show, active, showing, doneSet, testIdAttribute });
+  current.current = { steps, show, active, showing, doneSet, testIdAttribute };
   useLayoutEffect(() => {
     if (activeKey === null) {
       setArming(null);
@@ -678,7 +695,7 @@ export function OnboardingChecklist({
     if (!step) return;
     const own = pill.current;
     if (canFocus(own) && own.ownerDocument.activeElement !== own) own.focus({ preventScroll: true });
-    lost.current = false;
+    markLost(false);
     setShow({ step, open: true, exit: 'collapse' });
   }, [arming]);
   // A target the tour does not wait for (`timeout: 0`) and that is not there: the step stands in the centre at once.
@@ -686,13 +703,13 @@ export function OnboardingChecklist({
   useLayoutEffect(() => {
     const step = current.current.show?.step;
     if (showId === null || !step || step.target === undefined || !waitsNot(step)) return;
-    if (!targetThere(step, document)) lost.current = true;
+    if (!targetThere(step, document, { testIdAttribute: current.current.testIdAttribute })) markLost(true);
   }, [showId]);
   const onShowWait = (wait: OnboardingWait | null) => {
     const now = current.current.show;
     // The wait ended: the target came, or the timeout ran out without it.
     if (wait !== null || !now?.open || now.step.target === undefined) return;
-    lost.current = !targetThere(now.step, document);
+    markLost(!targetThere(now.step, document, { testIdAttribute: current.current.testIdAttribute }));
   };
   const onShowFinish = ({ reason, step: id }: OnboardingFinish) => {
     setShow((now) => (now ? { ...now, open: false } : now));
@@ -714,7 +731,8 @@ export function OnboardingChecklist({
       exit={show?.exit ?? 'collapse'}
       labels={{ skip: labels.close }}
       reducedMotion={reducedMotion}
-      className={`onboarding-checklist-show${shownStep?.target === undefined ? '' : ' onboarding-checklist-show-aimed'}${className ? ` ${className}` : ''}`}
+      testIdAttribute={testIdAttribute}
+      className={`onboarding-checklist-show${shownStep?.target === undefined ? '' : ' onboarding-checklist-show-aimed'}${shownStep?.target !== undefined && lostShown ? ' onboarding-checklist-show-lost' : ''}${className ? ` ${className}` : ''}`}
     />
   );
 
