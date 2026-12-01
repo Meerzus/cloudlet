@@ -386,8 +386,10 @@ try {
     // The narrowest phone (320 px): no page scrolls sideways.
     if (name.startsWith('phone') && options.reducedMotion !== 'reduce') {
       entry.narrow = {};
+      // The pages this check measures, so a summary of the report knows when it is complete.
+      entry.narrowPages = PAGES.filter((path) => path !== '/toaster/frame');
       await page.setViewportSize({ width: 320, height: 640 });
-      for (const path of PAGES.filter((path) => path !== '/toaster/frame')) {
+      for (const path of entry.narrowPages) {
         trace(`${name} ${path}: 320 px`);
         await renew({ width: 320, height: 640 });
         await visit(page, path);
