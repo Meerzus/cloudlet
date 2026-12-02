@@ -15,13 +15,24 @@ export interface GuideEntry {
 export interface GuideChannel {
   /** The newest content; the host draws it only while the core's guest is set. */
   readonly entry: () => GuideEntry | null;
+  /** Where the guide comes to rest: its box once the shape has settled (React's `frame`). */
   readonly frame: () => IslandGuideFrame | null;
+  /** Where the shape is drawn at this frame of its spring (`subscribeFrame`). */
+  readonly live: () => IslandGuideFrame | null;
   readonly set: (owner: object, content: IslandGuideContent) => void;
   /** Forgets the content and the frame, if `owner` put them there. */
   readonly clear: (owner: object) => void;
-  /** The host reports where it drew the guide, or null; an equal frame notifies no one. */
+  /**
+   * The host reports where the guide comes to rest, or null; an equal frame notifies no one. Null
+   * also clears the live frame.
+   */
   readonly setFrame: (frame: IslandGuideFrame | null) => void;
+  /** The host reports the shape of each frame of its spring; an equal frame notifies no one. */
+  readonly setLive: (frame: IslandGuideFrame | null) => void;
+  /** Content and resting frame: React's store (`useSyncExternalStore`). */
   readonly subscribe: (listener: () => void) => () => void;
+  /** Every live frame, outside React: no render per frame. */
+  readonly subscribeFrame: (listener: () => void) => () => void;
 }
 
 const channels = new WeakMap<object, GuideChannel>();
@@ -34,11 +45,21 @@ export function guideChannel(controller: object): GuideChannel {
   if (channel) return channel;
   let entry: GuideEntry | null = null;
   let frame: IslandGuideFrame | null = null;
+  let live: IslandGuideFrame | null = null;
   const listeners = new Set<() => void>();
+  const frameListeners = new Set<() => void>();
   const notify = () => { for (const listener of [...listeners]) listener(); };
+  const notifyFrame = () => { for (const listener of [...frameListeners]) listener(); };
+  const copy = (next: IslandGuideFrame | null) => next && Object.freeze({ x: next.x, y: next.y, width: next.width, height: next.height });
+  const setLive = (next: IslandGuideFrame | null) => {
+    if (sameFrame(live, next)) return;
+    live = copy(next);
+    notifyFrame();
+  };
   channel = Object.freeze<GuideChannel>({
     entry: () => entry,
     frame: () => frame,
+    live: () => live,
     set(owner, content) {
       entry = Object.freeze({ owner, content });
       notify();
@@ -48,15 +69,22 @@ export function guideChannel(controller: object): GuideChannel {
       entry = null;
       frame = null;
       notify();
+      setLive(null);
     },
     setFrame(next) {
+      if (!next) setLive(null);
       if (sameFrame(frame, next)) return;
-      frame = next && Object.freeze({ x: next.x, y: next.y, width: next.width, height: next.height });
+      frame = copy(next);
       notify();
     },
+    setLive,
     subscribe(listener) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
+    },
+    subscribeFrame(listener) {
+      frameListeners.add(listener);
+      return () => { frameListeners.delete(listener); };
     },
   });
   channels.set(controller, channel);

@@ -7,6 +7,7 @@ import {
 } from '../../packages/toast/src/index.js';
 import { useIslandGuide, type IslandGuideContent, type UseIslandGuideResult } from '../../packages/toast/src/guide.js';
 import { getControllerKernel } from '../../packages/toast/src/core/controller.js';
+import { motionControl } from '../support/motion-mock.js';
 
 const controllers: ReactCloudletController[] = [];
 function controller(options: Parameters<typeof createCloudlet>[0] = {}) {
@@ -56,16 +57,17 @@ describe('useIslandGuide', () => {
     expect(box).not.toBeNull();
     expect(host()).toHaveAttribute('data-guide', '');
     expect(box).toHaveAccessibleName('Create a project');
-    expect(within(box).getByText('1/3')).toHaveClass('cloudlet-guide-counter');
+    expect(within(box).getByText('1/3').parentElement).toHaveClass('cloudlet-guide-counter');
     expect(within(box).getByText('Projects keep your files together.')).toHaveClass('cloudlet-guide-body');
     expect(within(box).getAllByRole('button').map(button => button.textContent)).toEqual(['Skip', 'Back', 'Next']);
     expect(within(box).getByRole('button', { name: 'Next' })).toHaveAttribute('data-variant', 'primary');
     expect(within(box).getByRole('button', { name: 'Skip' })).toHaveAttribute('data-variant', 'quiet');
     expect(within(box).getByRole('button', { name: 'Back' })).toHaveAttribute('data-variant', 'default');
     expect(within(box).getByRole('button', { name: 'Back' })).toBeDisabled();
-    // No close button and, with an empty stack, no badge.
+    // No close button and, with an empty stack, no badge (it is drawn hidden).
     expect(within(box).queryByRole('button', { name: /close/i })).toBeNull();
-    expect(box.querySelector('.cloudlet-badge')).toBeNull();
+    expect(motionControl.calls).toContain('guide:badge:false');
+    expect(motionControl.calls).not.toContain('guide:badge:true');
     expect(guide().active).toBe(true);
     // jsdom's measured box (tests/setup/react.ts).
     expect(guide().frame).toEqual({ x: 0, y: 0, width: 352, height: 56 });
@@ -167,6 +169,7 @@ describe('useIslandGuide', () => {
     // The pill is in the hidden shell: out of reach.
     expect(screen.queryByRole('button', { name: 'Deployed' })).toBeNull();
     expect(guideBox()!.querySelector('.cloudlet-guide-badge')).toHaveTextContent('1');
+    expect(motionControl.calls).toContain('guide:badge:true');
     act(() => { instance.show({ title: 'Invoice paid', attention: 'open' }); });
     expect(guideBox()!.querySelector('.cloudlet-guide-badge')).toHaveTextContent('2');
     expect(document.querySelectorAll('.cloudlet-stack > [data-cloudlet-tail]')).toHaveLength(0);
@@ -234,5 +237,138 @@ describe('useIslandGuide', () => {
       expect(element, part).not.toBeNull();
     }
     expect(guideBox()!.querySelector('.app-badge')).toHaveClass('cloudlet-guide-badge');
+  });
+});
+
+describe('Island guide motion', () => {
+  const guideCalls = () => motionControl.calls.filter(call => call.startsWith('guide:'));
+
+  it('grows out of a dot when the stack is empty, then morphs to each step and blur-swaps what changed', () => {
+    const instance = controller();
+    render(tree(instance, <Probe name="tour" />));
+    act(() => { guide().show(step()); });
+    // Placed on the dot at once, faded in, then the shape springs to the laid-out box and the content follows.
+    expect(guideCalls()).toEqual(expect.arrayContaining(['guide:hide', 'guide:fade:1', 'guide:content:true', 'guide:shape:instant', 'guide:shape:open']));
+    expect(guideCalls().indexOf('guide:shape:instant')).toBeLessThan(guideCalls().indexOf('guide:shape:open'));
+    motionControl.calls = [];
+    motionControl.hold();
+    act(() => { guide().show(step({ title: 'Invite a teammate', counter: '2/3' })); });
+    expect(guideCalls()).toEqual(expect.arrayContaining(['guide:swap:header', 'guide:swap:page']));
+    expect(guideCalls()).not.toContain('guide:swap:body');
+    // The outgoing copies hold the old texts until their swap ends.
+    expect(guideBox()!.querySelector('.cloudlet-guide-title-out')).toHaveTextContent('Create a project');
+    expect(guideBox()!.querySelector('.cloudlet-guide-counter-out')).toHaveTextContent('1/3');
+    expect(guideBox()!.querySelector('.cloudlet-guide-title-out')).toHaveAttribute('inert');
+    act(() => motionControl.flush());
+    expect(guideBox()!.querySelector('.cloudlet-guide-title-out')).toBeEmptyDOMElement();
+    // A text that appears has nothing to picture: only its incoming side fades in.
+    motionControl.calls = [];
+    act(() => { guide().show(step({ body: undefined })); });
+    act(() => { guide().show(step({ body: 'Back again.' })); });
+    expect(guideCalls()).toContain('guide:swap:body:in');
+  });
+
+  it('opens out of the pill when notifications wait: it starts on the pill and its picture fades', () => {
+    const instance = controller();
+    instance.show({ title: 'Deployed', attention: 'stack' });
+    render(tree(instance, <Probe name="tour" />));
+    motionControl.calls = [];
+    motionControl.hold();
+    act(() => { guide().show(step()); });
+    expect(guideCalls()).toEqual(expect.arrayContaining(['guide:show', 'guide:shape:instant', 'guide:shape:open', 'guide:content:true']));
+    expect(guideCalls()).not.toContain('guide:hide');
+    // The pill's tails retract under the growing guide.
+    expect(motionControl.calls).toContain('open');
+    const picture = guideBox()!.querySelector('.cloudlet-guide-out')!;
+    expect(picture).toHaveTextContent('Deployed');
+    expect(picture.querySelector('[id], [role], button')).toBeNull();
+    act(() => motionControl.flush());
+    expect(picture).toBeEmptyDOMElement();
+  });
+
+  it('leaves into the pill: the shape morphs to it, the shell fades in over it, then the guide is gone', () => {
+    const instance = controller();
+    instance.show({ title: 'Deployed', attention: 'stack' });
+    render(tree(instance, <Probe name="tour" />));
+    act(() => { guide().show(step()); });
+    motionControl.calls = [];
+    motionControl.hold();
+    act(() => { guide().hide(); });
+    const shell = document.querySelector('.cloudlet-stack > .cloudlet-shell')!;
+    // The guide stays, inert and out of the flow, while its shape shrinks; the shell is there but invisible and inert.
+    expect(guideBox()).toHaveAttribute('data-leaving');
+    expect(guideBox()).toHaveAttribute('inert');
+    expect(host()).not.toHaveAttribute('data-guide');
+    expect(shell).not.toHaveAttribute('hidden');
+    expect(shell).toHaveAttribute('inert');
+    expect(motionControl.calls).toEqual(expect.arrayContaining(['shape:instant', 'hide', 'guide:content:false', 'guide:shape:close']));
+    expect(guide().frame).toBeNull();
+    act(() => motionControl.flush());
+    act(() => motionControl.flush());
+    expect(motionControl.calls).toContain('fade:1');
+    expect(guideBox()).toBeNull();
+    expect(shell).not.toHaveAttribute('inert');
+    expect(screen.getByRole('button', { name: /Deployed/ })).toBeInTheDocument();
+  });
+
+  it('shrinks into a dot and fades with an empty stack; a show meanwhile takes it back from where it is', () => {
+    const instance = controller();
+    render(tree(instance, <Probe name="tour" />));
+    act(() => { guide().show(step()); });
+    const box = guideBox();
+    motionControl.calls = [];
+    motionControl.hold();
+    act(() => { guide().hide(); });
+    expect(guideCalls()).toEqual(expect.arrayContaining(['guide:shape:close', 'guide:fade:0']));
+    act(() => { guide().show(step({ title: 'Again' })); });
+    // The same box, no longer leaving, springing back without being placed anew.
+    expect(guideBox()).toBe(box);
+    expect(guideBox()).not.toHaveAttribute('data-leaving');
+    expect(guideBox()).not.toHaveAttribute('inert');
+    expect(guideBox()).toHaveAccessibleName('Again');
+    expect(guideCalls().slice(guideCalls().indexOf('guide:fade:0'))).not.toContain('guide:shape:instant');
+    // The earlier departure's completion changes nothing.
+    act(() => motionControl.flush());
+    expect(guideBox()).toBe(box);
+    act(() => { guide().hide(); });
+    act(() => motionControl.flush());
+    expect(guideBox()).toBeNull();
+  });
+
+  it('draws one title without buttons as a compact pill', () => {
+    const instance = controller();
+    render(tree(instance, <Probe name="tour" />));
+    act(() => { guide().show(step()); });
+    expect(guideBox()).not.toHaveAttribute('data-compact');
+    act(() => { guide().show({ title: "You're all set", actions: [] }); });
+    expect(guideBox()).toHaveAttribute('data-compact');
+  });
+
+  it('follows the shape frame by frame outside React, and reports a throwing listener', () => {
+    const onDiagnostic = vi.fn();
+    const instance = controller({ onDiagnostic });
+    render(tree(instance, <Probe name="tour" />));
+    const frames: unknown[] = [];
+    let stop = () => {};
+    act(() => { stop = guide().subscribeFrame(frame => frames.push(frame)); });
+    expect(frames).toEqual([null]);
+    act(() => { guide().show(step()); });
+    expect(frames.at(-1)).toEqual({ x: 0, y: 0, width: 352, height: 56 });
+    act(() => { guide().hide(); });
+    expect(frames.at(-1)).toBeNull();
+    stop();
+    act(() => { guide().show(step()); });
+    expect(frames.at(-1)).toBeNull();
+    act(() => { guide().subscribeFrame(() => { throw new Error('boom'); }); });
+    expect(onDiagnostic).toHaveBeenCalledWith(expect.objectContaining({ code: 'callback-error', source: 'useIslandGuide.subscribeFrame' }));
+  });
+
+  it('flies with the stack to a new position', () => {
+    const instance = controller();
+    const { rerender } = render(tree(instance, <Probe name="tour" />, { position: 'top-center' }));
+    act(() => { guide().show(step()); });
+    motionControl.calls = [];
+    rerender(tree(instance, <Probe name="tour" />, { position: 'bottom-right' }));
+    expect(motionControl.calls.some(call => call.startsWith('move:'))).toBe(true);
   });
 });

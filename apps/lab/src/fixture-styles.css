@@ -27,3 +27,5 @@ main ol.fixture-log { max-height: 14rem; overflow: auto; padding-inline-start: 1
 main table { width: 100%; border-collapse: collapse; font-size: 0.875rem; }
 main th, main td { padding: 0.4rem 0.5rem; border-block-end: 1px solid #e0e0e0; text-align: start; vertical-align: top; }
 main code { font: 0.8125rem ui-monospace, SFMono-Regular, Menlo, monospace; }
+/* ?fixture=guide: an outline that follows the guide's live frame (`subscribeFrame`). */
+.guide-frame-probe { position: fixed; top: 0; left: 0; z-index: 2147483647; pointer-events: none; outline: 1px dashed #d70015; outline-offset: -1px; }

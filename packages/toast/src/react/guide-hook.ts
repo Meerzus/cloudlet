@@ -76,6 +76,23 @@ export function useIslandGuide(controller?: ReactCloudletController | null): Use
     return channel.entry()?.owner === owner ? channel.frame() : null;
   }, [target, owner, holds]);
   const frame = useSyncExternalStore(subscribe, target ? frameOf : none, none);
+  const subscribeFrame = useCallback((listener: (frame: IslandGuideFrame | null) => void) => {
+    let last: IslandGuideFrame | null | undefined;
+    const channel = target ? guideChannel(target) : null;
+    const current = () => channel && holds() && channel.entry()?.owner === owner ? channel.live() : null;
+    const deliver = () => {
+      const next = current();
+      if (next === last) return;
+      last = next;
+      // A throw is the app's: reported, never thrown into the Toaster's animation frame.
+      try { listener(next); } catch (error) {
+        if (target) getControllerKernel(target).diagnostic({ code: 'callback-error', source: 'useIslandGuide.subscribeFrame',
+          message: 'useIslandGuide subscribeFrame listener failed', error });
+      }
+    };
+    deliver();
+    return channel ? channel.subscribeFrame(deliver) : () => {};
+  }, [target, owner, holds]);
 
   const show = useCallback((content: IslandGuideContent): IslandGuideResult => {
     if (!target) return rejected('no-controller');
@@ -101,5 +118,5 @@ export function useIslandGuide(controller?: ReactCloudletController | null): Use
   // Unmount, or a new controller: the old one's Island is given back.
   useEffect(() => () => { if (target) leave(target, owner); }, [target, owner]);
 
-  return useMemo(() => ({ show, hide, active, frame }), [show, hide, active, frame]);
+  return useMemo(() => ({ show, hide, active, frame, subscribeFrame }), [show, hide, active, frame, subscribeFrame]);
 }

@@ -380,6 +380,80 @@ describe('host shell sampler', () => {
     expect(done).not.toHaveBeenCalled();
   });
 
+  it('reports reaching a shape target once, from a frame, and reads the silhouette mid-flight', () => {
+    const { motion, step, settle } = harness();
+    const done = vi.fn();
+    motion.setShape(pill, 'instant');
+    motion.setShape(island, 'open', done);
+    expect(done).not.toHaveBeenCalled();
+    step(64);
+    const mid = motion.geometry();
+    expect(mid.width).toBeGreaterThan(pill.width);
+    expect(mid.width).toBeLessThan(island.width);
+    // A retarget keeps going from there; only the latest request's completion runs.
+    const later = vi.fn();
+    motion.setShape(pill, 'close', later);
+    settle();
+    expect(done).not.toHaveBeenCalled();
+    expect(later).toHaveBeenCalledTimes(1);
+    expect(motion.geometry()).toEqual(pill);
+  });
+
+  it('fades in within enter.fade and out on the exit spring, and shows or hides at once', () => {
+    const { motion, step, last, settle } = harness();
+    motion.setShape(pill, 'instant');
+    motion.hide();
+    const shown = vi.fn();
+    motion.fade(1, shown);
+    step(MOTION.enter.fade / 2);
+    expect(last().opacity).toBeGreaterThan(0);
+    expect(last().opacity).toBeLessThan(1);
+    settle();
+    expect(shown).toHaveBeenCalledTimes(1);
+    expect(last().opacity).toBe(1);
+    const gone = vi.fn();
+    motion.fade(0, gone);
+    settle();
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(last().opacity).toBe(0);
+    motion.show();
+    expect(last().opacity).toBe(1);
+  });
+
+  it('brings content in after the chrome delay while the earlier picture fades, and out in chromeOut', () => {
+    const { motion, step, last, settle } = harness();
+    motion.setShape(pill, 'instant');
+    motion.content(true);
+    expect(last().chromeOut).toBe(1);
+    step(MOTION.chromeDelay - 20);
+    expect(last().chrome).toBe(0);
+    expect(last().chromeOut).toBe(0);
+    settle();
+    expect(last().chrome).toBe(1);
+    motion.content(false);
+    step(MOTION.chromeOut / 2);
+    expect(last().chrome).toBeGreaterThan(0);
+    expect(last().chrome).toBeLessThan(1);
+    // Back in from part way: no second delay.
+    motion.content(true);
+    step(16);
+    expect(last().chrome).toBeGreaterThan(0.4);
+  });
+
+  it('under reduced motion the shape is at its target at once and content fades in 80 ms', () => {
+    const { motion, step, last, settle } = harness({ reducedMotion: true });
+    motion.setShape({ width: 12, height: 12, radius: 6 }, 'instant');
+    const done = vi.fn();
+    motion.setShape(island, 'open', done);
+    expect(last()).toMatchObject(island);
+    motion.content(true);
+    step(40);
+    expect(last().chrome).toBeGreaterThan(0.3);
+    expect(last().chrome).toBeLessThan(0.7);
+    settle();
+    expect(done).toHaveBeenCalledTimes(1);
+  });
+
   it('resolves debugging overrides field by field and keeps defaults for invalid values', () => {
     expect(resolveMotion(undefined)).toBe(resolveMotion(undefined));
     const resolved = resolveMotion({

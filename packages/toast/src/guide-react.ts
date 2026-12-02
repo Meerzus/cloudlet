@@ -83,8 +83,22 @@ export interface UseIslandGuideResult {
   readonly hide: () => void;
   /** This hook holds the Island. */
   readonly active: boolean;
-  /** Where the guide was drawn last; null while this hook holds nothing or nothing is drawn. */
+  /**
+   * Where the guide comes to rest: its box as laid out for the content it shows, once its shape has
+   * grown or morphed to it (and once the stack has flown to a new `position`). It changes when the
+   * content or the layout does, not on every frame of the motion, so a render that reads it is not
+   * repeated per frame. Null while this hook holds nothing or nothing is drawn.
+   */
   readonly frame: IslandGuideFrame | null;
+  /**
+   * Follows the shape as it is drawn, frame by frame: `listener` gets the frame at once and then on
+   * every animation frame in which the shape moves (growing out of a dot or the stack's pill, a new
+   * step's size, the stack flying to a new `position`), outside React, so nothing renders per frame.
+   * Under reduced motion the shape is at its end at once, and so are the frames. Null while this hook
+   * holds nothing or nothing is drawn. Returns the function that stops listening. A listener that
+   * throws is reported as a `callback-error` diagnostic. The same function until the controller changes.
+   */
+  readonly subscribeFrame: (listener: (frame: IslandGuideFrame | null) => void) => () => void;
 }
 
 /** Public hook signature. */
