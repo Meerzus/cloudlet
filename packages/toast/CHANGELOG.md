@@ -8,6 +8,9 @@
   `move` in `ToasterMotion.overrides`.
 - The Toaster's motion no longer steps back by a few pixels in Firefox when an update lands just
   before a frame.
+- `useNotificationCenter` is a module of its own, apart from the panel: an app that imports only
+  the hook (for its buttons) and loads `NotificationCenter` later with `React.lazy` or `next/dynamic`
+  no longer brings the panel's code with the hook.
 
 ## 1.5.0 — 2026-12-01
 
