@@ -6,6 +6,9 @@
   `changesDropped` counts the older ones left out (only when there were some). Before, a call that
   waited for `allow` beside a busy component could hand the model thousands of records. The tool's
   description says so.
+- A component's change record that cannot be read, and whose error message cannot become text
+  either, no longer takes the records after it with it: it is reported like any other unreadable
+  record, and the rest still reach the listeners.
 
 ## 0.1.0 — 2026-11-29
 

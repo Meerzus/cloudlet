@@ -5,7 +5,7 @@ export const KIT_PATH = '/';
 /** The kit's title and description: the root's metadata and the site-wide defaults. */
 export const KIT_TITLE = 'Cloudlet — React components, light as a cloud';
 export const KIT_DESCRIPTION =
-  'A kit of React components on interruptible springs: notifications that stack softly, a color picker and a palette. Install them with shadcn and own every line.';
+  'A kit of React components on interruptible springs: notifications that stack softly, a notification center, a product tour, a color picker and a palette. Install them with shadcn and own every line.';
 /** The Toaster's landing lives under `/toaster`. */
 export const TOASTER_PATH = '/toaster';
 /** The Toaster's title and description: its landing's metadata and its Open Graph and Twitter card. */

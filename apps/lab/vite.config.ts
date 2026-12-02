@@ -8,9 +8,12 @@ export default defineConfig({
     rolldownOptions: {
       onwarn(warning, defaultHandler) {
         // The harness is a browser-only app. The package build and guards
-        // preserve and verify the real client boundary before consumption.
+        // preserve and verify the real client boundary before consumption; the
+        // site's components keep theirs for Next. Here the directive means nothing.
         if (warning.code === 'MODULE_LEVEL_DIRECTIVE' && warning.message.includes('use client')
-          && (warning.id?.endsWith('/cloudlet/dist/react.js') || warning.id?.includes('/node_modules/framer-motion/'))) return;
+          && (/\/packages\/toast\/dist\/[^/]+\.js$/u.test(warning.id ?? '')
+            || warning.id?.includes('/apps/site/src/components/')
+            || warning.id?.includes('/node_modules/framer-motion/'))) return;
         defaultHandler(warning);
       },
     },
