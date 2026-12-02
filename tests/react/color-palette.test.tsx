@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ColorPalette, type ColorPaletteProps } from '@/components/ui/color-palette/color-palette';
-import { parseColor, rgbToOklch } from '@/components/ui/color-picker/color';
+import { formatColor, parseColor, rgbToOklch } from '@/components/ui/color-picker/color';
 
 /** A controlled owner: the palette sees what it last emitted. */
 function Owner({ initial = ['#ff0000', '#00ff00'], onChange = () => {}, ...props }: Omit<ColorPaletteProps, 'colors' | 'onChange'> & { initial?: string[]; onChange?: (colors: string[]) => void }) {
@@ -14,6 +14,8 @@ function Owner({ initial = ['#ff0000', '#00ff00'], onChange = () => {}, ...props
       <button type="button" onClick={() => setColors(['#336699'])}>Set one</button>
       <button type="button" onClick={() => setColors((current) => current.slice(1))}>Drop first</button>
       <button type="button" onClick={() => setColors((current) => ['#ffff00', ...current])}>Put yellow first</button>
+      <button type="button" onClick={() => setColors((current) => [...current].reverse())}>Reverse</button>
+      <button type="button" onClick={() => setColors((current) => current.slice(1).map((color) => formatColor(parseColor(color)!, 'hex')))}>Drop first as hex</button>
     </>
   );
 }
@@ -214,6 +216,24 @@ describe('ColorPalette', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Drop first' }));
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['false']);
+  });
+
+  it('keeps each swatch with its own color when the app reorders them', () => {
+    render(<Owner initial={['#ff0000', '#00ff00', '#0000ff']} />);
+    fireEvent.click(swatches()[1]!);
+    fireEvent.click(swatches()[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Reverse' }));
+    // Red's picker was open: it goes with red to the end.
+    expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true']);
+    expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Color value' })).toHaveValue('#ff0000');
+  });
+
+  it('knows a color in any format: rgb() colors the app gives back as hex keep their swatches', () => {
+    render(<Owner initial={['rgb(255 0 0)', 'rgb(0 255 0)', 'rgb(0 0 255)']} format="hex" />);
+    fireEvent.click(swatches()[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Drop first as hex' }));
+    expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+    expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Color value' })).toHaveValue('#00ff00');
   });
 
   it('keeps each swatch with its own color when the app adds one before the others', () => {

@@ -618,10 +618,14 @@ export function ColorPicker({ swatch, labels: partial, alpha = false, name, ...r
       // Settled: drop the animations so the panel rests on its inline values. Held by `fill: both`, they keep their
       // last frame, and a spring's linear() curve ends just short of 1 (the clip stays a fraction of a pixel in);
       // a WebKit that drops a frame can hold it far short.
+      // The clip goes too, so the theme's corner (shadcn's --radius) reaches an open panel when the app changes it;
+      // a close measures the corner again before it starts.
       void Promise.all(animations.map((animation) => animation.finished)).then(() => {
         if (running.current !== animations) return;
         for (const animation of animations) animation.cancel();
         running.current = [];
+        delete element.dataset.morph;
+        for (const name of [...CLIP_VARS, RADIUS_VAR]) element.style.removeProperty(name);
       }, () => {});
     } else {
       if (last) last.finished.then(() => setPhase('closed'), () => {});

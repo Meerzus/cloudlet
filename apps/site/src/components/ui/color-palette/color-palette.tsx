@@ -89,11 +89,18 @@ function nextColor(last: string, turn: number, format: ColorFormat, alpha: boole
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
 
+/** One spelling per color, whatever format it is written in (`rgb(255 0 0)` and `#ff0000` are one color); unreadable text stays as it is. */
+function sameColorKey(color: string): string {
+  const rgba = parseColor(color);
+  return rgba ? formatColor(rgba, 'hex') : color;
+}
+
 /**
- * The keys of `after`, a list the app changed itself, from the keys of `before`: a color found in
- * both, in the same order (their longest common run), keeps its key, so a color removed or added
- * from outside takes its own swatch with it and the others keep theirs, an open picker and a draft
- * included. A color changed as well takes a key left over, in order; any more get new ones.
+ * The keys of `after`, a list the app changed itself, from the keys of `before` (both compared as
+ * colors, not spellings: sameColorKey): a color found in both, in the same order (their longest
+ * common run), keeps its key, so a color removed or added from outside takes its own swatch with it
+ * and the others keep theirs, an open picker and a draft included. A color that moved keeps its key
+ * as well; a color changed takes a key left over, in order; any more get new ones.
  */
 function realignKeys(before: readonly string[], keys: readonly number[], after: readonly string[], fresh: () => number): number[] {
   const rows = before.length;
@@ -118,6 +125,14 @@ function realignKeys(before: readonly string[], keys: readonly number[], after: 
     } else if (common[i + 1]![j]! >= common[i]![j + 1]!) i += 1;
     else j += 1;
   }
+  // Moved colors: an equal color the common run left out, first come first served, before a changed one takes a spare key.
+  result.forEach((key, column) => {
+    if (key !== undefined) return;
+    const row = before.findIndex((color, index) => !kept.has(index) && keys[index] !== undefined && color === after[column]);
+    if (row < 0) return;
+    result[column] = keys[row];
+    kept.add(row);
+  });
   const spare = keys.filter((key, index) => !kept.has(index) && key !== undefined);
   return result.map((key) => key ?? spare.shift() ?? fresh());
 }
@@ -187,7 +202,7 @@ export function ColorPalette({ colors, defaultColors, onChange, max = 4, format,
   const [active, setActive] = useState(0);
   if (!sameList(keyed.current, list)) {
     const focused = keys.current[active];
-    keys.current = realignKeys(keyed.current, keys.current, list, () => counter.current++);
+    keys.current = realignKeys(keyed.current.map(sameColorKey), keys.current, list.map(sameColorKey), () => counter.current++);
     keyed.current = list;
     // The roving stop stays on the swatch it was on.
     const moved = focused === undefined ? -1 : keys.current.indexOf(focused);

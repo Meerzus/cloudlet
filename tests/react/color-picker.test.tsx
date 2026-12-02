@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -263,6 +263,21 @@ describe('ColorPicker motion', () => {
     render(<Owner />);
     open();
     expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it("lets the theme's corner reach the panel once it has opened: the morph's clip goes with its animations", async () => {
+    animate();
+    vi.stubGlobal('CSS', { registerProperty() {}, supports: () => true });
+    render(<Owner />);
+    const dialog = open();
+    expect(dialog.dataset.morph).toBe('channels');
+    expect(dialog.style.getPropertyValue('--color-picker-clip-radius')).not.toBe('');
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(dialog.dataset.morph).toBeUndefined();
+    for (const side of ['top', 'right', 'bottom', 'left', 'radius']) expect(dialog.style.getPropertyValue(`--color-picker-clip-${side}`)).toBe('');
   });
 
   it("opens instantly inside a data-reduced-motion ancestor, an app's own reduce-motion setting", () => {

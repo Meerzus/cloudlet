@@ -42,7 +42,7 @@ export function BrandPalette() {
 }
 ```
 
-Each swatch belongs to its color, not to its place. When your code removes or inserts a color itself, the other swatches keep theirs: a picker the reader has open stays on the color it was opened for, and the picker of a removed color closes with it. The palette tells colors apart by their strings, so of two identical colors it cannot know which one your code removed; either way the row shows the same colors.
+Each swatch belongs to its color, not to its place. When your code removes, inserts or reorders colors itself, the other swatches keep theirs: a picker the reader has open stays on the color it was opened for, and the picker of a removed color closes with it. The palette tells colors apart by their value, whatever format each is written in (`rgb(255 0 0)` and `#ff0000` are one color), so of two identical colors it cannot know which one your code removed; either way the row shows the same colors.
 
 A new color starts from the last one, turned around the OKLCH hue wheel by a full turn divided by `max` (a square of four at the default), and its picker opens at once. A grey has no hue to turn, so the new color steps in lightness instead.
 
