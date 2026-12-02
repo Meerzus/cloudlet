@@ -105,7 +105,18 @@ export interface FormDraft {
   readonly authors: Readonly<Record<string, 'app' | 'user' | 'agent'>>;
 }
 
+/**
+ * App content that holds the Island in place of notifications, such as a tour. While it is there
+ * the Island shows it: the public snapshot reports the Island collapsed, and no notification opens.
+ */
+export interface RendererGuest {
+  /** The name the guest gave itself for agents (its own record's `ref`); null when it gave none. */
+  readonly ref: string | null;
+}
+
 export interface RendererSnapshot<Slot = never> extends ControllerSnapshot<Slot> {
+  /** Null while no guest holds the Island. */
+  readonly guest: RendererGuest | null;
   readonly presentation: RendererPresentation | null;
   readonly focusRequest: FocusRequest | null;
   readonly announcements: AnnouncementLedgerSnapshot;
@@ -117,7 +128,8 @@ export type AttachResult =
   | { readonly status: 'attached'; readonly lease: HostLease }
   | { readonly status: 'rejected'; readonly reason: 'disposed' | 'host-exists' | 'invalid-input' };
 
-export type BridgeRejection = HandleRejection | 'disposed' | 'stale-lease' | 'not-current' | 'stale-presentation' | 'stale-operation-token' | 'stale-focus-request' | 'invalid-input' | 'empty' | 'island-closed';
+/** `guest`: a guest holds the Island, so it does not open on a notification. */
+export type BridgeRejection = HandleRejection | 'disposed' | 'stale-lease' | 'not-current' | 'stale-presentation' | 'stale-operation-token' | 'stale-focus-request' | 'invalid-input' | 'empty' | 'island-closed' | 'guest';
 export type BridgeResult =
   | { readonly status: 'applied' }
   | { readonly status: 'unchanged' }
