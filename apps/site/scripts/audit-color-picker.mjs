@@ -888,9 +888,15 @@ async function pickers(browser) {
     const errors = [];
     page.on('pageerror', (error) => errors.push(String(error)));
     for (const path of ['/color-picker?c=ff6a3d', '/docs/components/color-picker', '/docs/components/color-palette']) {
-      await page.goto(`${base}${path}`, { waitUntil: 'networkidle' });
+      const response = await page.goto(`${base}${path}`, { waitUntil: 'networkidle' });
+      // A route gone missing must fail, not pass with no pickers to check.
+      if (!response?.ok()) {
+        fail(scenario, `${path} answered ${response?.status() ?? 'nothing'}`);
+        continue;
+      }
       await page.waitForTimeout(600);
       const triggers = page.locator('main .color-picker > .color-picker-swatch');
+      if ((await triggers.count()) === 0) fail(scenario, `${path} has no picker to check`);
       for (let index = 0; index < (await triggers.count()); index += 1) {
         await checkPopover(page, triggers.nth(index), `${scenario} ${path} #${index + 1}`, { reduced: options.reducedMotion === 'reduce', forced: options.forcedColors === 'active', browserName: engine.name() });
       }

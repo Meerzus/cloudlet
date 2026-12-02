@@ -8,7 +8,7 @@ import type { CancellationSignal } from '../contracts/operations.js';
 import type { CloudletController } from '../contracts/controller.js';
 import type { IslandReason, PauseReason } from '../contracts/snapshots.js';
 import {
-  APPLIED, ATTENTION_DELAY, RENDERER_SERVER, UNCHANGED, getControllerKernel, reject,
+  APPLIED, RENDERER_SERVER, UNCHANGED, getControllerKernel, reject,
   type ControllerKernel, type OperationBinding, type RecordState,
 } from './controller.js';
 import { invokeAction, setFormValue } from './actions.js';
@@ -121,14 +121,8 @@ function createRendererBridge<Slot>(k: ControllerKernel<Slot>): RendererBridge<S
     navigate: withLease(k.withRecord((record) => {
       if (!k.island) return reject('island-closed');
       if (k.island.current === record) return UNCHANGED;
-      return k.mutate(() => {
-        k.island!.current = record;
-        k.island!.source = 'user';
-        // Navigation is interaction: a pending auto-open restarts its delay,
-        // and reaching the initiator by hand fulfils it.
-        if (k.attention?.record === record) k.attention = null;
-        else if (k.attention) { k.attention.waiting = false; k.attention.due = k.clock.now() + (k.hostDelay ?? k.options.attentionDelay ?? ATTENTION_DELAY); }
-      });
+      // Navigation is interaction: the kernel's one rule (reaching the pending auto-open's record fulfils it, any other restarts its delay).
+      return k.mutate(() => k.reach(record, 'user'));
     })),
     setPause: withLease((change: PauseChange) => {
       if (!change || typeof change.active !== 'boolean') return reject('invalid-input');

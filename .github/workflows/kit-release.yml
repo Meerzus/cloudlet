@@ -1,0 +1,45 @@
+name: kit-release
+# A kit-vYYYY.MM.DD tag on prod creates the GitHub Release of the whole kit for that day:
+#   kit-v2026.12.02 → "Cloudlet — 2026-12-02"
+# The kit has no version of its own: the registry items (color picker, color palette, onboarding and
+# the rest) are installed as source, so the release is named after the day it reached cloudlet.dev.
+# Its notes are that day's section of apps/site/CHANGELOG.md, the website and the registry items,
+# under links to the npm packages released the same day. Nothing is built or published here: the npm
+# packages keep their own releases (release.yml, toast-v… and agent-v…). Push the tag only after
+# those workflows have finished successfully, each with its GitHub Release created (a failed one is
+# re-run to the end first), not just after their tags: a stable toast-v… release takes the
+# repository's Latest mark when it is created, which can be long after its tag while it waits for the
+# owner's approval, and the mark stays with the release created last.
+on:
+  push:
+    tags: ['kit-v*']
+permissions:
+  contents: read
+concurrency:
+  group: kit-release
+  cancel-in-progress: false
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      # The tag names a day that has a section in the site's changelog. A tag of any other form, or a
+      # day without a section, stops here.
+      - run: node scripts/kit-release.mjs "$GITHUB_REF_NAME" > release-notes.md
+      # The day's changes are the ones cloudlet.dev serves.
+      - name: The tagged commit is on prod
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/prod
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --latest \
+            --title "$(node scripts/kit-release.mjs "$GITHUB_REF_NAME" --title)" --notes-file release-notes.md

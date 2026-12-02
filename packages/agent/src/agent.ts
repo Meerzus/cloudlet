@@ -73,7 +73,8 @@ function readChanges(name: string, input: unknown): readonly AgentChange[] {
       } catch (error) {
         // What was thrown may not turn into text at all.
         let why = 'reading it failed';
-        try { if (error instanceof Error) why = error.message; } catch { /* Keeps the default. */ }
+        // Made text here: a message whose toString throws must not leave this catch for the outer one.
+        try { if (error instanceof Error) why = String(error.message); } catch { /* Keeps the default. */ }
         note(new TypeError(`Component "${name}" reported a change of an unknown shape at index ${index}: ${why}`));
       }
     }
