@@ -225,6 +225,25 @@ describe('the paint under the page (COLOR_PICKER §8.2–§8.3)', () => {
     });
   });
 
+  it('a lost context shows the flat background until it comes back, then the paint again', async () => {
+    const renderer = setup();
+    global[START_GLOBAL] = '#ff6a3d';
+    render(<PickerColorProvider><PaintPage /></PickerColorProvider>);
+    await settle();
+    const canvas = document.querySelector('.cp-paint')!;
+    expect(canvas).toHaveAttribute('data-mode', 'fixed');
+    const { onContext } = vi.mocked(PaintRenderer.create).mock.calls.at(-1)![2]!;
+    act(() => onContext!(false));
+    expect(canvas).toHaveAttribute('data-mode', 'flat');
+    expect(root).not.toHaveAttribute('data-cp-paint');
+    renderer.setLayout.mockClear();
+    act(() => onContext!(true));
+    expect(canvas).toHaveAttribute('data-mode', 'fixed');
+    expect(root.dataset['cpPaint']).toBe('fixed');
+    // Measured again for the new context; the renderer kept the frame and the ramps itself.
+    expect(renderer.setLayout).toHaveBeenCalledTimes(1);
+  });
+
   it('without WebGL 2 the flat background stays and nothing is drawn', () => {
     global[START_GLOBAL] = '#ff6a3d';
     render(<PickerColorProvider><PaintPage /></PickerColorProvider>);

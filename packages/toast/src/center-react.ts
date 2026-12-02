@@ -297,4 +297,5 @@ export interface UseNotificationCenterResult {
 export type NotificationCenterComponent = (props: NotificationCenterProps) => ReactElement | null;
 export type UseNotificationCenter = (options?: NotificationCenterOpenOptions) => UseNotificationCenterResult;
 
-export { NotificationCenter, useNotificationCenter } from './react/center.js';
+export { NotificationCenter } from './react/center.js';
+export { useNotificationCenter } from './react/center-hook.js';

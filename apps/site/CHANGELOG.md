@@ -5,6 +5,84 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
+## Unreleased
+
+### Website
+
+- `/` starts with less JavaScript: the install section's tour and notification center panel load
+  when the section nears the screen (or on a press that comes earlier), not with the page's first
+  scripts. They showed nothing before Start tour or the bell anyway.
+- The install section's component switch on `/` and the device switch on `/toaster` show the active
+  choice readably from the first frame: until the sliding highlight is in place (before the page's
+  script runs, or without it), the active segment carries the highlight itself instead of showing a
+  light label on the light row.
+- On `/`, the Toaster scene ("Same toasts. Softer landing.") says that Toaster shows the
+  notifications one at a time, each for its full time, so after Send three its phone empties later
+  than the plain stack: in the text above the phones and in the Toaster phone's caption.
+- The Toaster docs' Preview inherits the package's flight to a new edge: changing Position or Side
+  moves the stack there on a spring instead of jumping.
+- On `/color-picker` the page's paint no longer jumps when, while you drag the page color, its
+  lightness passes another palette color's: two colors of nearly the same lightness now trade places
+  on the paint smoothly, blending as they pass, instead of swapping in one frame.
+- The paint on `/` and `/color-picker` comes back after the laptop sleeps or the GPU resets: while
+  its WebGL context is lost the page shows its flat color, and once the browser gives the context
+  back the paint is drawn again without a reload. Leaving either page now releases its context at
+  once. Without WebGL 2, a section's still paint is worked out only while it is near the window and
+  no longer again for every resize elsewhere on the page.
+- In the install section on `/`, an emptied title shows the starting one ("Saved") faded in its
+  field, and Run sends and Copy copies that same title, instead of sending "Saved" while the code
+  showed and copied `""`; the same for the notification center's line. The component's name over the
+  code no longer blurs in when the page loads, only after a switch.
+- A notification sent from the hero or the install section in a background tab is no longer lost
+  when its flight ends before the hand-off.
+- After a hash typed into the address bar (or set by a script), going on through the docs and then
+  Back shows the page of the address again, instead of leaving the last page on screen under it.
+- Back and Forward between `/` and a component's landing keep their morph through framework updates:
+  the site now plays them itself on the Navigation API and holds the browser's scroll until the new
+  page is in. Browsers without the Navigation API move through history without the morph. Turning
+  on reduced motion after pressing an "Open …" link now also stops that transition.
+- In the Toaster scene on `/`, buttons pressed before the live phone has loaded are all kept and
+  play in the order they were pressed once it is ready (before, only the last one survived), and
+  the first step it plays by itself no longer replaces a press or plays on top of one; it also waits
+  until most of the phones are on screen, not for the first sliver. The plain stack's icons now draw
+  the same glyphs as the Toaster's.
+
+### Color picker and Color palette
+
+- The picker reads shadcn's `--radius`: the panel's corners are a step above it, the value field
+  and the format switch at it, the area and the buttons a step below, as shadcn's own components
+  take theirs; the swatch, the sliders and their handles stay round. A theme with another radius
+  reaches the picker without editing its CSS, and one without `--radius` keeps the old corners.
+- The checked format is a `--primary` pill with `--primary-foreground` text, like a primary button,
+  and the copy check turns `--primary`; a theme without them keeps the neutral background pill. The
+  theme presets on `/` now set a primary and a radius too, so switching them reaches the picker's
+  corners and its checked format.
+- The sliders' pressable bands no longer overlap: hue takes presses from the area's edge down to
+  the middle of the gap above opacity, opacity from there down to the format switch, each at least
+  24 px tall. A press on the lower half of the hue slider no longer changes the opacity, and the
+  bottom rows of the area, the darkest colors, belong to the area instead of the hue.
+- A panel that crosses the viewport's edge on both sides, from a swatch in the middle of a narrow
+  screen, moves along the edge until it is inside instead of hanging past it and scrolling the page
+  sideways; its swatch moves back by as much, so the panel still grows out of the swatch pressed.
+  The palette's fourth color opens fully on a phone.
+- The palette's `onChange` gets a second argument, a `ColorPaletteChange`: which color was set,
+  added or removed, by its index, or `format` when all of them were rewritten; the agent adapter
+  passes it on for steps too. The palette docs' Preview uses it, so after two colors that read the
+  same in the current format, removing the first and switching the format back no longer gives the
+  remaining one the removed color's digits.
+- Swatches keep their identity when the app shortens or reorders the list itself: an agent's
+  `remove` (or any removal from outside) takes the removed color's swatch with it, so a picker a
+  person has open stays on the color it was opened for, instead of the last swatch being dropped
+  and the open picker landing on the next color.
+
+### Notification center
+
+- The bell is its own file, `components/ui/notification-center-button.tsx`, which
+  `components/ui/notification-center.tsx` re-exports, so existing imports stay as they are. It
+  imports nothing of the panel: a page can show the bell at once and load the panel later.
+- The `toaster` and `notification-center` items install `@cloudlet/toast@1.6.0`, whose stack flies
+  to a new edge instead of jumping there.
+
 ## 2026-12-01
 
 ### Website

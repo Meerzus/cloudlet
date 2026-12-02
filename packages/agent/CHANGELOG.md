@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- A `cloudlet_act` result keeps the newest 200 changes heard while the call ran, and a new
+  `changesDropped` counts the older ones left out (only when there were some). Before, a call that
+  waited for `allow` beside a busy component could hand the model thousands of records. The tool's
+  description says so.
+
 ## 0.1.0 — 2026-11-29
 
 The first release of the kit's agent bridge under the npm `latest` dist-tag

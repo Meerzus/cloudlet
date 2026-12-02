@@ -9,7 +9,7 @@
       "title": "Cloudlet Toaster",
       "description": "Client Provider/Toaster adapter with shadcn theme tokens. The application explicitly owns its @cloudlet/toast controller.",
       "dependencies": [
-        "@cloudlet/toast@1.5.0"
+        "@cloudlet/toast@1.6.0"
       ],
       "files": [
         {
@@ -135,7 +135,7 @@
       "title": "Cloudlet Notification Center",
       "description": "A panel at the edge of the screen for your app's own notifications, from any source (a REST API, a WebSocket, local state), in groups that expand from stacks, and a bell button with a badge of the count you give it. The center never changes your list: dismiss, clear, actions and reading are callbacks.",
       "dependencies": [
-        "@cloudlet/toast@1.5.0"
+        "@cloudlet/toast@1.6.0"
       ],
       "files": [
         {
@@ -143,11 +143,15 @@
           "type": "registry:ui"
         },
         {
+          "path": "apps/site/src/components/ui/notification-center-button.tsx",
+          "type": "registry:ui"
+        },
+        {
           "path": "apps/site/src/components/ui/notification-center.css",
           "type": "registry:ui"
         }
       ],
-      "docs": "Import NotificationCenter, NotificationCenterButton and useNotificationCenter from components/ui/notification-center; it imports @cloudlet/toast/styles.css and its own notification-center.css. Keep your notifications in your own state (fetched, pushed over a socket or local) and pass them as notifications={items}; update the array in onDismiss, onClear, onAction and onRead, and the panel animates the change. Spread one useNotificationCenter() result on the bell (center={center}) and the panel; give the bell count={unread}. Styles read the shadcn tokens --popover, --border, --accent and --ring. The toaster item's files are left as they are. See https://cloudlet.dev/docs/components/notification-center."
+      "docs": "Import NotificationCenter, NotificationCenterButton and useNotificationCenter from components/ui/notification-center; it imports @cloudlet/toast/styles.css and its own notification-center.css. The bell lives in notification-center-button.tsx, which notification-center re-exports: import it from there to show the bell at once and load the panel later (React.lazy or next/dynamic). Keep your notifications in your own state (fetched, pushed over a socket or local) and pass them as notifications={items}; update the array in onDismiss, onClear, onAction and onRead, and the panel animates the change. Spread one useNotificationCenter() result on the bell (center={center}) and the panel; give the bell count={unread}. Styles read the shadcn tokens --popover, --border, --accent and --ring. The toaster item's files are left as they are. See https://cloudlet.dev/docs/components/notification-center."
     }
   ]
 }

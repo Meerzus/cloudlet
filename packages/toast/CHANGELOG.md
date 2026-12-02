@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.0 — 2026-12-02
+
+The stack moves instead of jumping. When `position` changes, or `auto` crosses its breakpoint, the
+Toaster flies the stack or the Island to its new edge on a spring. Nothing breaks: upgrade in place.
+
+- A new `position` on the Toaster (or `auto` crossing its 48rem breakpoint) flies the stack or the
+  Island to its new edge and side on a spring instead of jumping there. A quick second change picks
+  up from where it is, at its speed; with reduced motion it is on the new edge at once. The spring is
+  `move` in `ToasterMotion.overrides`.
+- The Toaster's motion no longer steps back by a few pixels in Firefox when an update lands just
+  before a frame.
+- `useNotificationCenter` is a module of its own, apart from the panel: an app that imports only
+  the hook (for its buttons) and loads `NotificationCenter` later with `React.lazy` or `next/dynamic`
+  no longer brings the panel's code with the hook.
+
 ## 1.5.0 — 2026-12-01
 
 The notification center. A new subpath, `@cloudlet/toast/center`, shows your app's own

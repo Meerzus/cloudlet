@@ -39,6 +39,9 @@ const CONTEXTS = {
   'phone-light': { viewport: { width: 412, height: 823 }, deviceScaleFactor: 1.75, isMobile: true, hasTouch: true, colorScheme: 'light' },
   'phone-dark': { viewport: { width: 412, height: 823 }, deviceScaleFactor: 1.75, isMobile: true, hasTouch: true, colorScheme: 'dark' },
 };
+/** Milliseconds without a request that count as quiet, and the longest a page is waited for. */
+const QUIET = 2500;
+const QUIET_CAP = 15_000;
 const kb = (bytes) => `${(bytes / 1024).toFixed(1)} KB`;
 
 function htmlFile(path) {
@@ -61,8 +64,16 @@ async function media(browser, base, path, context) {
     const sizes = await request.sizes().catch(() => null);
     fetched.push({ url: new URL(request.url()).pathname, bytes: sizes?.responseBodySize ?? 0 });
   });
+  // A real quiet window: no request started or ended for QUIET ms (a late one restarts it), at most QUIET_CAP ms in all.
+  let active = Date.now();
+  const stir = () => {
+    active = Date.now();
+  };
+  for (const event of ['request', 'requestfinished', 'requestfailed']) page.on(event, stir);
+  const began = Date.now();
   await page.goto(base + path, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(2500);
+  while (Date.now() - active < QUIET && Date.now() - began < QUIET_CAP) await page.waitForTimeout(100);
+  if (Date.now() - active < QUIET) console.log(`  note: ${path} was not quiet for ${QUIET} ms within ${QUIET_CAP} ms`);
   // Files used only by lazy images below the first screen: fetched early, but not the first screen's.
   const below = new Set(
     await page.evaluate(() => {

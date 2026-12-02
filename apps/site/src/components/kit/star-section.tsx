@@ -1,5 +1,6 @@
 import { InstallCommand } from './install-command';
-import { PRESS_STYLE, StarLink } from './star-link';
+import { PRESS_STYLE } from './kit-press';
+import { StarLink } from './star-link';
 
 /**
  * The page's last word before the footer: Star on GitHub, large, with the count from the build

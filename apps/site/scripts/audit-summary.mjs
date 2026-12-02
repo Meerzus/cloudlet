@@ -50,7 +50,7 @@ function landing(report) {
     const keyboard = Object.entries(entry.keyboard ?? {});
     const keyFailures = keyboard.reduce((sum, [, pass]) => sum + pass.failures.length, 0);
     // A layout check is green only with every page it measures (audit-landing.mjs: the still layout of / and
-    // /toaster, 320 px on five pages); a failure already measured stays red, a check cut short is partial.
+    // /toaster, 320 px on the pages it names); a failure already measured stays red, a check cut short is partial.
     const verdict = (measured, expected, passes) => {
       if (!measured) return null;
       const values = Object.values(measured);
@@ -61,7 +61,10 @@ function landing(report) {
     const still = verdict(entry.still, 2, (layout) => !layout.lenis && !layout.pinSpacers && !layout.moved);
     // The reduce-motion switch on `/` (scenarios without reduced motion): both Toasters report "true", then "false".
     const sw = entry.switch ? !entry.switch.error && ['on', 'off'].every((state) => ['page', 'frame'].every((host) => entry.switch[state][host] === String(state === 'on'))) : null;
-    const narrow = verdict(entry.narrow, 5 - skipped.filter((path) => path !== '/toaster/frame').length, (width) => width <= 320);
+    // The audit names the pages it measures at 320 px (every page but the frame the Toaster's scene loads, less any left
+    // out on this engine); a report without that list comes from an older audit with the same rule.
+    const narrowPages = entry.narrowPages ?? ['/', '/toaster', '/color-picker', '/docs/components/color-picker'].filter((path) => !skipped.includes(path));
+    const narrow = verdict(entry.narrow, narrowPages.length, (width) => width <= 320);
     if (skipped.length) notes.push(`${scenario}: ${skipped.join(', ')} left out on this engine (see audit-landing.mjs)`);
     // A scenario cut short (the audit threw) is not green, whatever it had checked so far.
     const complete = entry.complete === true;

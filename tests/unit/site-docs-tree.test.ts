@@ -230,7 +230,7 @@ describe('site docs tree', () => {
     expect(installation, 'Installation: the entry it is imported from').toContain('`@cloudlet/toast/center`');
     const commands = [...installation.matchAll(/<InstallCommand command="([^"]+)" \/>/gu)].map((match) => match[1]);
     expect(commands).toEqual([INSTALL_COMMAND, registryUrlCommand('notification-center')]);
-    for (const file of ['components/ui/notification-center.tsx', 'components/ui/notification-center.css']) expect(installation, file).toContain(`\`${file}\``);
+    for (const file of ['components/ui/notification-center.tsx', 'components/ui/notification-center-button.tsx', 'components/ui/notification-center.css']) expect(installation, file).toContain(`\`${file}\``);
   });
 
   it('runs the whole demo catalog in Examples, a group per heading with its blurb, in catalog order', () => {

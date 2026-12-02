@@ -146,7 +146,7 @@ try {
   report.checks.runtimeInstalledFromExactTarballByShadcn = 'passed';
   report.checks.publicImportsAndClientDirective = 'passed';
   report.checks.aliasesAndCss = 'passed';
-  // The notification center beside the Toaster: two files under the ui alias, the Toaster's files
+  // The notification center beside the Toaster: three files under the ui alias, the Toaster's files
   // as they were, and no change to package.json (the toaster item brought @cloudlet/toast at the
   // version the center asks for).
   const dependenciesBeforeCenter = (await readJSON(join(consumer, 'package.json'))).dependencies;
@@ -158,11 +158,14 @@ try {
   assert.equal(await readFile(join(consumer, 'components/ui/toaster.css'), 'utf8'), installedCss);
   const installedCenter = await readFile(join(consumer, 'components/ui/notification-center.tsx'), 'utf8');
   const installedCenterCss = await readFile(join(consumer, 'components/ui/notification-center.css'), 'utf8');
+  const installedCenterButton = await readFile(join(consumer, 'components/ui/notification-center-button.tsx'), 'utf8');
+  assert(installedCenterButton.startsWith("'use client'"));
+  assert(installedCenter.includes("from './notification-center-button';"));
   assert(installedCenter.startsWith("'use client'"));
   assert(installedCenter.includes("} from '@cloudlet/toast/center';"));
   assert(installedCenter.includes("import '@cloudlet/toast/styles.css';\nimport './notification-center.css';"));
   assert(!installedCenter.includes('@cloudlet/agent'));
-  assert(!/from '@cloudlet\/toast'/.test(installedCenter));
+  assert(!/from '@cloudlet\/toast'/.test(installedCenter) && !/from '@cloudlet\/toast'/.test(installedCenterButton));
   assert(installedCenterCss.includes('var(--popover') && installedCenterCss.includes('var(--ring'));
   report.checks.notificationCenterInstalledBesideToaster = 'passed';
   // The color palette, which brings the color picker as its registry dependency `@cloudlet/color-picker`:
@@ -430,6 +433,30 @@ try {
       assert(await tourButton.evaluate((element) => element === document.activeElement));
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-dark.png`), fullPage: true });
+      // A step that goes on by a real press (registry/consumer/app/onboarding-menu-demo.tsx): File's own
+      // handler toggles its menu and the next step's `before` opens it. A browser renders between the
+      // listeners of a real press (jsdom does not), so a tour that moved on inside its own listener
+      // would have the menu opened by `before` and closed by File's handler right after. The tour must
+      // move on once the press has reached File's handler: the menu stays open, the cutout on Export.
+      const menuStart = page.getByRole('button', { name: 'Start menu tour', exact: true });
+      await menuStart.scrollIntoViewIfNeeded();
+      await menuStart.click();
+      await page.getByRole('dialog', { name: 'The File menu', exact: true }).waitFor();
+      await settleTour('button[aria-haspopup="menu"]');
+      const fileButton = page.locator('button[aria-haspopup="menu"]');
+      assert.equal(await fileButton.getAttribute('aria-expanded'), 'false');
+      await fileButton.click();
+      await page.getByRole('dialog', { name: 'Export', exact: true }).waitFor();
+      await settleTour('[data-tour="menu-export"]');
+      assert.equal(await fileButton.getAttribute('aria-expanded'), 'true', 'the menu that the next step opened stays open after the press on File');
+      assert(await page.locator('[data-tour="menu-export"]').isVisible());
+      assert.equal(await tourCount.textContent(), '2/2');
+      await page.screenshot({ path: resolve(evidencePath, `${name}-onboarding-menu.png`) });
+      await page.keyboard.press('Escape');
+      await page.locator('.onboarding').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('[data-registry-onboarding-menu]').textContent(), 'skipped export');
+      assert.equal(await fileButton.getAttribute('aria-expanded'), 'false');
+      assert.deepEqual(errors, []);
       // The tour across pages (registry/consumer/app/onboarding-pages.tsx): mounted in the root layout,
       // its second step changes the page with router.push in before; Next takes the person to
       // /onboarding-pages and the tour goes on there with "2/3" on the new page's target.
@@ -623,7 +650,7 @@ try {
       await centerDialog.waitFor({ state: 'hidden' });
       await page.waitForFunction(() => document.activeElement?.matches('[data-slot="notification-center-button"]'));
       assert.deepEqual(errors, []);
-      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter, checklistEntry, checklistStep, checklistChanges }, notificationCenter: { added: centerAdded, opened: centerOpened, readOnOpen: 'passed', focusBackOnEscape: 'passed' }, onboarding: { colors: tourColors, finish: 'skipped notes', acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' }, checklist: { marked: '1/2', afterReload: '1/2' } } });
+      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter, checklistEntry, checklistStep, checklistChanges }, notificationCenter: { added: centerAdded, opened: centerOpened, readOnOpen: 'passed', focusBackOnEscape: 'passed' }, onboarding: { colors: tourColors, finish: 'skipped notes', advanceOnPress: { menu: 'open', cutout: 'Export', finish: 'skipped export' }, acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' }, checklist: { marked: '1/2', afterReload: '1/2' } } });
       await page.close();
     } finally { await browser.close(); }
   }

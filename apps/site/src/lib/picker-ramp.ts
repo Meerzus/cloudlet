@@ -91,47 +91,94 @@ export function heroRamp(input: string): Ramp | null {
   };
 }
 
+type Lab = readonly [number, number, number];
+
+const labOf = ({ l, c, h }: { l: number; c: number; h: number }): Lab => {
+  const radians = (h * Math.PI) / 180;
+  return [l, c * Math.cos(radians), c * Math.sin(radians)];
+};
+
+const toLab = (color: string): Lab => labOf(rgbToOklch(parseColor(color)!));
+
+const fromLab = ([l, a, b]: Lab): Rgba => {
+  const c = Math.hypot(a, b);
+  return oklchToRgb({ l, c, h: c < 1e-6 ? 0 : (Math.atan2(b, a) * 180) / Math.PI, a: 1 });
+};
+
+/**
+ * Lightness gap over which two palette colors trade places on the ramp. Under it their places and
+ * colors blend instead of swapping in one frame, so a color dragged past another's lightness moves
+ * the paint smoothly; from it up the order is the plain one.
+ */
+export const RANK_BLEND = 0.03;
+
+/** 0 when `d` ≤ −RANK_BLEND, 1 when `d` ≥ RANK_BLEND, ½ at a tie; σ(−d) = 1 − σ(d). */
+const above = (d: number) => {
+  const x = clamp((d + RANK_BLEND) / (2 * RANK_BLEND), 0, 1);
+  return x * x * (3 - 2 * x);
+};
+
 /**
  * The Palette card's ramp (COLOR_PALETTE, §8.2): the visitor's 1–4 colors laid out by lightness,
  * the darkest in the shadows, not in the order they were added; the ends are built by darkening the
  * darkest and lightening the lightest. One color is the hero's ramp. The scene follows the first
  * color (the page's), as the hero's does; the card reads the frame upright either way.
+ *
+ * The ramp is a continuous function of the colors: each color's place is its soft rank (the number of
+ * colors it is lighter than, each counted by `above`), and stops that come within one place of each
+ * other blend their colors by how near they are. Two colors of equal lightness therefore sit at the
+ * same place with the same blended color, and passing each other changes nothing at that instant —
+ * a plain sort swapped them, and the paint, in one frame. Colors RANK_BLEND or more apart in
+ * lightness keep their exact colors at evenly spread places.
  */
 export function paletteRamp(inputs: readonly string[]): Ramp | null {
   const colors = inputs.map(opaque).filter((rgba): rgba is Rgba => rgba !== null);
   if (colors.length === 0) return null;
   if (colors.length === 1) return heroRamp(formatColor(colors[0]!, 'hex'));
   const first = rgbToOklch(colors[0]!);
-  const sorted = colors.map((rgba) => ({ hex: formatColor(rgba, 'hex'), ...rgbToOklch(rgba) })).sort((p, q) => p.l - q.l);
-  const darkest = sorted[0]!;
-  const lightest = sorted[sorted.length - 1]!;
+  const items = colors.map((rgba) => {
+    const oklch = rgbToOklch(rgba);
+    return { hex: formatColor(rgba, 'hex'), l: oklch.l, lab: labOf(oklch) };
+  });
   // The colors spread evenly over the middle of the ramp, the ends left to the built extremes.
-  const inner = sorted.map((color, index) => ({ at: 0.18 + (0.64 * index) / (sorted.length - 1), color: color.hex }));
+  const span = 0.64 / (items.length - 1);
+  const placed = items.map((item, index) => {
+    let rank = 0;
+    for (const [other, peer] of items.entries()) if (other !== index) rank += above(item.l - peer.l);
+    return { ...item, at: 0.18 + rank * span };
+  });
+  const inner = placed
+    .map((item) => {
+      // Neighbours closer than one place lend their color, fully at the same place, not at all a place away.
+      let weight = 1;
+      const sum = [...item.lab];
+      for (const peer of placed) {
+        if (peer === item) continue;
+        const share = Math.max(0, 1 - Math.abs(peer.at - item.at) / span);
+        if (share <= 0) continue;
+        weight += share;
+        for (let axis = 0; axis < 3; axis += 1) sum[axis]! += peer.lab[axis]! * share;
+      }
+      const lab = sum.map((value) => value / weight) as unknown as Lab;
+      return { at: item.at, lab, color: weight === 1 ? item.hex : formatColor(fromLab(lab), 'hex') };
+    })
+    .sort((p, q) => p.at - q.at);
+  const [darkL, darkA, darkB] = inner[0]!.lab;
+  const [lightL, lightA, lightB] = inner[inner.length - 1]!.lab;
+  // The ends scale the outer stops' chroma in OKLab (a, b), which keeps the hue and stays continuous through grey.
+  const end = (l: number, a: number, b: number) => formatColor(fromLab([clamp(l, 0, 1), a, b]), 'hex');
   return {
     scene: sceneOf(first.l),
     invert: false,
     stops: [
       // A night deep enough for the dark theme's text whatever the palette: a palette of pastels alone left
       // its darkest end at L 0.36, and the lifted paper under the copy at 4:1.
-      { at: 0, color: hex(Math.min(0.12, darkest.l * 0.4), darkest.c * 0.6, darkest.h) },
-      ...inner,
-      { at: 1, color: hex(lightest.l + (1 - lightest.l) * 0.75, lightest.c * 0.25, lightest.h) },
+      { at: 0, color: end(Math.min(0.12, darkL * 0.4), darkA * 0.6, darkB * 0.6) },
+      ...inner.map(({ at, color }) => ({ at, color })),
+      { at: 1, color: end(lightL + (1 - lightL) * 0.75, lightA * 0.25, lightB * 0.25) },
     ],
   };
 }
-
-type Lab = readonly [number, number, number];
-
-const toLab = (color: string): Lab => {
-  const { l, c, h } = rgbToOklch(parseColor(color)!);
-  const radians = (h * Math.PI) / 180;
-  return [l, c * Math.cos(radians), c * Math.sin(radians)];
-};
-
-const fromLab = ([l, a, b]: Lab): Rgba => {
-  const c = Math.hypot(a, b);
-  return oklchToRgb({ l, c, h: c < 1e-6 ? 0 : (Math.atan2(b, a) * 180) / Math.PI, a: 1 });
-};
 
 /** The ramp's color at `t` in [0, 1], interpolated in OKLab between its stops (sRGB, gamut-clipped by chroma). */
 export function sampleRamp(stops: readonly RampStop[], t: number): Rgba {

@@ -79,6 +79,20 @@ test('publish takes the archive name and dist-tag from verify and publishes with
   assert.doesNotMatch(workflow, /\$VERSION/u);
 });
 
+test('a re-run skips npm publish for a version already published with this archive and still creates the Release', () => {
+  // The job's steps, each with the comment lines that follow it.
+  const steps = publish.split(/\n(?= {6}- )/u);
+  const index = (pattern) => steps.findIndex((step) => pattern.test(step));
+  const check = index(/^ {6}- id: registry\n {8}run: node scripts\/release-registry\.mjs "\.\/package\/\$TARBALL" >> "\$GITHUB_OUTPUT"\n/u);
+  const npmPublish = index(/run: npm publish /u);
+  const release = index(/gh release create /u);
+  assert.ok(index(/actions\/download-artifact/u) < check, 'the check reads the downloaded archive');
+  assert.ok(check !== -1 && check < npmPublish && npmPublish < release, 'check, publish, Release in that order');
+  assert.match(steps[npmPublish], /^ {6}- if: steps\.registry\.outputs\.published != 'true'\n {8}run: npm publish /u);
+  // The Release runs whether the publish ran or was skipped; only a failure stops it.
+  assert.doesNotMatch(steps[release], /^\s+if:/mu);
+});
+
 test('only publish can mint an OIDC token, and the bootstrap token reaches only the publish step', () => {
   assert.match(publish, /^ {6}id-token: write$/mu);
   assert.match(publish, /^ {4}environment: npm$/mu);

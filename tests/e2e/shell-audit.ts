@@ -101,6 +101,20 @@ export async function finishAudit(page: Page, info: TestInfo, name: string) {
   for (const layer of snapshotLayers) expect(audit.maxSnapshots[layer] ?? 0, layer).toBeLessThanOrEqual(1);
 }
 
+/**
+ * Starts a fresh count of the most snapshots one layer shows at once, after checking the count so far
+ * (at most one). A snapshot lives only as long as its motion, and on a loaded machine the motion can
+ * end between two polls of a locator; the recorder sees every mutation, so `snapshotPeak` after the
+ * step tells whether it showed one.
+ */
+export async function resetSnapshotPeak(page: Page, layer: string) {
+  expect(await snapshotPeak(page, layer), layer).toBeLessThanOrEqual(1);
+  await page.evaluate(name => { window.__shellAudit.maxSnapshots[name] = 0; }, layer);
+}
+
+/** The most snapshots seen at once in one layer since the last `resetSnapshotPeak` (or the page load). */
+export const snapshotPeak = (page: Page, layer: string) => page.evaluate(name => window.__shellAudit.maxSnapshots[name] ?? 0, layer);
+
 /** Waits until the host sampler has no scheduled frame (an idle host never keeps a RAF loop). */
 export async function idle(page: Page) {
   await expect.poll(() => page.evaluate(() => window.__shellAudit.rafPending), { timeout: 10_000 }).toBe(0);

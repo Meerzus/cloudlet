@@ -88,6 +88,14 @@ export function importLine({ names, from }: SnippetImport): string {
   return `import { ${names.join(', ')} } from "${from}";`;
 }
 
+/**
+ * The values as the code runs them: an empty title (or the center's note) runs, shows and copies as
+ * the starting one, which the field shows as its placeholder; spaces around a title are not kept.
+ */
+export function runValues(values: SnippetValues): SnippetValues {
+  return { ...values, title: values.title.trim() || SNIPPET_START.title, note: values.note.trim() || SNIPPET_START.note };
+}
+
 /** A string literal as the snippet writes it: double quotes, the title's own quotes escaped. */
 export function quoted(value: string): string {
   return JSON.stringify(value);

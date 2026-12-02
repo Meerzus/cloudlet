@@ -15,6 +15,7 @@ import { emptyView, planShell, shellView } from './plan.js';
 import type { ShellPlan, ShellView } from './plan.js';
 import { visibleViewport } from './viewport.js';
 import { cssZoom } from './zoom.js';
+import { createTwoStep } from './two-step.js';
 
 interface HostProps {
   readonly bridge: RendererBridge<ReactNode>;
@@ -49,6 +50,8 @@ interface Pending {
   readonly heading: DOMRect | null;
   /** Layout height before the commit: bottom-edge snapshots keep their distance to the bottom. */
   readonly height: number;
+  /** Visual position of the stack before a commit that moves it to another edge or side, for FLIP. */
+  readonly place: DOMRect | null;
 }
 
 /**
@@ -67,6 +70,7 @@ export class Host extends Component<HostProps> {
 
 const rulePaths = {
   viewport: '',
+  host: '',
   shell: ' .cloudlet-stack > .cloudlet-shell',
   bg: ' .cloudlet-stack > .cloudlet-shell > .cloudlet-bg',
   clip: ' .cloudlet-stack > .cloudlet-shell > .cloudlet-clip',
@@ -92,8 +96,6 @@ const rulePaths = {
 } as const;
 type Rule = keyof typeof rulePaths;
 
-/** Milliseconds the clear button waits for its second press. */
-const CLEAR_CONFIRM = 3000;
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 /** Native `inert` without relying on React 19's boolean prop (React 18.2 is supported). */
 const inertRef = (node: HTMLElement | null) => node?.setAttribute('inert', '');
@@ -173,9 +175,8 @@ function createHostRuntime(owner: Host) {
   let gestureTarget: { readonly handle: NotificationHandle; readonly open: boolean } | null = null;
   /** A committed swipe dismiss: its exit snapshot keeps flying from the release point. */
   let fling: (Fling & { readonly handle: NotificationHandle }) | null = null;
-  /** The clear button's first press arms it; a second press within `CLEAR_CONFIRM` clears the stack. */
-  let armed = false;
-  let disarmTimer: number | undefined;
+  /** Clear all: the first press arms it, a second press within `CLEAR_CONFIRM` clears the stack (as the center's buttons). */
+  const clearing = createTwoStep({ onChange: () => { if (mounted) owner.forceUpdate(); }, timers: view });
   // Formatter failures found during render are reported after commit, once per function.
   const failedFormatters = new WeakSet<object>();
   const formatterErrors: unknown[] = [];
@@ -265,6 +266,8 @@ function createHostRuntime(owner: Host) {
   function write(frame: ShellFrame) {
     const r = rules;
     const { reduced: still } = frame;
+    // A position change: the host flies from where it was to its new edge (no transform at rest).
+    if (r.host) r.host.transform = frame.hostX || frame.hostY ? `translate(${px(frame.hostX)}, ${px(frame.hostY)})` : '';
     const width = Math.max(0, frame.width);
     const height = Math.max(0, frame.height);
     const radius = Math.min(Math.max(0, frame.radius), width / 2, height / 2);
@@ -790,7 +793,7 @@ function createHostRuntime(owner: Host) {
     const after = shellView(owner.props.snapshot);
     const plan = planShell(before, after);
     const pending = { plan, clones: takeSnapshots(plan), heading: plan.morph !== 'none' && measurable ? heading()?.getBoundingClientRect() ?? null : null,
-      height: layout.height };
+      height: layout.height, place: moves() ? stackRef.current?.getBoundingClientRect() ?? null : null };
     const navigation = navigating;
     navigating = null;
     focusedBefore = null;
@@ -823,10 +826,12 @@ function createHostRuntime(owner: Host) {
       if (!restoreFocus(target)) rootRef.current?.focus({ preventScroll: true });
     }
     // The button left (collapse, the stack shrank, the prop): the next one starts unarmed.
-    if (armed && !clearable(owner.props)) disarm(false);
+    clearing.retain(() => clearable(owner.props));
     motion?.setTimeScale(owner.props.options.motion?.timeScale);
     syncConstants();
     syncReduced?.();
+    // After the motion settings: a render that moves the stack and changes its `move` spring or reduced motion flies on the new ones.
+    if (pending?.place) move(pending.place);
     // A swipe never continues on another record or state (arrival, programmatic dismiss, Escape).
     const next = shellView(owner.props.snapshot);
     if (gestureTarget && (gestureTarget.handle !== next.presented?.handle || gestureTarget.open !== next.open)) swipe?.cancel();
@@ -839,10 +844,30 @@ function createHostRuntime(owner: Host) {
     // Focus moved by this lifecycle during commit emits no React focus events: reconcile the pause.
     syncFocus(doc.activeElement);
   }
+  /** True before a commit that puts the visible stack on another edge or side (`position`, or `auto` crossing its breakpoint). */
+  function moves(): boolean {
+    const root = rootRef.current;
+    if (!root || !measurable || !shellView(owner.props.snapshot).presented) return false;
+    const { bottom, align } = placement(owner.props.options);
+    return root.dataset.edge !== (bottom ? 'bottom' : 'top') || root.dataset.align !== align;
+  }
+  /**
+   * FLIP of the whole host: the layout jump to the new edge is cancelled by a translate that springs
+   * back to 0, interruptibly (a quick second change continues from where the stack is, at its speed).
+   * Both rectangles include the running translate; under reduced motion the stack is there at once.
+   */
+  function move(from: DOMRect) {
+    const to = stackRef.current?.getBoundingClientRect();
+    if (!to || !motion) return;
+    // A finger never keeps dragging a stack that flies away.
+    swipe?.cancel();
+    const zoom = cssZoom(rootRef.current);
+    motion.move((from.left - to.left) / zoom, (from.top - to.top) / zoom);
+  }
   function componentWillUnmount() {
     swipe?.dispose(); swipe = null;
     peek = null; fling = null;
-    disarm(false);
+    clearing.dispose();
     announcer.dispose();
     mounted = false;
     cleanup?.(); cleanup = null;
@@ -860,22 +885,13 @@ function createHostRuntime(owner: Host) {
       (active as HTMLElement | null)?.blur();
     }
   }
-  function disarm(update = true) {
-    view?.clearTimeout(disarmTimer);
-    disarmTimer = undefined;
-    if (!armed) return;
-    armed = false;
-    if (update && mounted) owner.forceUpdate();
-  }
-  function pressClear() {
-    if (armed) {
-      disarm();
-      bridge.clearAll(lease);
-      return;
-    }
-    armed = true;
-    disarmTimer = view?.setTimeout(disarm, CLEAR_CONFIRM);
-    owner.forceUpdate();
+  /** Where `position` puts the stack: `auto` is the bottom edge below 48rem, as the stylesheet. */
+  function placement(options: ToasterProps) {
+    const position = options.position ?? 'auto';
+    const named = String(position);
+    const bottom = named.startsWith('bottom-') || (position === 'auto' && view?.matchMedia?.('(min-width: 48rem)').matches === false);
+    const align = named.endsWith('-left') ? 'left' : named.endsWith('-right') ? 'right' : 'center';
+    return { position, bottom, align };
   }
   const clearable = (props: HostProps) => props.options.clearAll !== false && shellView(props.snapshot).open && props.snapshot.stack.length > 1;
   const navigate = (handle: NotificationHandle) => {
@@ -917,15 +933,13 @@ function createHostRuntime(owner: Host) {
     const { presented, open, total, index, missed } = current;
     if (current.badge) badgeCount = current.count;
     const preview = open && peek ? snapshot.notifications.find(item => item.handle === peek!.handle) : undefined;
-    const position = options.position ?? 'auto';
-    const named = String(position);
-    const bottom = named.startsWith('bottom-') || (position === 'auto' && view?.matchMedia?.('(min-width: 48rem)').matches === false);
-    const align = named.endsWith('-left') ? 'left' : named.endsWith('-right') ? 'right' : 'center';
+    const { position, bottom, align } = placement(options);
     const tails = Math.min(2, Math.max(current.depth, heldTails));
     const slot = presented ? slotRenderer(bridge, lease, presented.handle, rejectSlotFocus) : null;
     const page = format(labels.page, defaultLabels.page, index + 1, total);
     const confirm = format(labels.clearAllConfirm, defaultLabels.clearAllConfirm, total);
     const part = partClasses(options.classNames);
+    const armed = clearing.armed() !== null;
     return <>
       {options.offsets && <OffsetStyles key={options.nonce ?? ''} instance={instance} offsets={options.offsets} nonce={options.nonce} />}
       <div ref={rootRef} className={part('host', 'cloudlet-host')} role="region" aria-label={labels.region} tabIndex={-1}
@@ -993,7 +1007,7 @@ function createHostRuntime(owner: Host) {
                 {clearable(owner.props) && <>
                   {/* Both labels share one cell, so the button keeps its width when it arms. */}
                   <button type="button" className={part('clear', 'cloudlet-clear')} data-cloudlet-control="clear" data-armed={armed}
-                    onClick={pressClear} onBlur={() => disarm()}>
+                    onClick={event => clearing.press('clear', () => bridge.clearAll(lease), event.detail)} onBlur={() => clearing.disarm()}>
                     <span aria-hidden={armed || undefined}>{labels.clearAll}</span><span aria-hidden={!armed || undefined}>{confirm}</span>
                   </button>
                   <span role="status" className="cloudlet-live">{armed ? confirm : ''}</span>

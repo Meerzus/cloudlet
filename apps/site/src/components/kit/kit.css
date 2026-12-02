@@ -272,7 +272,10 @@ html[data-reduced-motion] .kh-kind:hover { translate: none; }
   transition: color 200ms ease;
 }
 @media (hover: hover) { .kit-install-items button:hover { color: var(--foreground); } }
-.kit-install-items button[aria-pressed='true'] { color: var(--background); }
+/* Until the sliding highlight has landed (no JS yet, before hydration), the active segment carries the
+   highlight itself, so its light label never stands on the light row. */
+.kit-install-items button[aria-pressed='true'] { color: var(--background); background: var(--foreground); }
+.kit-install-items[data-segment-ready] button[aria-pressed='true'] { background: transparent; transition: color 200ms ease, background-color 0s linear 150ms; }
 .kit-install-items button:focus-visible { box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 60%, transparent); }
 .kit-install-command {
   display: inline-flex;
@@ -340,7 +343,8 @@ html[data-reduced-motion] :is(.kit-press, .kit-install-command):active { scale: 
   .kit-install-items, .kit-install-command { outline: 1px solid CanvasText; }
   .kit-install-command:focus-visible, .kit-install-items button:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }
   .kit-install-indicator { background: Highlight; forced-color-adjust: none; }
-  .kit-install-items button[aria-pressed='true'] { color: HighlightText; }
+  .kit-install-items button[aria-pressed='true'] { color: HighlightText; background: Highlight; forced-color-adjust: none; }
+  .kit-install-items[data-segment-ready] button[aria-pressed='true'] { background: transparent; }
 }
 
 /* ---------- The Toaster's chapter: a plain stack and Toaster on two phones, one input ---------- */

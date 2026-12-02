@@ -7,10 +7,9 @@ import { usePickerColor } from '@/components/picker/picker-color';
 import { usePageNotifications } from '@/components/site/notifications';
 import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { ColorPickerPanel } from '@/components/ui/color-picker/color-picker';
-import { pageStill } from '@/lib/reduced-motion';
-import { hexOf } from './color-compare';
-import { useColorNote } from './kit-color';
-import { flyToast, TOAST_GLYPHS } from './toast-flight';
+import { TOAST_GLYPHS } from '@/lib/toast-glyphs';
+import { useNotedColor } from './kit-color';
+import { sendToast } from './toast-flight';
 
 /** A notification the hero's Toaster can send: what its record shows and what lands in the Island. */
 export interface HeroToast {
@@ -82,12 +81,7 @@ function ToasterPart() {
   const send = () => {
     if (!controller) return;
     const toast = chosen;
-    const from = record.current;
-    if (!from || pageStill() || typeof document.body.animate !== 'function') {
-      deliver(toast);
-      return;
-    }
-    flyToast(from.getBoundingClientRect(), toast.title, toast.kind, () => deliver(toast));
+    sendToast(record.current, toast.title, toast.kind, () => deliver(toast));
   };
 
   return (
@@ -135,8 +129,8 @@ function ToasterPart() {
 
 /** The color picker: its panel sets the page color, and the paint repaints out of it. */
 function PickerPart() {
-  const { value, hex, pick } = usePickerColor();
-  const note = useColorNote();
+  const { value } = usePickerColor();
+  const { pick } = useNotedColor();
   const panel = useRef<HTMLDivElement>(null);
   return (
     <div className="kh-part" data-part="color-picker" role="group" aria-labelledby="kh-picker-label">
@@ -147,11 +141,7 @@ function PickerPart() {
       <div ref={panel} className="kh-panel" data-paint-origin="">
         <ColorPickerPanel
           color={value}
-          onChange={(next) => {
-            const changed = hexOf(next) !== hex;
-            pick(next, panel.current ?? undefined);
-            if (changed) note('accent');
-          }}
+          onChange={(next) => pick(next, panel.current)}
           labels={{ panel: 'Page color' }}
         />
       </div>
@@ -161,8 +151,8 @@ function PickerPart() {
 
 /** The color palette: its row makes the palette the visitor's, and the paint takes its colors. */
 function PalettePart() {
-  const { palette, paletteHex, setPalette } = usePickerColor();
-  const note = useColorNote();
+  const { palette } = usePickerColor();
+  const { setPalette } = useNotedColor();
   const row = useRef<HTMLDivElement>(null);
   return (
     <div className="kh-part" data-part="color-palette" role="group" aria-labelledby="kh-palette-label">
@@ -172,11 +162,7 @@ function PalettePart() {
       <div ref={row} className="kh-tray">
         <ColorPalette
           colors={palette}
-          onChange={(colors) => {
-            const changed = colors.map((color) => hexOf(color) ?? '').join() !== paletteHex.join();
-            setPalette(colors, row.current ?? undefined);
-            if (changed) note('palette');
-          }}
+          onChange={(colors) => setPalette(colors, row.current)}
           labels={{ group: 'Page palette' }}
         />
       </div>
