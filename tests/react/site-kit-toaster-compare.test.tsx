@@ -149,6 +149,21 @@ describe('the Toaster scene on the kit landing', () => {
     expect(shown()).toEqual(['r1-a']);
   });
 
+  it('drops a first step already waiting for the frame when a press comes after it, and keeps every press', () => {
+    const { ready, press, shown } = mount();
+    report(autoplay(), true, 0.9);
+    press('Send one');
+    press('Send one');
+    ready();
+    wait(1000);
+    expect(shown()).toEqual(['r1-a', 'r2-a']);
+  });
+
+  it('reports every 5 % of the phones, so a share between two coarse steps is seen', () => {
+    mount();
+    expect(autoplay().options?.threshold).toEqual(Array.from({ length: 21 }, (_, index) => index / 20));
+  });
+
   it('does not play its first step after a press made once the frame was ready', () => {
     const { ready, press, shown } = mount();
     ready();

@@ -150,13 +150,17 @@ export function InstallLive() {
               className="ki-edit"
               value={values.title}
               placeholder={SNIPPET_START.title}
-              size={Math.max(1, (values.title || SNIPPET_START.title).length)}
+              size={Math.max(1, (values.title.trim() ? values.title : SNIPPET_START.title).length)}
               maxLength={40}
               spellCheck={false}
               autoComplete="off"
               enterKeyHint="send"
               aria-label="Notification title. Enter runs the code"
               onChange={(event) => set({ title: event.target.value })}
+              onBlur={() => {
+                // Only spaces would hide the placeholder while Run and Copy use the starting text: show it again.
+                if (values.title && !values.title.trim()) set({ title: '' });
+              }}
               onKeyDown={(event) => {
                 if (event.key === 'Enter') run();
               }}
@@ -261,13 +265,17 @@ export function InstallLive() {
                 className="ki-edit"
                 value={values.note}
                 placeholder={SNIPPET_START.note}
-                size={Math.max(1, (values.note || SNIPPET_START.note).length)}
+                size={Math.max(1, (values.note.trim() ? values.note : SNIPPET_START.note).length)}
                 maxLength={40}
                 spellCheck={false}
                 autoComplete="off"
                 enterKeyHint="send"
                 aria-label="Title of the notification for the center. Enter runs the code"
                 onChange={(event) => set({ note: event.target.value })}
+                onBlur={() => {
+                  // Only spaces would hide the placeholder while Run and Copy use the starting text: show it again.
+                  if (values.note && !values.note.trim()) set({ note: '' });
+                }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') add();
                 }}

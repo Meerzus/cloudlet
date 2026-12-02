@@ -38,6 +38,11 @@ const HEIGHT_LIMIT = 760;
 const NEAR = '10% 0px';
 /** Share of the phones on screen before the scene plays its first step by itself. */
 const FIRST_VISIBLE = 0.6;
+/**
+ * The first-view observer reports every 5 %: stacked phones taller than the screen reach 60 % of the screen at a
+ * share that depends on their height, and the next report after it is never more than 5 % away.
+ */
+const FIRST_VIEW_THRESHOLDS = Array.from({ length: 21 }, (_, index) => index / 20);
 
 /**
  * A vertical wheel the screen forwarded: replayed as a wheel on the page, so Lenis smooths it like a
@@ -83,8 +88,8 @@ export function ToasterCompare() {
 
   const link = useMemo(() => (typeof window === 'undefined' ? null : createFrameLink(window.location.origin)), []);
   const ready = useRef(false);
-  /** Presses made before the real Toaster reported in, in the order they came. */
-  const pending = useRef<CompareStepId[]>([]);
+  /** Steps asked for before the real Toaster reported in, in the order they came; `first` marks the first-view step. */
+  const pending = useRef<{ id: CompareStepId; first: boolean }[]>([]);
   /** The visitor has pressed a button: the first-view step no longer plays by itself. */
   const pressed = useRef(false);
   const runs = useRef(0);
@@ -98,11 +103,11 @@ export function ToasterCompare() {
 
   /** One step: both sides at once, and only once the real Toaster is there to receive it; until then every press waits its turn. */
   const play = useCallback(
-    (id: CompareStepId) => {
+    (id: CompareStepId, first = false) => {
       const step = COMPARE_STEPS.find((candidate) => candidate.id === id);
       if (!step) return;
       if (!ready.current) {
-        pending.current.push(id);
+        pending.current.push({ id, first });
         return;
       }
       runs.current += 1;
@@ -113,6 +118,8 @@ export function ToasterCompare() {
   const press = useCallback(
     (id: CompareStepId) => {
       pressed.current = true;
+      // A press replaces the first-view step if that is still waiting for the frame; earlier presses keep their turn.
+      pending.current = pending.current.filter((entry) => !entry.first);
       play(id);
     },
     [play],
@@ -179,9 +186,9 @@ export function ToasterCompare() {
         const screen = entry.rootBounds?.height ?? window.innerHeight;
         if (entry.intersectionRatio < FIRST_VISIBLE && entry.intersectionRect.height < FIRST_VISIBLE * screen) return;
         observer.disconnect();
-        if (!pressed.current) play(COMPARE_FIRST_STEP);
+        if (!pressed.current) play(COMPARE_FIRST_STEP, true);
       },
-      { threshold: [0, 0.2, 0.4, FIRST_VISIBLE, 0.8, 1] },
+      { threshold: FIRST_VIEW_THRESHOLDS },
     );
     observer.observe(element);
     return () => observer.disconnect();
@@ -202,7 +209,7 @@ export function ToasterCompare() {
         ready.current = true;
         const waiting = pending.current;
         pending.current = [];
-        for (const id of waiting) play(id);
+        for (const { id } of waiting) play(id);
       }
       if (message?.type === 'wheel') scrollPage(message, state.current.lenis);
     };

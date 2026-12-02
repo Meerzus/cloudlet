@@ -130,7 +130,7 @@ const markFading = (page) =>
       let opacity = 1;
       for (let node = element; node; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
       const animated = fadingNow.some((target) => target.contains(element));
-      if (((opacity > 0.01 && opacity < 0.99) || animated) && element.childElementCount === 0 && element.textContent?.trim()) {
+      if (((opacity > 0 && opacity < 0.99) || animated) && element.childElementCount === 0 && element.textContent?.trim()) {
         element.setAttribute('data-audit-fading', '');
         const owner = element.closest('[aria-hidden="true"]') ? 'decorative' : (element.closest('[class]')?.className.split(' ')[0] ?? '?');
         where.add(owner);

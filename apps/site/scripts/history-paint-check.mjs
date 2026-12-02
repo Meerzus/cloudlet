@@ -52,12 +52,18 @@ const page = await context.newPage();
 const errors = [];
 page.on('pageerror', (error) => errors.push(error.message));
 
-/** Waits for a transition after the first `before` ones (the page may be fetched first), and for every one to end. */
+/** Waits for a transition after the first `before` ones (the page may be fetched first), and for every one to end; not ending in 10 s fails. */
 const settle = (before) =>
   page
     .waitForFunction((count) => window.__transitions.length > count && window.__transitions.every((record) => record.done), before, { timeout: 10000 })
-    .catch(() => {})
-    .then(() => page.waitForTimeout(150));
+    .then(
+      () => true,
+      () => false,
+    )
+    .then((done) => {
+      check(done, 'a view transition starts and ends within 10 s');
+      return page.waitForTimeout(150);
+    });
 const lastTypes = () => page.evaluate(() => window.__transitions.at(-1)?.types ?? []);
 const transitions = () => page.evaluate(() => window.__transitions.length);
 /** Animations still on the document's view transition pseudo-elements. */

@@ -25,7 +25,7 @@ vi.mock('../../apps/site/src/components/picker/paint-renderer', () => ({
         pointerDown: note('pointerDown'),
         pointerLeave: note('pointerLeave'),
         setMoving: note('setMoving'),
-        setActive: note('setActive'),
+        setActive: (active: boolean) => void record.calls.push(`setActive(${active})`),
         destroy: () => void (record.destroyed = true),
       };
     },
@@ -134,8 +134,10 @@ describe('the paint of several sections on one page', () => {
       const [renderer] = made;
       expect(only.box.dataset.state).toBe('drawn');
 
-      // The GPU resets: the canvas leaves and the box shows its flat color while the renderer waits.
+      // The GPU resets: the canvas leaves and the box shows its flat color while the renderer waits, asleep.
+      renderer!.calls.length = 0;
       renderer!.context(false);
+      expect(renderer!.calls).toContain('setActive(false)');
       expect(renderer!.canvas.parentElement).toBeNull();
       expect(only.box.dataset.state).toBe('flat');
       expect(only.box.dataset.paint).toBe('fixed');
@@ -146,7 +148,7 @@ describe('the paint of several sections on one page', () => {
       renderer!.context(true);
       expect(renderer!.canvas.parentElement).toBe(only.box);
       expect(only.box.dataset.state).toBe('drawn');
-      expect(renderer!.calls).toEqual(expect.arrayContaining(['setLayout', 'paint']));
+      expect(renderer!.calls).toEqual(expect.arrayContaining(['setLayout', 'paint', 'setActive(true)']));
       vi.advanceTimersByTime(RESTORE_WAIT * 2);
       expect(renderer!.destroyed).toBe(false);
 

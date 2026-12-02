@@ -116,6 +116,8 @@ function openHost(lut: Uint8Array): Host {
     }
     current.owner?.release();
     current.owner = null;
+    // Asleep until a section claims it again: back with no section near, it must not draw on its own.
+    current.renderer.setActive(false);
     canvas.remove();
     giveUp = window.setTimeout(abandon, RESTORE_WAIT);
   };
@@ -252,7 +254,7 @@ export function mountSectionPaint(options: SectionPaintOptions): SectionPaint {
     gl.setScroll(sectionScroll(window.scrollY, sectionTop));
     gl.setLayout({ mode, viewport, pageHeight: edges.height, calm: calm ?? calmMap([], 1, 1), headerCalm, edges });
   };
-  /** What the still frame was last drawn for: a resize elsewhere on the page (the body's) leaves it as it is. */
+  /** What the still frame was last drawn for (size and text lines): a resize elsewhere on the page (the body's) leaves it as it is. */
   let stillSize = '';
   const measure = () => {
     const rect = section.getBoundingClientRect();
@@ -260,9 +262,12 @@ export function mountSectionPaint(options: SectionPaintOptions): SectionPaint {
     sectionLeft = rect.left + window.scrollX;
     edges = sectionEdges(rect.height, lengthOf(section, '--paint-edge-top'), lengthOf(section, '--paint-edge-bottom'));
     // The section's own coordinates: line boxes relative to its top-left corner.
-    calm = calmMap(lineRects(section.querySelectorAll(calmText), -rect.left, -rect.top), Math.max(1, rect.width), Math.max(1, rect.height));
+    const lines = lineRects(section.querySelectorAll(calmText), -rect.left, -rect.top);
+    calm = calmMap(lines, Math.max(1, rect.width), Math.max(1, rect.height));
     layout();
-    const size = `${section.clientWidth}x${rect.height}/${window.innerHeight}`;
+    // Text that moved without a size change (a font loading, a line wrapping anew) moves the paper under it too.
+    const text = lines.map((line) => `${Math.round(line.x)},${Math.round(line.y)},${Math.round(line.width)},${Math.round(line.height)}`).join(';');
+    const size = `${section.clientWidth}x${rect.height}/${window.innerHeight}|${edges.top},${edges.bottom}|${text}`;
     if (size !== stillSize) {
       stillSize = size;
       scheduleStill();
