@@ -5,6 +5,13 @@ installed as source, so they have no versions: a section is named after the day 
 cloudlet.dev. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
+## Unreleased
+
+### Website
+
+- The site's description (in search results and link previews) names the whole kit: the
+  notification center and the product tour as well as notifications, the color picker and the palette.
+
 ## 2026-12-02
 
 ### Website
