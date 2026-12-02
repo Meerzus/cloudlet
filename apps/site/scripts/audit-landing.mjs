@@ -62,6 +62,24 @@ const scrollTo = (page, y) =>
     window.scrollTo({ top, behavior: 'instant' });
     // Long enough for scene 2's snap (delay 0.15 s + up to 0.8 s) to come to rest.
     await new Promise((done) => setTimeout(done, 1800));
+    // WebKit drawing in software runs the scenes' scrub and snap at a frame or two a second, still moving here: wait
+    // (8 s at most) until the scroll and the opacity the scenes write on text (GSAP's inline style) hold for two reads
+    // 250 ms apart, so a caption is not marked at one opacity and measured at another. Motion that only moves (a
+    // drifting cloud's transform) does not count.
+    const signature = () =>
+      `${Math.round(window.scrollY)}|${[...document.querySelectorAll('main [style*="opacity"]')]
+        .filter((element) => element.textContent?.trim())
+        .map((element) => Number(element.style.opacity).toFixed(2))
+        .join(',')}`;
+    const deadline = Date.now() + 8000;
+    let last = signature();
+    let still = 0;
+    while (still < 2 && Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 250));
+      const now = signature();
+      still = now === last ? still + 1 : 0;
+      last = now;
+    }
   }, y);
 
 /** Positions to audit on the home page: each section's top plus points inside the pinned scenes. */
