@@ -827,10 +827,11 @@ function createHostRuntime(owner: Host) {
     }
     // The button left (collapse, the stack shrank, the prop): the next one starts unarmed.
     clearing.retain(() => clearable(owner.props));
-    if (pending?.place) move(pending.place);
     motion?.setTimeScale(owner.props.options.motion?.timeScale);
     syncConstants();
     syncReduced?.();
+    // After the motion settings: a render that moves the stack and changes its `move` spring or reduced motion flies on the new ones.
+    if (pending?.place) move(pending.place);
     // A swipe never continues on another record or state (arrival, programmatic dismiss, Escape).
     const next = shellView(owner.props.snapshot);
     if (gestureTarget && (gestureTarget.handle !== next.presented?.handle || gestureTarget.open !== next.open)) swipe?.cancel();

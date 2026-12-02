@@ -463,6 +463,22 @@ describe('the host moving to a new edge', () => {
     view.unmount();
   });
 
+  it('flies on the motion settings of the same render: a new move spring or reduced motion comes before the flight', () => {
+    placeByEdge();
+    const instance = controller();
+    admit(instance, 'Saved');
+    const view = render(tree(instance, { position: 'top-center' }));
+    motionControl.calls.length = 0;
+    view.rerender(tree(instance, { position: 'bottom-center', reducedMotion: true, motion: { overrides: { move: { stiffness: 900, damping: 60, mass: 1 } } } }));
+    const calls = motionControl.calls;
+    const flight = calls.findIndex(call => call.startsWith('move:'));
+    expect(flight).toBeGreaterThan(-1);
+    expect(calls.findIndex(call => call.startsWith('constants:'))).toBeGreaterThan(-1);
+    expect(calls.findIndex(call => call.startsWith('constants:'))).toBeLessThan(flight);
+    expect(calls.indexOf('reduced:true')).toBeGreaterThan(-1);
+    expect(calls.indexOf('reduced:true')).toBeLessThan(flight);
+  });
+
   it('writes the flight through CSSOM, with no style attribute', () => {
     placeByEdge();
     const instance = controller();
