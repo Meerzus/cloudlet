@@ -11,3 +11,9 @@ Every package keeps its own changelog, and the archive published to npm ships it
 A release tag names its package and version: `toast-vX.Y.Z` or `agent-vX.Y.Z`, with `-rc.N` for a
 prerelease. The GitHub Release of a tag carries that version's section of the package's changelog.
 Tags up to and including `v1.3.0` are releases of `@cloudlet/toast`.
+
+The kit as a whole has no version: registry items are installed as source. Its GitHub Release is
+named after the day the changes reached cloudlet.dev: the tag `kit-vYYYY.MM.DD` on `prod` creates
+"Cloudlet — YYYY-MM-DD" with that day's section of [apps/site/CHANGELOG.md](apps/site/CHANGELOG.md)
+and links to the npm packages released the same day. It is pushed after the packages' own tags, so
+the kit's release keeps the repository's Latest mark.
