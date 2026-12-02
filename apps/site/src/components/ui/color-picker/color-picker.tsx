@@ -306,13 +306,28 @@ function FormatSwitch({ state, label }: { state: PickerState; label: string }) {
     };
   }, [active]);
   const style = { '--color-picker-segment-ease': SEGMENT.easing, '--color-picker-segment-duration': `${SEGMENT.duration}ms` } as CSSProperties;
+  // Arrows wrap from the last format to the first and back, as a radio group should: Chromium does it natively,
+  // WebKit stops at the ends. Only the step past an end is handled here; every other arrow stays the browser's.
+  const wrap = (event: KeyboardEvent<HTMLInputElement>) => {
+    const formats = state.formats;
+    const at = formats.indexOf(state.format);
+    if (at < 0 || formats.length < 2 || event.altKey || event.ctrlKey || event.metaKey) return;
+    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+    const forward = event.key === 'ArrowDown' || event.key === (rtl ? 'ArrowLeft' : 'ArrowRight');
+    const back = event.key === 'ArrowUp' || event.key === (rtl ? 'ArrowRight' : 'ArrowLeft');
+    const next = forward && at === formats.length - 1 ? 0 : back && at === 0 ? formats.length - 1 : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    state.setFormat(formats[next]!);
+    group.current?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[next]?.focus();
+  };
   return (
     <fieldset className="color-picker-formats" aria-label={label} style={style}>
       <div ref={group} className="color-picker-segments">
         <span ref={indicator} className="color-picker-segment-indicator" aria-hidden="true" />
         {state.formats.map((format) => (
           <label key={format} data-segment className="color-picker-segment">
-            <input type="radio" name={name} value={format} checked={state.format === format} onChange={() => state.setFormat(format)} className="color-picker-sr-only" />
+            <input type="radio" name={name} value={format} checked={state.format === format} onChange={() => state.setFormat(format)} onKeyDown={wrap} className="color-picker-sr-only" />
             {FORMAT_NAMES[format]}
           </label>
         ))}

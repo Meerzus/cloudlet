@@ -248,6 +248,10 @@
   .color-picker-segment-indicator { background: Highlight; }
   .color-picker-segment:has(:checked) { color: HighlightText; }
   .color-picker-thumb { border-color: CanvasText; background: Canvas; forced-color-adjust: none; }
+  /* The frame moves the padding box 1 px in: the pressable bands reach as far as without it (to the footer and the area). */
+  .color-picker-slider::before { inset: calc(-0.5rem - 1px) -1px; }
+  .color-picker-slider:has(+ .color-picker-slider)::before { bottom: calc(-0.25rem - 1px); }
+  .color-picker-slider + .color-picker-slider::before { top: calc(-0.25rem - 1px); }
   .color-picker-area:focus-visible,
   .color-picker-slider:focus-visible,
   .color-picker-swatch:focus-visible { outline: 2px solid Highlight; outline-offset: 2px; }

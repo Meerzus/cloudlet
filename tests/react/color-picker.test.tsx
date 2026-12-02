@@ -289,6 +289,26 @@ describe('ColorPicker motion', () => {
   });
 });
 
+describe('ColorPicker format radios', () => {
+  it('wrap with the arrows from the last format to the first and back, as WebKit does not on its own', () => {
+    const onChange = vi.fn();
+    render(<ColorPicker defaultColor="#245cdb" defaultFormat="oklch" labels={LABELS} onChange={onChange} />);
+    const dialog = open();
+    const radio = (format: string) => dialog.querySelector<HTMLInputElement>(`input[type="radio"][value="${format}"]`)!;
+    expect(radio('oklch')).toBeChecked();
+    fireEvent.keyDown(radio('oklch'), { key: 'ArrowRight' });
+    expect(radio('hex')).toBeChecked();
+    expect(radio('hex')).toHaveFocus();
+    expect(onChange).toHaveBeenLastCalledWith('#245cdb');
+    fireEvent.keyDown(radio('hex'), { key: 'ArrowUp' });
+    expect(radio('oklch')).toBeChecked();
+    expect(radio('oklch')).toHaveFocus();
+    // An arrow between two ends stays the browser's own.
+    fireEvent.keyDown(radio('oklch'), { key: 'ArrowLeft' });
+    expect(radio('oklch')).toBeChecked();
+  });
+});
+
 describe('ColorPicker placement', () => {
   afterEach(() => {
     vi.restoreAllMocks();
