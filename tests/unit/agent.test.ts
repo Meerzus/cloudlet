@@ -154,6 +154,15 @@ describe('createAgent', () => {
     component.emit([good, { get ref(): string { throw Object.create(null); } }, good] as never);
     expect(listener).toHaveBeenLastCalledWith([good, good]);
     expect(String(reported[0])).toMatch(/at index 1: reading it failed$/u);
+    // An Error whose message cannot become text either: the same default, and the records after it still arrive.
+    reported.length = 0;
+    const unprintable = new Error('x');
+    Object.defineProperty(unprintable, 'message', { value: { toString() { throw new Error('no text'); } } });
+    component.emit([good, { get ref(): string { throw unprintable; } }, good] as never);
+    expect(listener).toHaveBeenLastCalledWith([good, good]);
+    expect(reported).toHaveLength(1);
+    expect(String(reported[0])).toMatch(/at index 1: reading it failed$/u);
+    reported.length = 1;
     // A list no commit could produce is refused whole, in one report.
     component.emit(new Array(1_001).fill(good) as never);
     expect(listener).toHaveBeenLastCalledWith([]);
@@ -172,7 +181,7 @@ describe('createAgent', () => {
     // Not an array at all: the listeners still hear that something changed.
     component.emit({ length: 1, 0: good } as never);
     expect(listener).toHaveBeenLastCalledWith([]);
-    expect(listener).toHaveBeenCalledTimes(6);
+    expect(listener).toHaveBeenCalledTimes(7);
     expect(reported).toHaveLength(bad.length + 2);
   });
 
