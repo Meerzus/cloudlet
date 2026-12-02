@@ -89,10 +89,13 @@ function nextColor(last: string, turn: number, format: ColorFormat, alpha: boole
 
 const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
 
-/** One spelling per color, whatever format it is written in (`rgb(255 0 0)` and `#ff0000` are one color); unreadable text stays as it is. */
-function sameColorKey(color: string): string {
+/**
+ * One spelling per color as the palette shows it, whatever format it is written in (`rgb(255 0 0)` and `#ff0000` are one
+ * color; without `alpha`, `#ff000080` and `#ff0000` too, as the swatches show both opaque); unreadable text stays as it is.
+ */
+function sameColorKey(color: string, alpha: boolean): string {
   const rgba = parseColor(color);
-  return rgba ? formatColor(rgba, 'hex') : color;
+  return rgba ? formatColor(alpha ? rgba : { ...rgba, a: 1 }, 'hex') : color;
 }
 
 /**
@@ -202,7 +205,8 @@ export function ColorPalette({ colors, defaultColors, onChange, max = 4, format,
   const [active, setActive] = useState(0);
   if (!sameList(keyed.current, list)) {
     const focused = keys.current[active];
-    keys.current = realignKeys(keyed.current.map(sameColorKey), keys.current, list.map(sameColorKey), () => counter.current++);
+    const asShown = (color: string) => sameColorKey(color, alpha);
+    keys.current = realignKeys(keyed.current.map(asShown), keys.current, list.map(asShown), () => counter.current++);
     keyed.current = list;
     // The roving stop stays on the swatch it was on.
     const moved = focused === undefined ? -1 : keys.current.indexOf(focused);

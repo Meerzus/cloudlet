@@ -16,6 +16,7 @@ function Owner({ initial = ['#ff0000', '#00ff00'], onChange = () => {}, ...props
       <button type="button" onClick={() => setColors((current) => ['#ffff00', ...current])}>Put yellow first</button>
       <button type="button" onClick={() => setColors((current) => [...current].reverse())}>Reverse</button>
       <button type="button" onClick={() => setColors((current) => current.slice(1).map((color) => formatColor(parseColor(color)!, 'hex')))}>Drop first as hex</button>
+      <button type="button" onClick={() => setColors((current) => current.slice(1).map((color) => formatColor({ ...parseColor(color)!, a: 1 }, 'hex')))}>Drop first opaque</button>
     </>
   );
 }
@@ -232,6 +233,14 @@ describe('ColorPalette', () => {
     render(<Owner initial={['rgb(255 0 0)', 'rgb(0 255 0)', 'rgb(0 0 255)']} format="hex" />);
     fireEvent.click(swatches()[1]!);
     fireEvent.click(screen.getByRole('button', { name: 'Drop first as hex' }));
+    expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+    expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Color value' })).toHaveValue('#00ff00');
+  });
+
+  it('without alpha, knows a color the app writes back opaque: the swatches showed it opaque already', () => {
+    render(<Owner initial={['#ff000080', '#00ff0080', '#0000ff80']} />);
+    fireEvent.click(swatches()[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Drop first opaque' }));
     expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
     expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Color value' })).toHaveValue('#00ff00');
   });
