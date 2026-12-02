@@ -83,6 +83,34 @@ describe('the install section on the kit landing', () => {
     expect(writeText).toHaveBeenLastCalledWith(expect.stringContaining('controller.show({ title: "Saved", kind: "success" });'));
   });
 
+  it('a title or note of only spaces gives way to its placeholder on Enter and on blur, and sizes the field by it', async () => {
+    reduced = true;
+    const user = userEvent.setup();
+    const view = section();
+    const title = view.byLabel(/Notification title/) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: '   ' } });
+    expect(title.size).toBe('Saved'.length);
+    fireEvent.keyDown(title, { key: 'Enter' });
+    expect(title.value).toBe('');
+    expect(page.show).toHaveBeenLastCalledWith({ title: 'Saved', kind: 'success' });
+    fireEvent.change(title, { target: { value: '  ' } });
+    fireEvent.blur(title);
+    expect(title.value).toBe('');
+    await user.click(view.byLabel('Notification center'));
+    const note = view.byLabel(/notification for the center/) as HTMLInputElement;
+    fireEvent.change(note, { target: { value: '   ' } });
+    expect(note.size).toBe(note.placeholder.length);
+    fireEvent.keyDown(note, { key: 'Enter' });
+    expect(note.value).toBe('');
+    fireEvent.change(note, { target: { value: ' ' } });
+    fireEvent.blur(note);
+    expect(note.value).toBe('');
+    // Text with spaces around it is left as typed.
+    fireEvent.change(note, { target: { value: ' Backup ' } });
+    fireEvent.blur(note);
+    expect(note.value).toBe(' Backup ');
+  });
+
   it("blurs the item's name in only after a switch, not on the first render", () => {
     const view = section();
     expect(view.container.querySelector('.ki-adds')).not.toHaveClass('kit-swap');

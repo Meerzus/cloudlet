@@ -89,6 +89,10 @@ export function InstallLive() {
     [],
   );
   const set = (change: Partial<SnippetValues>) => setValues((current) => ({ ...current, ...change }));
+  /** Only spaces would hide the placeholder while Run and Copy use the starting text: on blur and on Enter it shows again. */
+  const clearBlank = (key: 'title' | 'note') => {
+    if (values[key] && !values[key].trim()) set({ [key]: '' });
+  };
   const name = COMPONENTS.find((component) => component.id === item)?.name ?? item;
   const { resolved } = useTheme();
   // The snippet's center: its own list, as the code keeps it; the page's Toaster never sees it.
@@ -157,12 +161,11 @@ export function InstallLive() {
               enterKeyHint="send"
               aria-label="Notification title. Enter runs the code"
               onChange={(event) => set({ title: event.target.value })}
-              onBlur={() => {
-                // Only spaces would hide the placeholder while Run and Copy use the starting text: show it again.
-                if (values.title && !values.title.trim()) set({ title: '' });
-              }}
+              onBlur={() => clearBlank('title')}
               onKeyDown={(event) => {
-                if (event.key === 'Enter') run();
+                if (event.key !== 'Enter') return;
+                clearBlank('title');
+                run();
               }}
             />
             &quot;
@@ -272,12 +275,11 @@ export function InstallLive() {
                 enterKeyHint="send"
                 aria-label="Title of the notification for the center. Enter runs the code"
                 onChange={(event) => set({ note: event.target.value })}
-                onBlur={() => {
-                  // Only spaces would hide the placeholder while Run and Copy use the starting text: show it again.
-                  if (values.note && !values.note.trim()) set({ note: '' });
-                }}
+                onBlur={() => clearBlank('note')}
                 onKeyDown={(event) => {
-                  if (event.key === 'Enter') add();
+                  if (event.key !== 'Enter') return;
+                  clearBlank('note');
+                  add();
                 }}
               />
               &quot;
