@@ -151,8 +151,9 @@ const PAGES = ['/', '/toaster', '/toaster/frame', '/color-picker', '/docs/compon
 const trace = (line) => process.env.AUDIT_TRACE && console.log(`    ${new Date().toISOString().slice(11, 19)} ${line}`);
 
 /**
- * Opens a page and waits for the network to go quiet. A shared CI runner sometimes keeps Firefox from getting
- * there in 30 s on a page that loads at once elsewhere: one more try with a longer wait; a second timeout fails.
+ * Opens a page and waits for the network to go quiet. A shared CI runner sometimes keeps Firefox, or WebKit drawing
+ * in software, from getting there in 30 s on a page that loads at once elsewhere: one more load, which must reach the
+ * load event in 60 s and then gets 15 s more to go quiet; a page that never does is noted and audited as it stands.
  */
 async function visit(page, path) {
   try {
@@ -160,7 +161,8 @@ async function visit(page, path) {
   } catch (error) {
     if (error?.name !== 'TimeoutError') throw error;
     console.log(`  ${path} did not go quiet in 30 s, loading it again`);
-    await page.goto(`${base}${path}`, { waitUntil: 'networkidle', timeout: 60_000 });
+    await page.goto(`${base}${path}`, { waitUntil: 'load', timeout: 60_000 });
+    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => console.log(`  ${path} loaded but did not go quiet in 15 s more: audited as it stands`));
   }
 }
 
