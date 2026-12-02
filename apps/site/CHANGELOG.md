@@ -6,17 +6,12 @@ cloudlet.dev, and the tag `kit-vYYYY.MM.DD` on `prod` makes it the GitHub Releas
 day. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
-## Unreleased
+## 2026-12-02
 
 ### Website
 
 - The site's description (in search results and link previews) names the whole kit: the
   notification center and the product tour as well as notifications, the color picker and the palette.
-
-## 2026-12-02
-
-### Website
-
 - `/` starts with less JavaScript: the install section's tour and notification center panel load
   when the section nears the screen (or on a press that comes earlier), not with the page's first
   scripts. They showed nothing before Start tour or the bell anyway.
