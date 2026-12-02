@@ -39,10 +39,15 @@ const NEAR = '10% 0px';
 /** Share of the phones on screen before the scene plays its first step by itself. */
 const FIRST_VISIBLE = 0.6;
 /**
- * The first-view observer reports every 5 %: stacked phones taller than the screen reach 60 % of the screen at a
- * share that depends on their height, and the next report after it is never more than 5 % away.
+ * Where the first-view observer reports: every 5 %, and exactly at the share of the phones that fills 60 % of the
+ * screen when they are taller than it (`height` and `screen` in px), so a screen too short for the next 5 % step
+ * still sees it. Measured again whenever the phones are fitted anew.
  */
-const FIRST_VIEW_THRESHOLDS = Array.from({ length: 21 }, (_, index) => index / 20);
+export function firstViewThresholds(height: number, screen: number): number[] {
+  const steps = Array.from({ length: 21 }, (_, index) => index / 20);
+  const fill = height > 0 && screen > 0 ? (FIRST_VISIBLE * screen) / height : FIRST_VISIBLE;
+  return fill < FIRST_VISIBLE ? [...steps, fill].sort((a, b) => a - b) : steps;
+}
 
 /**
  * A vertical wheel the screen forwarded: replayed as a wheel on the page, so Lenis smooths it like a
@@ -174,25 +179,29 @@ export function ToasterCompare() {
     return () => observer.disconnect();
   }, []);
 
-  // The first time the phones are on screen (and the tab is in front), one step plays by itself.
+  // The first time the phones are on screen (and the tab is in front), one step plays by itself; a new fit
+  // (a resize) watches again at its own thresholds until then.
+  const firstSeen = useRef(false);
   useEffect(() => {
     const element = phones.current;
-    if (!element) return;
+    if (!element || firstSeen.current) return;
     const observer = new IntersectionObserver(
       ([entry]) => {
         // The first callback reports any overlap at all: the step waits for the share (of the phones, or of
         // the screen when the stacked phones are taller than it can ever show), and gives way to a press.
         if (!entry?.isIntersecting || document.visibilityState !== 'visible') return;
         const screen = entry.rootBounds?.height ?? window.innerHeight;
-        if (entry.intersectionRatio < FIRST_VISIBLE && entry.intersectionRect.height < FIRST_VISIBLE * screen) return;
+        // Half a pixel of slack: the report at the exact threshold may land a fraction short of it.
+        if (entry.intersectionRatio < FIRST_VISIBLE && entry.intersectionRect.height < FIRST_VISIBLE * screen - 0.5) return;
         observer.disconnect();
+        firstSeen.current = true;
         if (!pressed.current) play(COMPARE_FIRST_STEP, true);
       },
-      { threshold: FIRST_VIEW_THRESHOLDS },
+      { threshold: firstViewThresholds(element.getBoundingClientRect().height, window.innerHeight) },
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [play]);
+  }, [play, fit]);
 
   // Replies from the frame: only our origin and only from the iframe we created.
   useEffect(() => {

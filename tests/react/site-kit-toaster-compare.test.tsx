@@ -2,7 +2,7 @@ import { act, fireEvent, render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PRESS_STYLE } from '../../apps/site/src/components/kit/kit-press';
-import { ToasterCompare } from '../../apps/site/src/components/kit/toaster-compare';
+import { ToasterCompare, firstViewThresholds } from '../../apps/site/src/components/kit/toaster-compare';
 import { FRAME_CHANNEL } from '../../apps/site/src/lib/frame-protocol';
 
 vi.mock('../../apps/site/src/components/hero/device-shell', () => ({ DeviceShell: ({ children }: { children: ReactNode }) => <div>{children}</div> }));
@@ -159,9 +159,13 @@ describe('the Toaster scene on the kit landing', () => {
     expect(shown()).toEqual(['r1-a', 'r2-a']);
   });
 
-  it('reports every 5 % of the phones, so a share between two coarse steps is seen', () => {
+  it('reports every 5 % of the phones, and exactly where phones taller than the screen fill 60 % of it', () => {
+    const steps = Array.from({ length: 21 }, (_, index) => index / 20);
     mount();
-    expect(autoplay().options?.threshold).toEqual(Array.from({ length: 21 }, (_, index) => index / 20));
+    expect(autoplay().options?.threshold).toEqual(steps);
+    // 760 px of phones in a 70 px window: 42 px is 5.5 % of them, between two steps and short of the next.
+    expect(firstViewThresholds(760, 70)).toEqual([...steps, (0.6 * 70) / 760].sort((a, b) => a - b));
+    expect(firstViewThresholds(400, 1000)).toEqual(steps);
   });
 
   it('does not play its first step after a press made once the frame was ready', () => {
