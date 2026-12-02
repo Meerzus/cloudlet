@@ -29,7 +29,8 @@ function tree(instance: ReactCloudletController, children: ReactNode, options: T
 
 const step = (overrides: Partial<IslandGuideContent> = {}): IslandGuideContent => ({
   title: 'Create a project', body: 'Projects keep your files together.', counter: '1/3', label: 'Product tour',
-  actions: [{ id: 'skip', label: 'Skip', variant: 'quiet' }, { id: 'back', label: 'Back', disabled: true }, { id: 'next', label: 'Next', variant: 'primary' }],
+  actions: [{ id: 'skip', label: 'Skip', variant: 'quiet' }, { id: 'back', label: 'Back', disabled: true, role: 'back' },
+    { id: 'next', label: 'Next', variant: 'primary', role: 'next' }],
   ...overrides,
 });
 const guideBox = () => document.querySelector<HTMLElement>('.cloudlet-guide');
@@ -56,7 +57,9 @@ describe('useIslandGuide', () => {
     const box = guideBox()!;
     expect(box).not.toBeNull();
     expect(host()).toHaveAttribute('data-guide', '');
-    expect(box).toHaveAccessibleName('Create a project');
+    // A landmark named by the guide's label.
+    expect(box).toHaveAttribute('role', 'region');
+    expect(box).toHaveAccessibleName('Product tour');
     expect(within(box).getByText('1/3').parentElement).toHaveClass('cloudlet-guide-counter');
     expect(within(box).getByText('Projects keep your files together.')).toHaveClass('cloudlet-guide-body');
     expect(within(box).getAllByRole('button').map(button => button.textContent)).toEqual(['Skip', 'Back', 'Next']);
@@ -84,7 +87,7 @@ describe('useIslandGuide', () => {
     act(() => { guide().show(step({ title: 'Invite a teammate', body: undefined, counter: '2/3', pending: true,
       actions: [{ id: 'back', label: 'Back' }, { id: 'next', label: 'Next', variant: 'primary' }] })); });
     const box = guideBox()!;
-    expect(box).toHaveAccessibleName('Invite a teammate');
+    expect(box!.querySelector('.cloudlet-guide-title')).toHaveTextContent('Invite a teammate');
     expect(within(box).getByText('2/3')).toBeInTheDocument();
     expect(box.querySelector('.cloudlet-guide-body')).toBeNull();
     expect(box).toHaveAttribute('data-pending', 'true');
@@ -146,14 +149,14 @@ describe('useIslandGuide', () => {
     expect(result).toEqual({ status: 'rejected', reason: 'occupied' });
     expect(guide('other').active).toBe(false);
     expect(guide('other').frame).toBeNull();
-    expect(guideBox()).toHaveAccessibleName('Create a project');
+    expect(guideBox()!.querySelector('.cloudlet-guide-title')).toHaveTextContent('Create a project');
     // The second hook's hide takes nothing away.
     act(() => { guide('other').hide(); });
     expect(guide('tour').active).toBe(true);
     act(() => { guide('tour').hide(); });
     act(() => { result = guide('other').show(step({ title: 'Another guide' })); });
     expect(result).toEqual({ status: 'shown' });
-    expect(guideBox()).toHaveAccessibleName('Another guide');
+    expect(guideBox()!.querySelector('.cloudlet-guide-title')).toHaveTextContent('Another guide');
   });
 
   it('keeps notifications in the stack while it is there: none opens the Island, the badge counts them', () => {
@@ -200,7 +203,7 @@ describe('useIslandGuide', () => {
     expect(guide().active).toBe(true);
     expect(guide().frame).toBeNull();
     rerender(tree(instance, <Probe name="tour" />));
-    expect(guideBox()).toHaveAccessibleName('Create a project');
+    expect(guideBox()!.querySelector('.cloudlet-guide-title')).toHaveTextContent('Create a project');
     expect(guide().frame).not.toBeNull();
     // The Toaster leaves: the guide still holds the Island, with nothing drawn.
     rerender(tree(instance, <Probe name="tour" />, null));
@@ -325,7 +328,7 @@ describe('Island guide motion', () => {
     expect(guideBox()).toBe(box);
     expect(guideBox()).not.toHaveAttribute('data-leaving');
     expect(guideBox()).not.toHaveAttribute('inert');
-    expect(guideBox()).toHaveAccessibleName('Again');
+    expect(guideBox()!.querySelector('.cloudlet-guide-title')).toHaveTextContent('Again');
     expect(guideCalls().slice(guideCalls().indexOf('guide:fade:0'))).not.toContain('guide:shape:instant');
     // The earlier departure's completion changes nothing.
     act(() => motionControl.flush());
@@ -370,5 +373,150 @@ describe('Island guide motion', () => {
     motionControl.calls = [];
     rerender(tree(instance, <Probe name="tour" />, { position: 'bottom-right' }));
     expect(motionControl.calls.some(call => call.startsWith('move:'))).toBe(true);
+  });
+});
+
+describe('Island guide keyboard and screen readers', () => {
+  const polite = () => document.querySelector('[data-cloudlet-announcer="polite"]')!;
+  function Page({ children }: { children?: ReactNode }) {
+    return <><button type="button">Start tour</button><button type="button">Elsewhere</button>{children}</>;
+  }
+  const start = () => screen.getByRole('button', { name: 'Start tour' });
+  const button = (name: string) => within(guideBox()!).getByRole('button', { name });
+  const press = (target: Element, key: string, init: KeyboardEventInit = {}) => fireEvent.keyDown(target, { key, ...init });
+
+  it('is a landmark named by its label, else by its title, and busy while it waits', () => {
+    const instance = controller();
+    render(tree(instance, <Probe name="tour" />));
+    act(() => { guide().show(step({ label: undefined })); });
+    expect(screen.getByRole('region', { name: 'Create a project' })).toBe(guideBox());
+    expect(guideBox()).not.toHaveAttribute('aria-busy');
+    act(() => { guide().show(step({ pending: true })); });
+    expect(screen.getByRole('region', { name: 'Product tour' })).toHaveAttribute('aria-busy', 'true');
+  });
+
+  it('leaves focus where it is unless the app asks, then gives it back on hide', () => {
+    const instance = controller();
+    render(tree(instance, <Page><Probe name="tour" /></Page>));
+    start().focus();
+    act(() => { guide().show(step()); });
+    expect(start()).toHaveFocus();
+    act(() => { guide().hide(); });
+    act(() => { guide().show(step(), { focus: true }); });
+    expect(button('Next')).toHaveFocus();
+    // The request is spent: the next step keeps focus where the person put it.
+    act(() => { button('Skip').focus(); });
+    act(() => { guide().show(step({ counter: '2/3' })); });
+    expect(button('Skip')).toHaveFocus();
+    act(() => { guide().hide(); });
+    expect(start()).toHaveFocus();
+  });
+
+  it('takes focus without a primary button on the first enabled one, else on the landmark', () => {
+    const instance = controller();
+    render(tree(instance, <Page><Probe name="tour" /></Page>));
+    act(() => { guide().show(step({ actions: [{ id: 'a', label: 'A', disabled: true }, { id: 'b', label: 'B' }] }), { focus: true }); });
+    expect(button('B')).toHaveFocus();
+    act(() => { guide().show(step({ actions: [] }), { focus: true }); });
+    expect(guideBox()).toHaveFocus();
+  });
+
+  it('moves focus once a Toaster draws a guide that asked for it', () => {
+    const instance = controller();
+    const { rerender } = render(tree(instance, <Page><Probe name="tour" /></Page>, null));
+    start().focus();
+    act(() => { guide().show(step(), { focus: true }); });
+    rerender(tree(instance, <Page><Probe name="tour" /></Page>));
+    expect(button('Next')).toHaveFocus();
+  });
+
+  it('F6 jumps from the page to the guide and back; Tab reaches it in its place', () => {
+    const instance = controller();
+    render(tree(instance, <Page><Probe name="tour" /></Page>));
+    start().focus();
+    // Without a guide F6 is the browser's.
+    expect(press(start(), 'F6')).toBe(true);
+    act(() => { guide().show(step()); });
+    expect(press(start(), 'F6')).toBe(false);
+    expect(button('Next')).toHaveFocus();
+    press(button('Next'), 'F6');
+    expect(start()).toHaveFocus();
+    press(start(), 'F6', { shiftKey: true });
+    expect(button('Next')).toHaveFocus();
+    press(button('Next'), 'F6', { shiftKey: true });
+    expect(start()).toHaveFocus();
+    // Tab order is the DOM's: the guide's buttons are ordinary stops after the page's.
+    expect(button('Skip').tabIndex).toBe(0);
+    expect(guideBox()!.tabIndex).toBe(-1);
+    // Focus that came in by Tab goes back where it came from on hide.
+    act(() => { screen.getByRole('button', { name: 'Elsewhere' }).focus(); });
+    act(() => { button('Skip').focus(); });
+    act(() => { guide().hide(); });
+    expect(screen.getByRole('button', { name: 'Elsewhere' })).toHaveFocus();
+  });
+
+  it('the arrows press the back and next buttons while focus is in the guide, mirrored in RTL; disabled ones stay still', () => {
+    const instance = controller();
+    const onAction = vi.fn();
+    const { unmount } = render(tree(instance, <Page><Probe name="tour" /></Page>));
+    act(() => { guide().show(step({ onAction })); });
+    expect(press(start(), 'ArrowRight')).toBe(true);
+    expect(onAction).not.toHaveBeenCalled();
+    expect(press(button('Skip'), 'ArrowRight')).toBe(false);
+    press(button('Skip'), 'ArrowLeft');
+    expect(onAction.mock.calls).toEqual([['next']]);
+    act(() => { guide().show(step({ onAction, actions: step().actions.map(action => ({ ...action, disabled: false })) })); });
+    press(button('Skip'), 'ArrowLeft');
+    press(button('Skip'), 'ArrowRight', { altKey: true });
+    expect(onAction.mock.calls).toEqual([['next'], ['back']]);
+    unmount();
+
+    const rtl = controller();
+    const inRtl = vi.fn();
+    render(tree(rtl, <Probe name="tour" />, { dir: 'rtl' }));
+    act(() => { guide().show(step({ onAction: inRtl, actions: step().actions.map(action => ({ ...action, disabled: false })) })); });
+    press(button('Skip'), 'ArrowLeft');
+    press(button('Skip'), 'ArrowRight');
+    expect(inRtl.mock.calls).toEqual([['next'], ['back']]);
+  });
+
+  it('keeps focus in the guide when a new step disables or removes the focused button', () => {
+    const instance = controller();
+    render(tree(instance, <Page><Probe name="tour" /></Page>));
+    const enabled = step().actions.map(action => ({ ...action, disabled: false }));
+    act(() => { guide().show(step({ actions: enabled }), { focus: true }); });
+    act(() => { button('Back').focus(); });
+    act(() => { guide().show(step()); });
+    expect(button('Next')).toHaveFocus();
+    act(() => { button('Skip').focus(); });
+    act(() => { guide().show(step({ actions: [{ id: 'done', label: 'Done', variant: 'primary' }] })); });
+    expect(button('Done')).toHaveFocus();
+  });
+
+  it('reads the step in the polite region when it arrives and when its texts change', () => {
+    const instance = controller();
+    render(tree(instance, <Probe name="tour" />));
+    act(() => { guide().show(step()); });
+    expect(polite()).toHaveTextContent('Create a project. 1/3. Projects keep your files together.');
+    // Only the wait changed: nothing new to read.
+    act(() => { guide().show(step({ pending: true })); });
+    expect(polite()).toHaveTextContent('Create a project. 1/3. Projects keep your files together.');
+    act(() => { guide().show(step({ title: 'Invite a teammate', counter: '2/3', body: undefined })); });
+    expect(polite()).toHaveTextContent('Invite a teammate. 2/3');
+    act(() => { guide().hide(); });
+    act(() => { guide().show(step({ title: 'Invite a teammate', counter: '2/3', body: undefined })); });
+    // The same step shown again after a hide is read again, as a change of the region.
+    expect(polite().textContent).toBe('Invite a teammate. 2/3 ');
+  });
+
+  it('refuses a role used twice, an unknown role and invalid options', () => {
+    const instance = controller();
+    render(tree(instance, <Probe name="tour" />));
+    const twice = step({ actions: [{ id: 'a', label: 'A', role: 'next' }, { id: 'b', label: 'B', role: 'next' }] });
+    expect(guide().show(twice)).toEqual({ status: 'rejected', reason: 'invalid-input' });
+    expect(guide().show(step({ actions: [{ id: 'a', label: 'A', role: 'skip' as never }] }))).toEqual({ status: 'rejected', reason: 'invalid-input' });
+    expect(guide().show(step(), { focus: 'yes' as never })).toEqual({ status: 'rejected', reason: 'invalid-input' });
+    expect(guide().show(step(), null as never)).toEqual({ status: 'rejected', reason: 'invalid-input' });
+    expect(guideBox()).toBeNull();
   });
 });

@@ -19,7 +19,10 @@ export interface GuideChannel {
   readonly frame: () => IslandGuideFrame | null;
   /** Where the shape is drawn at this frame of its spring (`subscribeFrame`). */
   readonly live: () => IslandGuideFrame | null;
-  readonly set: (owner: object, content: IslandGuideContent) => void;
+  /** `focus`: the app asks for focus in the guide (`show(content, { focus: true })`), once. */
+  readonly set: (owner: object, content: IslandGuideContent, focus?: boolean) => void;
+  /** Whether a focus request waits for the host, clearing it: the host that draws the guide takes it once. */
+  readonly takeFocus: () => boolean;
   /** Forgets the content and the frame, if `owner` put them there. */
   readonly clear: (owner: object) => void;
   /**
@@ -46,6 +49,7 @@ export function guideChannel(controller: object): GuideChannel {
   let entry: GuideEntry | null = null;
   let frame: IslandGuideFrame | null = null;
   let live: IslandGuideFrame | null = null;
+  let focus = false;
   const listeners = new Set<() => void>();
   const frameListeners = new Set<() => void>();
   const notify = () => { for (const listener of [...listeners]) listener(); };
@@ -60,7 +64,9 @@ export function guideChannel(controller: object): GuideChannel {
     entry: () => entry,
     frame: () => frame,
     live: () => live,
-    set(owner, content) {
+    set(owner, content, wantsFocus = false) {
+      // A request survives the same owner's next step until a host takes it.
+      focus = wantsFocus || (focus && entry?.owner === owner);
       entry = Object.freeze({ owner, content });
       notify();
     },
@@ -68,6 +74,7 @@ export function guideChannel(controller: object): GuideChannel {
       if (entry?.owner !== owner) return;
       entry = null;
       frame = null;
+      focus = false;
       notify();
       setLive(null);
     },
@@ -76,6 +83,11 @@ export function guideChannel(controller: object): GuideChannel {
       if (sameFrame(frame, next)) return;
       frame = copy(next);
       notify();
+    },
+    takeFocus() {
+      const wanted = focus;
+      focus = false;
+      return wanted;
     },
     setLive,
     subscribe(listener) {

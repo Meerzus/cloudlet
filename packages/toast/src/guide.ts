@@ -10,10 +10,12 @@
 export { useIslandGuide } from './guide-react.js';
 export type {
   IslandGuideAction,
+  IslandGuideActionRole,
   IslandGuideActionVariant,
   IslandGuideContent,
   IslandGuideFrame,
   IslandGuideResult,
+  IslandGuideShowOptions,
   UseIslandGuide,
   UseIslandGuideResult,
 } from './guide-react.js';

@@ -17,6 +17,26 @@ export interface IslandGuideAction {
   readonly variant?: IslandGuideActionVariant | undefined;
   /** A disabled button does not call `onAction`. */
   readonly disabled?: boolean | undefined;
+  /**
+   * What the button does in the guide's sequence, for the keyboard: while focus is in the guide,
+   * the arrow towards the reading end (→ in a left-to-right document) presses the `next` button and
+   * the other arrow presses `back`, unless it is disabled. At most one button of each.
+   */
+  readonly role?: IslandGuideActionRole | undefined;
+}
+
+/** A button's place in the guide's sequence: `back` and `next` answer the arrow keys. */
+export type IslandGuideActionRole = 'back' | 'next';
+
+/** How `show` treats focus. */
+export interface IslandGuideShowOptions {
+  /**
+   * Moves focus into the guide, on its `primary` button (or its first enabled one): for a guide a
+   * person has just asked for, such as a tour started by a button. Without it focus stays where it
+   * is, and the guide is reachable with Tab or F6 and announced. Applies to this call only; when no
+   * `Toaster` is mounted yet, focus moves once one draws the guide.
+   */
+  readonly focus?: boolean | undefined;
 }
 
 /**
@@ -32,16 +52,17 @@ export interface IslandGuideContent {
   readonly counter?: string | undefined;
   /** In the order given; ids unique. An empty array draws no row. */
   readonly actions: readonly IslandGuideAction[];
-  /** Waiting for something outside the guide (the next step's target, the app): the counter shows it. */
+  /** Waiting for something outside the guide (the next step's target, the app): the counter shows it and the guide is `aria-busy`. */
   readonly pending?: boolean | undefined;
   /**
-   * The guide's name for agents: `toasterAgent` reports the Island as taken by it and refuses to open
-   * notifications while it is there ("A tour is in progress in the Island: …"). A nonempty string.
+   * The guide's name: screen readers name its landmark by it (by the title when omitted), and
+   * `toasterAgent` reports the Island as taken by it and refuses to open notifications while it is
+   * there ("A tour is in progress in the Island: …"). A nonempty string.
    */
   readonly label?: string | undefined;
   /** A button was pressed. */
   readonly onAction?: ((id: string) => void) | undefined;
-  /** Escape inside the guide: the person asks to leave it. The guide stays until `hide()`. */
+  /** Escape while focus is in the guide: the person asks to leave it. The guide stays until `hide()`. */
   readonly onDismiss?: (() => void) | undefined;
 }
 
@@ -75,11 +96,16 @@ export interface UseIslandGuideResult {
   /**
    * Puts the content in the Island, or replaces what this hook put there. While the guide is there
    * the Island shows it alone: notifications still arrive into the stack and its badge counts them,
-   * but none opens the Island, even with `attention: 'open'`, until `hide()`. Call it from an event
-   * handler or an effect, not during render. The same function every render.
+   * but none opens the Island, even with `attention: 'open'`, until `hide()`. The guide is a landmark
+   * that Tab reaches in its place and F6 jumps to and back from; a new title, counter or body is
+   * read in the Toaster's polite live region. Focus moves into it only with `{ focus: true }`. Call
+   * it from an event handler or an effect, not during render. The same function every render.
    */
-  readonly show: (content: IslandGuideContent) => IslandGuideResult;
-  /** Gives the Island back; notifications waiting for it then open as usual. The same function every render. */
+  readonly show: (content: IslandGuideContent, options?: IslandGuideShowOptions) => IslandGuideResult;
+  /**
+   * Gives the Island back; notifications waiting for it then open as usual. Focus that was in the
+   * guide returns to where it was before it entered the guide. The same function every render.
+   */
   readonly hide: () => void;
   /** This hook holds the Island. */
   readonly active: boolean;

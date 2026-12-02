@@ -209,6 +209,14 @@ function createHostRuntime(owner: Host) {
   let navigating: NotificationHandle | null = null;
   let focusedBefore: HTMLElement | null = null;
   let restoreAfterCommit = false;
+  /** Where focus was before it entered the guide (Tab, F6, `show(…, { focus: true })`): F6 and `hide()` give it back there. */
+  let guideReturn: HTMLElement | null = null;
+  /** The guide's control that had focus before a commit that keeps the guide (a new step may remove or disable it). */
+  let guideFocusedBefore: HTMLElement | null = null;
+  /** Where the commit that gives the Island back took focus out of the guide; React may put it back on the inert copy. */
+  let guideHandback: Element | null = null;
+  /** The step last read in the polite region: a new title, counter or body is read again. */
+  let guideSpoken: string | null = null;
   let cleanup: (() => void) | null = null;
   let rules: Partial<Record<Rule, CSSStyleDeclaration>> = {};
   let mounted = false;
@@ -330,6 +338,34 @@ function createHostRuntime(owner: Host) {
     const onGuide = !!element && !!guideElement?.contains(element);
     bridge.setFocused(lease, inside && !onGuide ? bridge.getSnapshot().presentation?.handle ?? null : null);
   };
+  /** The guide's first stop: its `primary` button, else its first enabled one, else the landmark itself. */
+  function enterGuide(): boolean {
+    const element = guideElement;
+    if (!element) return false;
+    const buttons = [...element.querySelectorAll<HTMLElement>('.cloudlet-guide-actions > button:not(:disabled)')];
+    const target = buttons.find(button => button.dataset.variant === 'primary') ?? buttons[0] ?? element;
+    return restoreFocus(target) || restoreFocus(element);
+  }
+  /** Notes where focus comes from as it enters the guide; a move inside it keeps the first origin. */
+  function rememberGuideReturn(from: EventTarget | null) {
+    if (view && from instanceof view.HTMLElement && from !== doc.body && !guideElement?.contains(from)) guideReturn = from;
+  }
+  /** Focus leaves the guide for where it came from, else the page's first stop outside the Toaster. */
+  function leaveGuide(): boolean {
+    const target = guideReturn;
+    guideReturn = null;
+    return restoreFocus(target) || restoreExternalFocus();
+  }
+  /** F6 (or Shift+F6) toggles between the page and the guide while one is shown. */
+  function onPageKey(event: KeyboardEvent) {
+    if (event.key !== 'F6' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (guideState !== 'shown' || !owner.props.guide || !guideElement) return;
+    const active = doc.activeElement;
+    event.preventDefault();
+    if (active && guideElement.contains(active)) { leaveGuide(); return; }
+    rememberGuideReturn(active);
+    enterGuide();
+  }
   function measureViewport() {
     if (!mounted || !view) return;
     const width = doc.documentElement.clientWidth || view.innerWidth;
@@ -1049,6 +1085,30 @@ function createHostRuntime(owner: Host) {
     else if (lastGuide) finishDeparture();
     syncPulse();
     guideElement?.toggleAttribute('inert', guideState === 'leaving');
+    syncGuideFocus();
+    speakGuide();
+  }
+  /** The app's focus request (`show(…, { focus: true })`), and focus a new step removed or disabled. */
+  function syncGuideFocus() {
+    const before = guideFocusedBefore;
+    guideFocusedBefore = null;
+    if (guideState !== 'shown' || !owner.props.guide) return;
+    if (owner.props.channel.takeFocus()) {
+      rememberGuideReturn(doc.activeElement);
+      enterGuide();
+      return;
+    }
+    const active = doc.activeElement;
+    if (before && (!active || active === doc.body || active === rootRef.current || (active === before && before.matches(':disabled')))) enterGuide();
+  }
+  /** A step that arrives or changes its title, counter or body is read in the polite region. */
+  function speakGuide() {
+    const content = guideState === 'shown' ? owner.props.guide?.content : null;
+    if (!content) { guideSpoken = null; return; }
+    const text = [content.title, content.counter, content.body].filter(value => !!value?.trim()).join('. ');
+    if (text === guideSpoken) return;
+    guideSpoken = text;
+    if (text) announcer.say(text);
   }
   /** A wait that ends eases the counter back from the phase its pulse is in, instead of snapping to full. */
   function syncPulse() {
@@ -1135,6 +1195,7 @@ function createHostRuntime(owner: Host) {
       [doc, 'visibilitychange', visibility],
       [doc, 'pointerdown', outside, true],
       [doc, 'pointerover', hoverOutside, true],
+      [doc, 'keydown', onPageKey as EventListener],
       [view, 'focus', () => pause('window-blur', false)],
       [view, 'blur', () => pause('window-blur', true)],
       [view, 'resize', relayout],
@@ -1174,6 +1235,16 @@ function createHostRuntime(owner: Host) {
       guide: takeGuideSnapshots(previous) };
     // The guide gives the Island back: the shell is placed at once and the guide's shape morphs into it.
     if (previous.guide && !owner.props.guide) shellAtOnce = true;
+    const focused = doc.activeElement;
+    const inGuide = !!focused && !!guideElement?.contains(focused);
+    guideFocusedBefore = inGuide && owner.props.guide && view && focused instanceof view.HTMLElement ? focused : null;
+    if (inGuide && previous.guide && !owner.props.guide) {
+      // Focus in a guide that leaves goes back to where it came from, not to the Toaster's anchor.
+      focusedBefore = null;
+      leaveGuide();
+      guideHandback = doc.activeElement;
+      return pending;
+    }
     const navigation = navigating;
     navigating = null;
     focusedBefore = null;
@@ -1196,6 +1267,12 @@ function createHostRuntime(owner: Host) {
   function componentDidUpdate(previous: HostProps, _state: unknown, pending: Pending | null) {
     const before = focusedBefore;
     focusedBefore = null;
+    if (guideHandback) {
+      const target = guideHandback;
+      guideHandback = null;
+      // React may restore pre-commit focus onto the leaving, inert copy: leave it again.
+      if (doc.activeElement !== target && !(view && target instanceof view.HTMLElement && restoreFocus(target))) restoreExternalFocus();
+    }
     if (restoreAfterCommit) {
       restoreAfterCommit = false;
       // React may restore pre-commit focus; leave the empty region again.
@@ -1317,12 +1394,25 @@ function createHostRuntime(owner: Host) {
       bridge.reportDiagnostic(lease, { code: 'callback-error', source: `useIslandGuide.${source}`, message: `useIslandGuide ${source} failed`, error });
     }
   }
-  function onGuideKey(event: ReactKeyboardEvent) {
-    if (event.defaultPrevented || event.nativeEvent.isComposing || event.key !== 'Escape') return;
-    const onDismiss = owner.props.guide?.content.onDismiss;
-    if (!onDismiss) return;
+  /** Escape asks to leave the guide; the arrows press its `back` and `next` buttons, mirrored in RTL. */
+  function onGuideKey(event: ReactKeyboardEvent, rtl: boolean) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const content = owner.props.guide?.content;
+    if (!content) return;
+    if (event.key === 'Escape') {
+      const onDismiss = content.onDismiss;
+      if (!onDismiss) return;
+      event.preventDefault();
+      callGuide('onDismiss', onDismiss);
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const role = (event.key === 'ArrowRight') !== rtl ? 'next' : 'back';
+    const action = content.actions.find(item => item.role === role);
+    if (!action) return;
     event.preventDefault();
-    callGuide('onDismiss', onDismiss);
+    const onAction = content.onAction;
+    if (action.disabled !== true && onAction) callGuide('onAction', () => onAction(action.id));
   }
   function render() {
     const { snapshot, options } = owner.props;
@@ -1379,6 +1469,7 @@ function createHostRuntime(owner: Host) {
         }}
         onFocus={event => {
           rememberExternal(event.relatedTarget);
+          if (guideElement?.contains(event.target as Node)) rememberGuideReturn(event.relatedTarget);
           // A rich slot capture handler can already have redirected this focus.
           syncFocus(doc.activeElement);
         }}
@@ -1436,9 +1527,12 @@ function createHostRuntime(owner: Host) {
                 ...(presented.draft ? [labels.draft] : [])].join(', ')} />}
             <span className={part('badge', 'cloudlet-badge')} aria-hidden="true"><span className="cloudlet-badge-value">{badgeCount}</span><span className="cloudlet-badge-out" /></span>
           </div>
-          {guide && <div ref={guideRef} className={part('guide', 'cloudlet-guide')} role="group" aria-labelledby={`${islandId}-guide-title`}
+          {/* A landmark named by the guide (its title without a label); F6 and focus requests land on it when it has no button. */}
+          {guide && <div ref={guideRef} className={part('guide', 'cloudlet-guide')} role="region" tabIndex={-1}
+            {...(guide.label ? { 'aria-label': guide.label } : { 'aria-labelledby': `${islandId}-guide-title` })}
+            aria-busy={guide.pending ? 'true' : undefined}
             data-pending={guide.pending ? 'true' : undefined} data-compact={compact ? '' : undefined} data-leaving={leaving ? '' : undefined}
-            onKeyDown={leaving ? undefined : onGuideKey}>
+            onKeyDown={leaving ? undefined : event => onGuideKey(event, dir === 'rtl')}>
             <svg className="cloudlet-bg" aria-hidden="true" focusable="false"><path /></svg>
             <div className="cloudlet-guide-clip">
               {/* The pill the guide grew out of, fading; then each text's outgoing copy while a new step blur-swaps it. */}

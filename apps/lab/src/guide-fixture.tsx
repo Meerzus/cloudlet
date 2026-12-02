@@ -12,8 +12,10 @@ const steps = [
 ] as const;
 
 export interface GuideFixtureApi {
-  /** Shows step `n` (0-based) as a tour would: Skip · Back · Next, or Done on the last. */
+  /** Shows step `n` (0-based) as a tour would: Skip · Back · Next, or Done on the last. Focus stays where it is. */
   step: (n: number) => void;
+  /** Starts the tour as a person's press would: step 1 with focus in the guide (`show(…, { focus: true })`). */
+  start: () => void;
   /** The tour's last word: one title, no buttons (compact). */
   final: () => void;
   pending: (waiting: boolean) => void;
@@ -50,6 +52,8 @@ export function GuideFixture() {
   const probe = useRef<HTMLDivElement>(null);
   const frames = useRef<{ t: number; frame: IslandGuideFrame | null }[]>([]);
   const notices = useRef(0);
+  /** The next show asks for focus: the tour was started by a press. */
+  const focusNext = useRef(false);
   const latest = useRef(guide);
   latest.current = guide;
 
@@ -59,8 +63,8 @@ export function GuideFixture() {
         ...steps[index]!, counter: `${index + 1}/${steps.length}`, pending, label: 'Lab tour',
         actions: [
           { id: 'skip', label: 'Skip', variant: 'quiet' },
-          { id: 'back', label: 'Back', disabled: index === 0 },
-          { id: 'next', label: index === steps.length - 1 ? 'Done' : 'Next', variant: 'primary' },
+          { id: 'back', label: 'Back', disabled: index === 0, role: 'back' },
+          { id: 'next', label: index === steps.length - 1 ? 'Done' : 'Next', variant: 'primary', role: 'next' },
         ],
         onAction: id => {
           if (id === 'skip') { setCurrent(null); return; }
@@ -73,7 +77,8 @@ export function GuideFixture() {
   // The guide follows the state: a show per change, hide when it ends; the last word folds after 1.3 s.
   useEffect(() => {
     if (current === null) { guide.hide(); return; }
-    guide.show(content(current, waiting));
+    guide.show(content(current, waiting), { focus: focusNext.current });
+    focusNext.current = false;
     if (current !== 'final') return;
     const timer = setTimeout(() => setCurrent(null), reduced ? 600 : 1300);
     return () => clearTimeout(timer);
@@ -91,6 +96,11 @@ export function GuideFixture() {
     }
   }), [guide.subscribeFrame]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const start = () => {
+    focusNext.current = true;
+    setCurrent(0);
+  };
+
   const notify = () => {
     notices.current += 1;
     controller.show({ title: `Notification ${notices.current}`, duration: null, attention: 'open' });
@@ -99,6 +109,7 @@ export function GuideFixture() {
   useEffect(() => {
     window.guideFixture = {
       step: n => setCurrent(n),
+      start,
       final: () => setCurrent('final'),
       pending: setWaiting,
       notify,
@@ -118,6 +129,7 @@ export function GuideFixture() {
     <p className="note">Steps morph the Island; quick presses continue the motion from where it is. With notifications in the
       stack the pill opens into the guide and the guide folds back into it.</p>
     <section className="controls" aria-label="Guide">
+      <button type="button" onClick={start}>Start tour</button>
       {steps.map((_, index) => <button key={index} type="button" onClick={() => setCurrent(index)}>Show step {index + 1}</button>)}
       <button type="button" onClick={() => setCurrent('final')}>You’re all set</button>
       <button type="button" aria-pressed={waiting} onClick={() => setWaiting(value => !value)}>Pending</button>
@@ -125,11 +137,8 @@ export function GuideFixture() {
       <button type="button" onClick={() => setCurrent(null)}>Hide</button>
     </section>
     <section className="controls" aria-label="Environment">
-      <label>Position
-        <select value={position} onChange={event => setPosition(event.target.value as typeof position)}>
-          {positions.map(value => <option key={value} value={value}>{value}</option>)}
-        </select>
-      </label>
+      {/* Buttons, not a <select>: WebKit's menu list breaks the laboratory's `style-src-attr 'none'`. */}
+      {positions.map(value => <button key={value} type="button" aria-pressed={position === value} onClick={() => setPosition(value)}>{value}</button>)}
       <button type="button" aria-pressed={reduced} onClick={() => setReduced(value => !value)}>Reduced motion</button>
     </section>
     <output>{guide.active ? `Holding the Island · resting frame ${guide.frame ? `${Math.round(guide.frame.width)}×${Math.round(guide.frame.height)}` : 'none'}` : 'The Island is free'}</output>
