@@ -106,7 +106,7 @@ assert(checklist.content.includes("import './checklist.css';"));
 assertImports(checklist, ['react', 'react-dom', '@/lib/spring', './geometry', './onboarding', './spring-channel', './storage', './checklist.css']);
 const onboardingAdapter = onboardingFile('onboarding-agent.ts');
 assert(onboardingAdapter.content.startsWith("'use client';"));
-assertImports(onboardingAdapter, ['react', 'react-dom', './geometry', './onboarding', './storage']);
+assertImports(onboardingAdapter, ['react', 'react-dom', './engine', './geometry', './storage']);
 const checklistAdapter = onboardingFile('checklist-agent.ts');
 assert(checklistAdapter.content.startsWith("'use client';"));
 assertImports(checklistAdapter, ['react', 'react-dom', './checklist', './onboarding-agent', './storage']);
