@@ -45,7 +45,7 @@ describe('toasterAgent component', () => {
     const entries = toasterAgent(controller).snapshot();
     expect(entries).toEqual([{
       ref: 'toaster', component: 'toaster', actions: [],
-      island: { open: false, current: null }, count: 0, overflow: { count: 0, pending: false }, mounted: false,
+      island: { open: false, current: null }, guest: null, count: 0, overflow: { count: 0, pending: false }, mounted: false,
     }]);
     // Reading leaves the host free for a Toaster.
     expect(bridge.attach().status).toBe('attached');

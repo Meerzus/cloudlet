@@ -165,6 +165,13 @@ export type ToasterEntry = {
     /** `ref` of the notification the open Island shows; null while closed. */
     readonly current: string | null;
   };
+  /**
+   * The app's own content holding the Island in place of notifications, such as a tour; null when
+   * notifications have it. Meanwhile `island.open` is false, `open` and `show` are refused, and
+   * new notifications wait in the stack. `ref` is the guest's own record, when it named one: steer
+   * the guest through that record.
+   */
+  readonly guest: { readonly ref: string | null } | null;
   readonly count: number;
   readonly overflow: { readonly count: number; readonly pending: boolean };
   /** A mounted `Toaster` renders this controller. */
@@ -321,14 +328,14 @@ const NOTIFICATION_VERBS: ReadonlySet<string> = new Set(['dismiss', 'show', 'pre
 // needs a person. One entry for every verb a record can list.
 const VERBS: AgentVerbsShape = freeze({
   toaster: freeze({
-    open: 'No arguments. Opens the Island on the notification it shows first. Needs a mounted Toaster; refused while the person is using it.',
+    open: 'No arguments. Opens the Island on the notification it shows first. Needs a mounted Toaster; refused while the person is using it or a tour holds it (guest on the Toaster record).',
     close: 'No arguments. Closes the open Island; refused while it holds a form the person or an agent started filling.',
     clear: 'No arguments. Closes every notification at once.',
     acknowledge: 'No arguments. Marks the notifications that did not fit as seen: overflow.pending turns false.',
   }),
   notification: freeze({
     dismiss: 'No arguments. Closes this notification; its record leaves the snapshot.',
-    show: 'No arguments. Opens the Island on this notification. Needs a mounted Toaster; refused while the person is using it.',
+    show: 'No arguments. Opens the Island on this notification. Needs a mounted Toaster; refused while the person is using it or a tour holds it (guest on the Toaster record).',
     press: 'No arguments. Runs the command action (action.kind "command") and waits for it: success closes the notification, result "pending" means it is still working. Under action.agent "confirm" it may need a person to approve. A link action has no verb: the bridge never opens it; its address is action.href.',
     fill: 'args [field name, text]: the field\'s name from action.fields[].name, not its label, and a string. Writes the field as the agent; never over text the person typed.',
     submit: 'No arguments. Sends the form action (action.kind "form") and waits for it: success closes the notification, result "pending" means it is still working. Under action.agent "confirm" it may need a person to approve. A refusal names the fields that were not accepted.',
@@ -367,6 +374,9 @@ const texts = {
   stillRunning: "This operation is still running, so it can't be retried yet.",
   notRetryable: "This operation can't be retried.",
   busy: 'The person is using the Island. Try again later.',
+  guest: (ref: string | null) => ref === null
+    ? 'A tour is in progress in the Island. Try again after it ends.'
+    : `A tour is in progress in the Island: ${quote(ref)}. Try again after it ends.`,
   islandOpen: 'The Island is open on it.',
   islandLater: 'The Island will open on it once they stop using it.',
   noToaster: 'No Toaster is on screen, so tell them what it does.',
@@ -409,7 +419,9 @@ const outcome = (result: PortResult, done: AgentRunOutcomeShape, words: Readonly
  * says who wrote each field (`filledBy`), never what. A press or submit that needs a person opens
  * the Island on its notification for them: at once, or after the attention delay once they stop
  * using the Toaster. While they use it (hover, focus, a gesture, a draft in the open Island, the
- * agent's own included), `open` and `show` are refused, and so is `close` over a draft.
+ * agent's own included), `open` and `show` are refused, and so is `close` over a draft. While the
+ * app's own content holds the Island (`guest` on the Toaster record, such as a tour), `open` and
+ * `show` are refused as well, and a step that needs a person waits for the guest to leave.
  *
  * @throws TypeError for a controller that this copy of `@cloudlet/toast` did not create.
  * @experimental The protocol may change before the bridge reaches 1.0.
@@ -475,6 +487,7 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
         ...(state.overflow.pending ? ['acknowledge'] : []),
       ]),
       island: freeze({ open: island.open, current: island.current ? refOf(island.current) : null }),
+      guest: reading.guest ? freeze({ ref: reading.guest.ref }) : null,
       count,
       overflow: freeze({ count: state.overflow.count, pending: state.overflow.pending }),
       mounted: reading.mounted,
@@ -492,11 +505,12 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
       if (step.args.length) return refuse(texts.noArguments(step));
       if (action === 'open' && !mounted) return refuse(texts.noScreen(action));
       if (!current[0]!.actions.includes(action)) return NOT_AVAILABLE;
-      // A busy person is not interrupted; only a draft stops `close`, which a person's Escape would collapse.
+      // A tour is not interrupted, nor a busy person; only a draft stops `close`, which a person's Escape would collapse.
+      if (action === 'open' && source!.guest) return refuse(texts.guest(source!.guest.ref));
       if (action === 'open' && source!.busy) return refuse(texts.busy);
       if (action === 'close' && holdsDraft()) return refuse(texts.busy);
       switch (action) {
-        case 'open': return allowed(() => outcome(port.open(), DONE, { 'no-host': texts.noScreen(action), busy: texts.busy }));
+        case 'open': return allowed(() => outcome(port.open(), DONE, { 'no-host': texts.noScreen(action), guest: guestText(), busy: texts.busy }));
         case 'close': return allowed(() => outcome(port.close(), DONE, { busy: texts.busy }));
         case 'clear': return allowed(() => outcome(port.clear(), DONE));
         default: return allowed(() => outcome(port.acknowledge(), DONE));
@@ -537,9 +551,10 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
       }
     }
     if (!entry.actions.includes(action)) return NOT_AVAILABLE;
+    if (action === 'show' && source!.guest) return refuse(texts.guest(source!.guest.ref));
     if (action === 'show' && source!.busy) return refuse(texts.busy);
     switch (action) {
-      case 'show': return allowed(() => outcome(port.show(handle), DONE, { 'no-host': texts.noScreen(action), busy: texts.busy }));
+      case 'show': return allowed(() => outcome(port.show(handle), DONE, { 'no-host': texts.noScreen(action), guest: guestText(), busy: texts.busy }));
       case 'dismiss': return allowed(() => outcome(port.dismiss(handle), GONE));
       case 'cancel': return allowed(() => {
         const result = port.cancel(handle);
@@ -553,6 +568,9 @@ export function toasterAgent<Slot, Signal extends CancellationSignal>(
       }));
     }
   };
+
+  /** The refusal for a guest that arrived between the check and the run, read when it is refused. */
+  const guestText = (): string => texts.guest(port.read().guest?.ref ?? null);
 
   /** The open Island shows a notification whose form holds a draft. */
   const holdsDraft = (): boolean => {

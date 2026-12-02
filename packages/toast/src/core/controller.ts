@@ -3,7 +3,7 @@ import type { ChangeSource, Diagnostic, SemanticEvent } from '../contracts/event
 import type { ActionAttemptToken, ControllerIdentity, Generation, HandleRejection, NotificationHandle, OperationAttemptToken, Unsubscribe } from '../contracts/identity.js';
 import type {
   FocusRequest, FocusRequestToken, ControllerDependencies, FormErrors, HostLease, OperationAnnouncementPhase, PresentationToken,
-  RendererSnapshot,
+  RendererGuest, RendererSnapshot,
 } from '../contracts/internal.js';
 import type { AdmissionResult, CloseReason, FormAction, NotificationContent, NotificationKind, NotificationPatch, NotificationSpec, OperationAdmissionResult, Priority } from '../contracts/notifications.js';
 import type { AttemptStartResult, CancellationSignal, CancelResult, OperationAttempt, OperationContext, OperationHandle, OperationSnapshot, OperationSource, OperationStatus, TrackOptions } from '../contracts/operations.js';
@@ -66,6 +66,16 @@ export interface IslandState<Slot> {
   source: ChangeSource;
 }
 
+/** App content holding the Island in place of notifications; see `RendererGuest`. */
+export interface GuestState {
+  /** The opaque token of whoever placed the guest; only it may change or remove it. */
+  readonly owner: object;
+  /** What the renderer snapshot carries, frozen once per change. */
+  readonly view: RendererGuest;
+}
+
+export type GuestResult = typeof APPLIED | typeof UNCHANGED | Rejected<'disposed' | 'invalid-input' | 'occupied' | 'not-owner'>;
+
 export interface AttentionCandidate<Slot> {
   readonly record: RecordState<Slot>;
   due: number;
@@ -97,7 +107,7 @@ const SERVER: ControllerSnapshot<never> = freeze({
   island: COLLAPSED, overflow: freeze({ count: 0, pending: false }),
 });
 export const RENDERER_SERVER: RendererSnapshot<never> = freeze({
-  ...SERVER, presentation: null, focusRequest: null, forms: EMPTY,
+  ...SERVER, guest: null, presentation: null, focusRequest: null, forms: EMPTY,
   announcements: freeze({ notifications: EMPTY, overflowCount: 0 }),
 });
 const IDLE = freeze({ status: 'idle' as const });
@@ -140,6 +150,15 @@ export interface ControllerKernel<Slot> {
   attention: AttentionCandidate<Slot> | null;
   /** A person is on the Toaster: hover, focus, a gesture, or a draft in the open Island. */
   readonly interacting: () => boolean;
+  /** The app content holding the Island; null when notifications have it. */
+  readonly guest: GuestState | null;
+  /**
+   * Places the guest, or changes its `ref` for the owner that placed it; another owner is
+   * refused. An open Island collapses, closed by `source`: the guest takes its place.
+   */
+  readonly occupy: (owner: object, ref: string | null, source: ChangeSource) => GuestResult;
+  /** Removes the owner's guest; notifications waiting for the Island open as after any interaction. */
+  readonly release: (owner: object) => GuestResult;
   /** The record's form holds values other than its defaults. */
   readonly dirty: (record: RecordState<Slot>) => boolean;
   /** Opens the Island on the record or moves the open one to it, as navigation does. */
@@ -216,6 +235,9 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
   /** `Toaster autoDismiss`: overrides ControllerOptions.autoDismiss while defined and attached. */
   let hostAutoDismiss: boolean | undefined;
   let attention: AttentionCandidate<Slot> | null = null;
+  // While a guest holds the Island, no notification opens it: the attention queue waits for it as
+  // for a busy person, and an agent's request to show one waits as well.
+  let guest: GuestState | null = null;
   let cancelAttention: Unsubscribe | null = null;
   let attentionEpoch = 0;
   // A record an agent asked the person to look at while they were busy. It is kept apart from the
@@ -267,6 +289,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
   // A draft in the open Island holds it like a hand on it: attention never switches it away.
   const interacting = () => globalPauses.has('hover') || globalPauses.has('focus')
     || [...records.values()].some((record) => record.pauses.has('gesture')) || (!!island && dirty(island.current));
+  /** Nothing may open the Island on a notification now: a person is busy, or a guest holds it. */
+  const held = () => guest !== null || interacting();
   const pauses = (record: RecordState<Slot>): PauseReason[] => {
     const current = record === presented;
     return [
@@ -404,6 +428,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       overflow: freeze({ count: overflow, pending: overflow > 0 }),
     });
     rendererSnapshot = freeze({ ...snapshot,
+      guest: guest?.view ?? null,
       presentation: presented ? freeze({ handle: presented.handle, token: presented.presentation, readable: presented.readable }) : null,
       focusRequest,
       forms: freeze(current.flatMap((record) => {
@@ -473,7 +498,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     // Without a host nothing has landed yet: wait without allocating a timer.
     if (lease === null) { candidate.waiting = true; return; }
     if (candidate.waiting) {
-      if (interacting()) return;
+      if (held()) return;
       candidate.waiting = false;
       candidate.due = now + (hostDelay ?? options.attentionDelay ?? ATTENTION_DELAY);
     }
@@ -485,7 +510,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       cancelAttention = null;
       // Expiry during hover/focus/gesture waits; the next release restarts the delay. An agent's
       // pending request goes first: reaching its record restarts the delay as well.
-      if (interacting() || summoned) { candidate.waiting = true; return; }
+      if (held() || summoned) { candidate.waiting = true; return; }
       attention = null;
       const record = candidate.record;
       if (!wantsAttention(record) || island?.current === record) return;
@@ -518,8 +543,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       if (replaced) armAttention(clock.now());
       return 'unchanged';
     }
-    // A busy person is never interrupted: the request waits for the end of the interaction.
-    if (interacting()) {
+    // A busy person is never interrupted, nor a guest: the request waits for the end of either.
+    if (held()) {
       summoned = { record, due: 0, waiting: true };
       return 'waiting';
     }
@@ -535,7 +560,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     // Without a host nobody can see the record any more: the request is dropped.
     if (disposed || lease === null) { summoned = null; return; }
     if (request.waiting) {
-      if (interacting()) return;
+      if (held()) return;
       request.waiting = false;
       request.due = now + delay();
     }
@@ -545,7 +570,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
       const at = clock.now();
       if (at < request.due) { armSummon(at); return; }
       cancelSummon = null;
-      if (interacting()) { request.waiting = true; return; }
+      if (held()) { request.waiting = true; return; }
       summoned = null;
       if (island?.current === request.record) armAttention(at);
       else mutate(() => reach(request.record, 'agent'));
@@ -587,6 +612,24 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
   function collapse(source: ChangeSource): void {
     island = null;
     islandClosedBy = source;
+  }
+  function occupy(owner: object, ref: string | null, source: ChangeSource): GuestResult {
+    if (disposed) return reject('disposed');
+    if (typeof owner !== 'object' || owner === null || (ref !== null && typeof ref !== 'string')) return reject('invalid-input');
+    if (guest && guest.owner !== owner) return reject('occupied');
+    if (guest && guest.view.ref === ref) return UNCHANGED;
+    return mutate(() => {
+      // The guest takes the open Island's place; the notification stays in the stack.
+      if (island) collapse(source);
+      guest = freeze({ owner, view: freeze({ ref }) });
+    });
+  }
+  function release(owner: object): GuestResult {
+    if (disposed) return reject('disposed');
+    if (!guest) return UNCHANGED;
+    if (guest.owner !== owner) return reject('not-owner');
+    // The commit rearms the attention queue: a waiting candidate restarts its delay.
+    return mutate(() => { guest = null; });
   }
   const dismiss = withRecord((record, reason: CloseReason, source: ChangeSource) =>
     mutate((deliveries) => remove(record, reason, deliveries, source)));
@@ -983,6 +1026,7 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
         stopAttention();
         summoned = null;
         stopSummon();
+        guest = null;
         focusRequest = null;
         globalPauses.clear();
         overflow = overflowAnnounced = 0;
@@ -1009,6 +1053,8 @@ export function createCloudletCore<Slot = never, Signal extends CancellationSign
     get focused() { return focused; }, set focused(value) { focused = value; },
     get overflowAnnounced() { return overflowAnnounced; }, set overflowAnnounced(value) { overflowAnnounced = value; },
     interacting, dirty, reach, summon,
+    get guest() { return guest; },
+    occupy, release,
     token, diagnostic, failure, mutate, commit, settle, assign, newest, formOf, handleError, withRecord,
     autoDismissing, setHostAutoDismiss, dismiss, acknowledgeOverflow, clear,
     reportRendererLoadError(error) {

@@ -117,3 +117,34 @@ void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComp
 void createElement(NotificationCenter, {});
 // @ts-expect-error The side is physical: left or right.
 void createElement(NotificationCenter, { notifications: items, side: 'start' });
+
+// The Island guide subpath resolves from the tarball too: app content held in the Toaster's Island.
+import {
+  useIslandGuide,
+  type IslandGuideAction, type IslandGuideActionRole, type IslandGuideContent, type IslandGuideFrame, type IslandGuideResult,
+  type IslandGuideShowOptions, type UseIslandGuide, type UseIslandGuideResult,
+} from '@cloudlet/toast/guide';
+const guideHook: UseIslandGuide = useIslandGuide;
+const guideRole: IslandGuideActionRole = 'next';
+const guideNext: IslandGuideAction = { id: 'next', label: 'Next', variant: 'primary', role: guideRole };
+const guideStep: IslandGuideContent = {
+  title: 'Create a project', body: 'Projects keep your files together.', counter: '1/3', pending: false, label: 'Product tour',
+  actions: [{ id: 'skip', label: 'Skip', variant: 'quiet' }, { id: 'back', label: 'Back', disabled: true, role: 'back' }, guideNext],
+  onAction: (id: string) => void id, onDismiss: () => undefined,
+};
+// @ts-expect-error A button is primary, quiet or default.
+const guideLoud: IslandGuideAction = { id: 'x', label: 'X', variant: 'loud' };
+// @ts-expect-error A step has its actions, even none.
+const guideBare: IslandGuideContent = { title: 'No actions' };
+// @ts-expect-error The arrow keys know a back and a next button only.
+const guideSkipRole: IslandGuideAction = { id: 'skip', label: 'Skip', role: 'skip' };
+const guideFocus: IslandGuideShowOptions = { focus: true };
+const guidePart: ToasterProps['classNames'] = { guide: 'app-guide', 'guide-counter': 'app-counter', 'guide-action': 'app-button' };
+function Tour(): ReactNode {
+  const guide: UseIslandGuideResult = useIslandGuide(controller);
+  const result: IslandGuideResult = guide.show(guideStep, guideFocus);
+  const frame: IslandGuideFrame | null = guide.frame;
+  const reason: string | null = result.status === 'shown' ? null : result.reason;
+  return createElement('p', null, String(guide.active), frame?.width ?? 0, reason);
+}
+void [guideHook, guideLoud, guideBare, guideSkipRole, guidePart, createElement(Tour)];

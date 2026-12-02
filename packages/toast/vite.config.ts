@@ -3,10 +3,11 @@ import { defineConfig } from 'vite';
 
 const rootEntry = fileURLToPath(new URL('./src/index.ts', import.meta.url));
 const centerEntry = fileURLToPath(new URL('./src/center.ts', import.meta.url));
+const guideEntry = fileURLToPath(new URL('./src/guide.ts', import.meta.url));
 /** Entries whose React values pass through a client facade, by the facade's import path. */
-const facades = new Map([[rootEntry, './react.js'], [centerEntry, './center-react.js']]);
+const facades = new Map([[rootEntry, './react.js'], [centerEntry, './center-react.js'], [guideEntry, './guide-react.js']]);
 /** The facades keep their `'use client'` directive. */
-const clientFacades = ['/src/react.ts', '/src/center-react.ts'];
+const clientFacades = ['/src/react.ts', '/src/center-react.ts', '/src/guide-react.ts'];
 
 export default defineConfig({
   plugins: [{
@@ -14,7 +15,7 @@ export default defineConfig({
     apply: 'build',
     enforce: 'pre',
     resolveId(source, importer) {
-      // Keep the root's and the center's client facade references literal. Even preserveModules
+      // Keep the root's, the center's and the guide's client facade references literal. Even preserveModules
       // otherwise redirects these exports to their hook implementation module.
       if (importer && facades.get(importer) === source) return { id: source, external: true };
     },
@@ -31,6 +32,8 @@ export default defineConfig({
         agent: fileURLToPath(new URL('./src/agent.ts', import.meta.url)),
         center: centerEntry,
         'center-react': fileURLToPath(new URL('./src/center-react.ts', import.meta.url)),
+        guide: guideEntry,
+        'guide-react': fileURLToPath(new URL('./src/guide-react.ts', import.meta.url)),
         styles: fileURLToPath(new URL('./src/styles.css', import.meta.url)),
       },
       formats: ['es'],

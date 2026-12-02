@@ -104,6 +104,8 @@ function createRendererBridge<Slot>(k: ControllerKernel<Slot>): RendererBridge<S
         record = k.records.get(handle.id)!;
       }
       if (!record) return reject('empty');
+      // The guest holds the Island until its owner removes it.
+      if (k.guest) return reject('guest');
       const target = record;
       if (k.island?.current === target) return UNCHANGED;
       // An open Island only moves its slider; the opening reason is kept.

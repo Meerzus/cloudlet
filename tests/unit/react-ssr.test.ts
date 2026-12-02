@@ -48,3 +48,20 @@ describe('notification center without a DOM', () => {
     expect(error).not.toHaveBeenCalled();
   });
 });
+
+describe('Island guide without a DOM', () => {
+  it('server-renders the hook as holding nothing', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { useIslandGuide } = await import('@cloudlet/toast/guide');
+    const { CloudletProvider, createCloudlet } = await import('../../packages/toast/src/index.js');
+    const controller = createCloudlet();
+    function Tour() {
+      const guide = useIslandGuide();
+      return createElement('p', null, `${guide.active} ${guide.frame}`);
+    }
+    expect(renderToString(createElement(CloudletProvider, { controller }, createElement(Tour)))).toBe('<p>false null</p>');
+    expect(renderToString(createElement(Tour))).toBe('<p>false null</p>');
+    expect(error).not.toHaveBeenCalled();
+    controller.dispose();
+  });
+});
