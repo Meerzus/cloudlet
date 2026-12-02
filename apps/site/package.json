@@ -10,7 +10,7 @@
   },
   "dependencies": {
     "@cloudlet/agent": "0.1.0",
-    "@cloudlet/toast": "1.6.0",
+    "@cloudlet/toast": "1.7.0-rc.1",
     "@radix-ui/react-slot": "1.5.0",
     "class-variance-authority": "0.7.1",
     "clsx": "2.1.1",
