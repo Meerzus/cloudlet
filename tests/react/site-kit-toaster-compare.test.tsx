@@ -57,7 +57,8 @@ const report = (watcher: Watcher, isIntersecting: boolean, intersectionRatio: nu
   });
 /** The observer that loads the frame, and the one that starts the first step. */
 const near = () => watchers.find((watcher) => watcher.options?.rootMargin)!;
-const autoplay = () => watchers.find((watcher) => watcher.options?.threshold !== undefined)!;
+/** The current first-view observer: a new fit or a resize replaces it, and only the latest one counts. */
+const autoplay = () => watchers.filter((watcher) => watcher.options?.threshold !== undefined).at(-1)!;
 
 /** Mounts the scene with its frame in the page; `shown` lists the toasts the real Toaster is sent. */
 function mount() {
@@ -192,6 +193,22 @@ describe('the Toaster scene on the kit landing', () => {
     } finally {
       window.innerHeight = height;
     }
+  });
+
+  it('plays its first step once when a replaced observer still delivers an entry after a resize', () => {
+    const { ready, shown } = mount();
+    ready();
+    const first = autoplay();
+    act(() => void window.dispatchEvent(new Event('resize')));
+    const latest = watchers.filter((watcher) => watcher.options?.threshold !== undefined).at(-1)!;
+    expect(latest).not.toBe(first);
+    report(first, true, 0.9);
+    wait(1000);
+    expect(shown()).toEqual([]);
+    report(latest, true, 0.9);
+    report(latest, true, 0.95);
+    wait(1000);
+    expect(shown()).toEqual(['r1-a', 'r1-b', 'r1-c']);
   });
 
   it('does not play its first step after a press made once the frame was ready', () => {

@@ -191,6 +191,8 @@ export function ToasterCompare() {
       if (firstSeen.current) return;
       const current = new IntersectionObserver(
         ([entry]) => {
+          // A replaced observer may still deliver an entry queued before its disconnect: only the current one counts, once.
+          if (firstSeen.current || observer !== current) return;
           // The first callback reports any overlap at all: the step waits for the share (of the phones, or of
           // the screen when the stacked phones are taller than it can ever show), and gives way to a press.
           if (!entry?.isIntersecting || document.visibilityState !== 'visible') return;
@@ -211,6 +213,8 @@ export function ToasterCompare() {
     window.addEventListener('resize', watch);
     return () => {
       observer?.disconnect();
+      // A new fit runs this effect again: what this run's observer may still deliver no longer counts.
+      observer = null;
       window.removeEventListener('resize', watch);
     };
   }, [play, fit]);
