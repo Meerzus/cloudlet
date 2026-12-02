@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ColorPalette, type ColorPaletteProps } from '@/components/ui/color-palette/color-palette';
-import { parseColor, rgbToOklch } from '@/components/ui/color-picker/color';
+import { formatColor, parseColor, rgbToOklch } from '@/components/ui/color-picker/color';
 
 /** A controlled owner: the palette sees what it last emitted. */
 function Owner({ initial = ['#ff0000', '#00ff00'], onChange = () => {}, ...props }: Omit<ColorPaletteProps, 'colors' | 'onChange'> & { initial?: string[]; onChange?: (colors: string[]) => void }) {
@@ -12,6 +12,11 @@ function Owner({ initial = ['#ff0000', '#00ff00'], onChange = () => {}, ...props
       <ColorPalette {...props} colors={colors} onChange={(next) => { setColors(next); onChange(next); }} />
       <output data-testid="value">{colors.join(' ')}</output>
       <button type="button" onClick={() => setColors(['#336699'])}>Set one</button>
+      <button type="button" onClick={() => setColors((current) => current.slice(1))}>Drop first</button>
+      <button type="button" onClick={() => setColors((current) => ['#ffff00', ...current])}>Put yellow first</button>
+      <button type="button" onClick={() => setColors((current) => [...current].reverse())}>Reverse</button>
+      <button type="button" onClick={() => setColors((current) => current.slice(1).map((color) => formatColor(parseColor(color)!, 'hex')))}>Drop first as hex</button>
+      <button type="button" onClick={() => setColors((current) => current.slice(1).map((color) => formatColor({ ...parseColor(color)!, a: 1 }, 'hex')))}>Drop first opaque</button>
     </>
   );
 }
@@ -179,6 +184,81 @@ describe('ColorPalette', () => {
     unmount();
     render(<ColorPalette defaultColors={['#ff000080']} alpha name="c" />);
     expect(swatches()[0]).toHaveAccessibleName('Color 1 of 1, #ff000080');
+  });
+
+  it('says which color each call of onChange changed: set, added, removed, or all of them in a new format', () => {
+    const onChange = vi.fn();
+    render(<ColorPalette defaultColors={['#ff0000', '#00ff00']} onChange={onChange} />);
+    fireEvent.click(swatches()[1]!);
+    fireEvent.keyDown(within(screen.getByRole('dialog')).getByRole('slider', { name: 'Hue' }), { key: 'Home' });
+    expect(onChange).toHaveBeenLastCalledWith(['#ff0000', '#ff0000'], { type: 'set', index: 1 });
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('radio', { name: 'rgb' }));
+    expect(onChange).toHaveBeenLastCalledWith(['rgb(255 0 0)', 'rgb(255 0 0)'], { type: 'format' });
+    fireEvent.click(addButton()!);
+    expect(onChange.mock.lastCall?.[1]).toEqual({ type: 'add', index: 2 });
+    fireEvent.click(removeButtons()[0]!);
+    expect(onChange.mock.lastCall?.[1]).toEqual({ type: 'remove', index: 0 });
+  });
+
+  it('keeps each swatch with its own color when the app removes one: an open picker goes with its color', () => {
+    render(<Owner initial={['#ff0000', '#00ff00', '#0000ff']} />);
+    // The picker of the second color is open when the app drops the first.
+    fireEvent.click(swatches()[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Drop first' }));
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('textbox', { name: 'Color value' })).toHaveValue('#00ff00');
+    expect(swatches()[0]).toHaveAttribute('aria-expanded', 'true');
+    // Its edits still land on that color.
+    fireEvent.keyDown(within(dialog).getByRole('slider', { name: 'Hue' }), { key: 'Home' });
+    expect(value()).toBe('#ff0000 #0000ff');
+    // The picker of the color the app removes goes with it, and opens over no other color.
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(swatches()[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Drop first' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['false']);
+  });
+
+  it('keeps each swatch with its own color when the app reorders them', () => {
+    render(<Owner initial={['#ff0000', '#00ff00', '#0000ff']} />);
+    fireEvent.click(swatches()[1]!);
+    fireEvent.click(swatches()[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Reverse' }));
+    // Red's picker was open: it goes with red to the end.
+    expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true']);
+    expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Color value' })).toHaveValue('#ff0000');
+  });
+
+  it('knows a color in any format: rgb() colors the app gives back as hex keep their swatches', () => {
+    render(<Owner initial={['rgb(255 0 0)', 'rgb(0 255 0)', 'rgb(0 0 255)']} format="hex" />);
+    fireEvent.click(swatches()[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Drop first as hex' }));
+    expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+    expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Color value' })).toHaveValue('#00ff00');
+  });
+
+  it('without alpha, knows a color the app writes back opaque: the swatches showed it opaque already', () => {
+    render(<Owner initial={['#ff000080', '#00ff0080', '#0000ff80']} />);
+    fireEvent.click(swatches()[1]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Drop first opaque' }));
+    expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['true', 'false']);
+    expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Color value' })).toHaveValue('#00ff00');
+  });
+
+  it('keeps each swatch with its own color when the app adds one before the others', () => {
+    render(<Owner initial={['#ff0000', '#00ff00']} />);
+    fireEvent.click(swatches()[0]!);
+    fireEvent.click(screen.getByRole('button', { name: 'Put yellow first' }));
+    expect(swatches().map((button) => button.getAttribute('aria-expanded'))).toEqual(['false', 'true', 'false']);
+    expect(within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Color value' })).toHaveValue('#ff0000');
+  });
+
+  it('keeps the roving Tab stop on its swatch when the app removes a color before it', () => {
+    render(<Owner initial={['#ff0000', '#00ff00', '#0000ff']} />);
+    swatches()[2]!.focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Drop first' }));
+    expect(tabbable()).toEqual([swatches()[1]]);
+    expect(swatches()[1]).toHaveAccessibleName('Color 2 of 2, #0000ff');
   });
 
   it('travels with a native form: one hidden input per color under `name`', () => {

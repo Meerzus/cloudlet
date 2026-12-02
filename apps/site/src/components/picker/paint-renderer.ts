@@ -32,6 +32,11 @@ export interface PaintLayout {
 export interface PaintOptions {
   /** A canvas that shows what lies under it where the paint fades out (a section's edges); opaque otherwise. */
   readonly transparent?: boolean;
+  /**
+   * The context was lost (`false`: the GPU was reset, the laptop slept) or has come back and is drawn
+   * again (`true`). While it is lost the canvas shows nothing: the page shows its flat color instead.
+   */
+  readonly onContext?: (live: boolean) => void;
 }
 
 /** Length of a bleed (§8.3). */
@@ -86,6 +91,23 @@ function compile(gl: WebGL2RenderingContext, type: number, source: string): WebG
   return null;
 }
 
+/**
+ * Releases pending on a canvas: a renderer destroyed lets its context go a task later, unless a new
+ * renderer takes the same canvas first (React's StrictMode mounts an effect twice on one element).
+ */
+const releasing = new WeakMap<HTMLCanvasElement, number>();
+
+/** Everything the context holds; built again from the renderer's state when a lost context comes back. */
+interface Resources {
+  readonly program: WebGLProgram;
+  readonly locations: Record<Uniform, WebGLUniformLocation | null>;
+  readonly vao: WebGLVertexArrayObject | null;
+  readonly material: WebGLTexture | null;
+  readonly luts: readonly [WebGLTexture | null, WebGLTexture | null];
+  readonly calm: WebGLTexture | null;
+  readonly headerCalm: WebGLTexture | null;
+}
+
 function texture(gl: WebGL2RenderingContext, filter: number): WebGLTexture | null {
   const handle = gl.createTexture();
   gl.bindTexture(gl.TEXTURE_2D, handle);
@@ -107,30 +129,26 @@ function texture(gl: WebGL2RenderingContext, filter: number): WebGLTexture | nul
 export class PaintRenderer {
   /** A renderer showing `lut` over a blank frame, or null when there is no WebGL 2 or the shader does not compile. */
   static create(canvas: HTMLCanvasElement, lut: Uint8Array, options: PaintOptions = {}): PaintRenderer | null {
+    window.clearTimeout(releasing.get(canvas));
+    releasing.delete(canvas);
     // A transparent canvas takes the shader's premultiplied output as it is.
     const transparent = options.transparent === true;
     const gl = canvas.getContext('webgl2', { alpha: transparent, antialias: false, depth: false, stencil: false, premultipliedAlpha: transparent, powerPreference: 'low-power' });
-    if (!gl) return null;
-    const vertex = compile(gl, gl.VERTEX_SHADER, PAINT_VERTEX);
-    const fragment = compile(gl, gl.FRAGMENT_SHADER, PAINT_FRAGMENT);
-    const program = gl.createProgram();
-    if (!vertex || !fragment || !program) return null;
-    gl.attachShader(program, vertex);
-    gl.attachShader(program, fragment);
-    gl.linkProgram(program);
-    gl.deleteShader(vertex);
-    gl.deleteShader(fragment);
-    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) return null;
-    return new PaintRenderer(canvas, gl, program, lut);
+    if (!gl || gl.isContextLost()) return null;
+    const renderer = new PaintRenderer(canvas, gl, lut, options.onContext);
+    if (renderer.live) return renderer;
+    renderer.destroy();
+    return null;
   }
 
-  private readonly locations: Record<Uniform, WebGLUniformLocation | null>;
-  private readonly vao: WebGLVertexArrayObject | null;
-  private readonly material: WebGLTexture | null;
-  private readonly luts: [WebGLTexture | null, WebGLTexture | null];
-  private readonly calm: WebGLTexture | null;
-  private readonly headerCalm: WebGLTexture | null;
+  /** The context's objects; null while it is lost (or when the shader failed to build). */
+  private res: Resources | null = null;
+  /** The ramp in each slot: the old one under a bleed, and the one shown. Kept to fill a restored context. */
+  private from: Uint8Array;
   private to: Uint8Array;
+  /** The long frame, kept to upload again into a restored context. */
+  private source: TexImageSource | null = null;
+  private destroyed = false;
   private layout: PaintLayout | null = null;
   private aspect = 1 / 3;
   private scale = 1;
@@ -155,34 +173,102 @@ export class PaintRenderer {
   private constructor(
     private readonly canvas: HTMLCanvasElement,
     private readonly gl: WebGL2RenderingContext,
-    private readonly program: WebGLProgram,
     lut: Uint8Array,
+    private readonly onContext: ((live: boolean) => void) | undefined,
   ) {
+    this.from = lut;
     this.to = lut;
-    this.vao = gl.createVertexArray();
-    this.locations = Object.fromEntries(UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)])) as Record<Uniform, WebGLUniformLocation | null>;
+    this.res = this.build();
+    canvas.addEventListener('webglcontextlost', this.lost);
+    canvas.addEventListener('webglcontextrestored', this.restored);
+  }
+
+  /** Whether the context draws: false while it is lost and until it comes back. */
+  get live(): boolean {
+    return this.res !== null;
+  }
+
+  /**
+   * A lost context (a GPU reset, a laptop's sleep): its objects are gone. Preventing the default lets
+   * the browser give the context back (`webglcontextrestored`); until then nothing is drawn.
+   */
+  private readonly lost = (event: Event) => {
+    event.preventDefault();
+    if (!this.res) return;
+    cancelAnimationFrame(this.frame);
+    this.frame = 0;
+    this.settle();
+    this.res = null;
+    // The liquid's targets went with the context: it starts again, still, on the next move.
+    this.fluid = undefined;
+    this.onContext?.(false);
+  };
+
+  /** The context is back, empty: everything is built again from the state kept here, then drawn. */
+  private readonly restored = () => {
+    if (this.destroyed || this.res) return;
+    this.res = this.build();
+    if (!this.res) return;
+    this.lastTick = null;
+    this.touch();
+    this.onContext?.(true);
+  };
+
+  /** Compiles the program and fills the context from the renderer's state: the frame, both ramps, the calm maps. */
+  private build(): Resources | null {
+    const { gl } = this;
+    const vertex = compile(gl, gl.VERTEX_SHADER, PAINT_VERTEX);
+    const fragment = compile(gl, gl.FRAGMENT_SHADER, PAINT_FRAGMENT);
+    const program = gl.createProgram();
+    if (!vertex || !fragment || !program) return null;
+    gl.attachShader(program, vertex);
+    gl.attachShader(program, fragment);
+    gl.linkProgram(program);
+    gl.deleteShader(vertex);
+    gl.deleteShader(fragment);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      gl.deleteProgram(program);
+      return null;
+    }
     gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    this.material = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
+    const material = texture(gl, gl.LINEAR_MIPMAP_LINEAR);
     // Until a frame arrives: one white texel, so a flat ramp shows as it is.
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
+    if (this.source) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, this.source);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
     gl.generateMipmap(gl.TEXTURE_2D);
-    this.luts = [texture(gl, gl.LINEAR), texture(gl, gl.LINEAR)];
-    this.upload(0, lut);
-    this.upload(1, lut);
-    this.calm = texture(gl, gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]));
-    this.headerCalm = texture(gl, gl.LINEAR);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]));
+    const luts = [texture(gl, gl.LINEAR), texture(gl, gl.LINEAR)] as const;
+    for (const [slot, lut] of [this.from, this.to].entries()) {
+      gl.bindTexture(gl.TEXTURE_2D, luts[slot]!);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LUT_SIZE, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut);
+    }
+    const map = (calm: CalmMap | null | undefined) => {
+      const handle = texture(gl, gl.LINEAR);
+      if (calm) gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, calm.width, calm.height, 0, gl.RED, gl.UNSIGNED_BYTE, calm.data);
+      else gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, 1, 1, 0, gl.RED, gl.UNSIGNED_BYTE, new Uint8Array([0]));
+      return handle;
+    };
+    return {
+      program,
+      locations: Object.fromEntries(UNIFORMS.map((name) => [name, gl.getUniformLocation(program, name)])) as Record<Uniform, WebGLUniformLocation | null>,
+      vao: gl.createVertexArray(),
+      material,
+      luts,
+      calm: map(this.layout?.calm),
+      headerCalm: map(this.layout?.headerCalm),
+    };
   }
 
   /** Puts the decoded long frame (an <img>, a bitmap) under the ramp; redraws once. */
   setFrame(source: TexImageSource, width: number, height: number) {
-    const { gl } = this;
-    gl.bindTexture(gl.TEXTURE_2D, this.material);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
-    gl.generateMipmap(gl.TEXTURE_2D);
+    const { gl, res } = this;
+    this.source = source;
     this.aspect = width / Math.max(1, height);
     this.hasFrame = true;
+    if (res) {
+      gl.bindTexture(gl.TEXTURE_2D, res.material);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+      gl.generateMipmap(gl.TEXTURE_2D);
+    }
     this.touch();
   }
 
@@ -198,12 +284,13 @@ export class PaintRenderer {
       this.canvas.width = w;
       this.canvas.height = h;
     }
-    if (layout.calm !== this.layout?.calm) {
-      gl.bindTexture(gl.TEXTURE_2D, this.calm);
+    const { res } = this;
+    if (res && layout.calm !== this.layout?.calm) {
+      gl.bindTexture(gl.TEXTURE_2D, res.calm);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, layout.calm.width, layout.calm.height, 0, gl.RED, gl.UNSIGNED_BYTE, layout.calm.data);
     }
-    if (layout.headerCalm && layout.headerCalm !== this.layout?.headerCalm) {
-      gl.bindTexture(gl.TEXTURE_2D, this.headerCalm);
+    if (res && layout.headerCalm && layout.headerCalm !== this.layout?.headerCalm) {
+      gl.bindTexture(gl.TEXTURE_2D, res.headerCalm);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, layout.headerCalm.width, layout.headerCalm.height, 0, gl.RED, gl.UNSIGNED_BYTE, layout.headerCalm.data);
     }
     this.layout = layout;
@@ -273,7 +360,7 @@ export class PaintRenderer {
 
   /** The fluid, created on demand; null where there is none (no float targets, still or page-sized paint). */
   private inkFluid(): PaintFluid | null {
-    if (!this.moving || !this.active || this.layout?.mode !== 'fixed') return null;
+    if (!this.res || !this.moving || !this.active || this.layout?.mode !== 'fixed') return null;
     if (this.fluid === undefined) {
       this.fluid = PaintFluid.create(this.gl);
       this.fluid?.resize(this.layout.viewport.width, this.layout.viewport.height);
@@ -319,14 +406,36 @@ export class PaintRenderer {
     return this.active && this.moving && this.hasFrame && this.layout?.mode === 'fixed';
   }
 
+  /**
+   * Frees the context's objects and lets the context itself go (`WEBGL_lose_context`) a task later:
+   * a browser keeps only a few contexts, and a page left without releasing its own holds on to one
+   * until garbage collection. A renderer created on the same canvas before then keeps it.
+   */
   destroy() {
+    if (this.destroyed) return;
+    this.destroyed = true;
     cancelAnimationFrame(this.frame);
     this.frame = 0;
-    const { gl } = this;
-    gl.deleteProgram(this.program);
-    if (this.vao) gl.deleteVertexArray(this.vao);
-    for (const handle of [this.material, this.calm, this.headerCalm, ...this.luts]) if (handle) gl.deleteTexture(handle);
-    this.fluid?.destroy();
+    const { gl, res, canvas } = this;
+    canvas.removeEventListener('webglcontextlost', this.lost);
+    canvas.removeEventListener('webglcontextrestored', this.restored);
+    if (res) {
+      gl.deleteProgram(res.program);
+      if (res.vao) gl.deleteVertexArray(res.vao);
+      for (const handle of [res.material, res.calm, res.headerCalm, ...res.luts]) if (handle) gl.deleteTexture(handle);
+      this.fluid?.destroy();
+    }
+    this.res = null;
+    this.fluid = undefined;
+    const release = gl.getExtension('WEBGL_lose_context');
+    if (!release || gl.isContextLost()) return;
+    releasing.set(
+      canvas,
+      window.setTimeout(() => {
+        releasing.delete(canvas);
+        if (!gl.isContextLost()) release.loseContext();
+      }, 0),
+    );
   }
 
   /** Distance from the origin's centre to the farthest corner of the window, CSS px. */
@@ -350,13 +459,16 @@ export class PaintRenderer {
   }
 
   private upload(slot: 0 | 1, lut: Uint8Array) {
-    const { gl } = this;
-    gl.bindTexture(gl.TEXTURE_2D, this.luts[slot]);
+    if (slot === 0) this.from = lut;
+    else this.to = lut;
+    const { gl, res } = this;
+    if (!res) return;
+    gl.bindTexture(gl.TEXTURE_2D, res.luts[slot]);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, LUT_SIZE, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, lut);
   }
 
   private schedule() {
-    if (!this.active || this.frame) return;
+    if (!this.res || !this.active || this.frame) return;
     if (!this.stale && !this.looping) return;
     this.frame = requestAnimationFrame((now) => {
       this.frame = 0;
@@ -377,8 +489,9 @@ export class PaintRenderer {
 
   /** Draws one frame now; keeps scheduling while it bleeds or flows. */
   private draw(now: number) {
-    const { gl, layout, locations: u } = this;
-    if (!layout || !this.active) return;
+    const { gl, layout, res } = this;
+    if (!res || !layout || !this.active) return;
+    const u = res.locations;
     this.tick(now);
     let progress = 1;
     if (this.bleedStart !== null) {
@@ -393,10 +506,10 @@ export class PaintRenderer {
     if (stirring) this.fluid!.step(now);
 
     gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-    gl.useProgram(this.program);
-    gl.bindVertexArray(this.vao);
+    gl.useProgram(res.program);
+    gl.bindVertexArray(res.vao);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    [this.material, this.luts[0], this.luts[1], this.calm, this.headerCalm, stirring ? this.fluid!.field : null].forEach((handle, unit) => {
+    [res.material, res.luts[0], res.luts[1], res.calm, res.headerCalm, stirring ? this.fluid!.field : null].forEach((handle, unit) => {
       gl.activeTexture(gl.TEXTURE0 + unit);
       gl.bindTexture(gl.TEXTURE_2D, handle);
     });

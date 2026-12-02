@@ -31,13 +31,21 @@ export const DEFAULT_PALETTE_LABELS: ColorPaletteLabels = {
   picker: {},
 };
 
+/**
+ * What a call of `onChange` did: the color at `index` set, added or removed (indexes count from 0,
+ * in the list before a removal and after an addition), or every color rewritten in a new format.
+ */
+export type ColorPaletteChange =
+  | { readonly type: 'set' | 'add' | 'remove'; readonly index: number }
+  | { readonly type: 'format' };
+
 export interface ColorPaletteProps {
   /** The colors (controlled): one to `max` strings in hex, rgb(), hsl() or oklch(). An empty array is one default color. */
   readonly colors?: readonly string[];
   /** The initial colors when the palette owns them (uncontrolled). */
   readonly defaultColors?: readonly string[];
-  /** Called with every color in `format`, in the user's order, on any change, addition or removal. */
-  readonly onChange?: (colors: string[]) => void;
+  /** Called with every color in `format`, in the user's order, on any change, addition or removal; `change` says which color it was. */
+  readonly onChange?: (colors: string[], change: ColorPaletteChange) => void;
   /** Most colors the palette holds; the add button is gone at this count. Defaults to 4. */
   readonly max?: number;
   /** The output format of every color (controlled); one for the whole palette. */
@@ -77,6 +85,59 @@ function nextColor(last: string, turn: number, format: ColorFormat, alpha: boole
   const next = oklch.c < 0.02 ? { ...oklch, l: oklch.l > 0.6 ? oklch.l - 0.3 : oklch.l + 0.3 } : { ...oklch, h: (oklch.h + turn) % 360 };
   const rgba = oklchToRgb(next);
   return formatColor(alpha ? rgba : { ...rgba, a: 1 }, format);
+}
+
+const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((item, index) => item === b[index]);
+
+/**
+ * One spelling per color as the palette shows it, whatever format it is written in (`rgb(255 0 0)` and `#ff0000` are one
+ * color; without `alpha`, `#ff000080` and `#ff0000` too, as the swatches show both opaque); unreadable text stays as it is.
+ */
+function sameColorKey(color: string, alpha: boolean): string {
+  const rgba = parseColor(color);
+  return rgba ? formatColor(alpha ? rgba : { ...rgba, a: 1 }, 'hex') : color;
+}
+
+/**
+ * The keys of `after`, a list the app changed itself, from the keys of `before` (both compared as
+ * colors, not spellings: sameColorKey): a color found in both, in the same order (their longest
+ * common run), keeps its key, so a color removed or added from outside takes its own swatch with it
+ * and the others keep theirs, an open picker and a draft included. A color that moved keeps its key
+ * as well; a color changed takes a key left over, in order; any more get new ones.
+ */
+function realignKeys(before: readonly string[], keys: readonly number[], after: readonly string[], fresh: () => number): number[] {
+  const rows = before.length;
+  const columns = after.length;
+  // common[i][j]: the longest common run of before[i…] and after[j…].
+  const common = Array.from({ length: rows + 1 }, () => new Array<number>(columns + 1).fill(0));
+  for (let i = rows - 1; i >= 0; i -= 1) {
+    for (let j = columns - 1; j >= 0; j -= 1) {
+      common[i]![j] = before[i] === after[j] ? common[i + 1]![j + 1]! + 1 : Math.max(common[i + 1]![j]!, common[i]![j + 1]!);
+    }
+  }
+  const result: (number | undefined)[] = new Array(columns).fill(undefined);
+  const kept = new Set<number>();
+  let i = 0;
+  let j = 0;
+  while (i < rows && j < columns) {
+    if (before[i] === after[j]) {
+      result[j] = keys[i];
+      kept.add(i);
+      i += 1;
+      j += 1;
+    } else if (common[i + 1]![j]! >= common[i]![j + 1]!) i += 1;
+    else j += 1;
+  }
+  // Moved colors: an equal color the common run left out, first come first served, before a changed one takes a spare key.
+  result.forEach((key, column) => {
+    if (key !== undefined) return;
+    const row = before.findIndex((color, index) => !kept.has(index) && keys[index] !== undefined && color === after[column]);
+    if (row < 0) return;
+    result[column] = keys[row];
+    kept.add(row);
+  });
+  const spare = keys.filter((key, index) => !kept.has(index) && key !== undefined);
+  return result.map((key) => key ?? spare.shift() ?? fresh());
 }
 
 /** Without the Web Animations API, under reduced motion or inside a `data-reduced-motion` ancestor nothing moves. */
@@ -133,14 +194,24 @@ export function ColorPalette({ colors, defaultColors, onChange, max = 4, format,
   latest.current = list;
   const latestFormat = useRef(currentFormat);
   latestFormat.current = currentFormat;
-  // Stable keys by place: the palette moves them on add and remove, a change of length from outside appends or drops.
+  // A key per color: the palette moves them on its own add and remove; a list the app changed itself
+  // is matched to the one the keys were last given for (realignKeys), so a color removed from
+  // outside takes its key with it instead of handing it to the next one.
   const keys = useRef<number[]>([]);
+  const keyed = useRef<readonly string[]>([]);
   const counter = useRef(0);
-  while (keys.current.length < list.length) keys.current.push(counter.current++);
-  if (keys.current.length > list.length) keys.current = keys.current.slice(0, list.length);
   // Keys rendered before: only a swatch that arrives later grows in.
   const known = useRef<Set<number> | null>(null);
   const [active, setActive] = useState(0);
+  if (!sameList(keyed.current, list)) {
+    const focused = keys.current[active];
+    const asShown = (color: string) => sameColorKey(color, alpha);
+    keys.current = realignKeys(keyed.current.map(asShown), keys.current, list.map(asShown), () => counter.current++);
+    keyed.current = list;
+    // The roving stop stays on the swatch it was on.
+    const moved = focused === undefined ? -1 : keys.current.indexOf(focused);
+    if (moved >= 0 && moved !== active) setActive(moved);
+  }
   const stops = list.length + (canAdd ? 1 : 0);
   const current = Math.min(active, stops - 1);
   const [ghosts, setGhosts] = useState<readonly Ghost[]>([]);
@@ -149,24 +220,25 @@ export function ColorPalette({ colors, defaultColors, onChange, max = 4, format,
   const openKey = useRef<number | null>(null);
   const focusIndex = useRef<number | null>(null);
 
-  const commit = (next: string[]) => {
+  const commit = (next: string[], what: ColorPaletteChange) => {
     latest.current = next;
+    keyed.current = next;
     if (colors === undefined) setOwnColors(next);
-    onChange?.(next);
+    onChange?.(next, what);
   };
 
   const change = (index: number, value: string) => {
     const base = latest.current.map((color) => reformat(color, latestFormat.current, alpha));
     if (base[index] === value) return;
     base[index] = value;
-    commit(base);
+    commit(base, { type: 'set', index });
   };
 
   const changeFormat = (next: ColorFormat) => {
     latestFormat.current = next;
     if (format === undefined) setOwnFormat(next);
     onFormatChange?.(next);
-    commit(latest.current.map((color) => reformat(color, next, alpha)));
+    commit(latest.current.map((color) => reformat(color, next, alpha)), { type: 'format' });
   };
 
   const add = () => {
@@ -176,7 +248,7 @@ export function ColorPalette({ colors, defaultColors, onChange, max = 4, format,
     keys.current = [...keys.current, key];
     openKey.current = key;
     setActive(base.length);
-    commit([...base.map((color) => reformat(color, latestFormat.current, alpha)), nextColor(base[base.length - 1] ?? DEFAULT_COLOR, 360 / Math.max(max, 2), latestFormat.current, alpha)]);
+    commit([...base.map((color) => reformat(color, latestFormat.current, alpha)), nextColor(base[base.length - 1] ?? DEFAULT_COLOR, 360 / Math.max(max, 2), latestFormat.current, alpha)], { type: 'add', index: base.length });
   };
 
   const remove = (index: number) => {
@@ -192,7 +264,7 @@ export function ColorPalette({ colors, defaultColors, onChange, max = 4, format,
     focusIndex.current = neighbour;
     setActive(neighbour);
     setAnnouncement((previous) => (previous === labels.removed ? `${labels.removed} ` : labels.removed));
-    commit(base.filter((_, place) => place !== index).map((color) => reformat(color, latestFormat.current, alpha)));
+    commit(base.filter((_, place) => place !== index).map((color) => reformat(color, latestFormat.current, alpha)), { type: 'remove', index });
   };
 
   useLayoutEffect(() => {

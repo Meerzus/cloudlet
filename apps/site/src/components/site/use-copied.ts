@@ -8,11 +8,11 @@ const COPIED_MS = 1600;
 
 /**
  * Copy with its confirmation in place: `copied` turns true after a successful copy and back after
- * a moment, for a button that reads Copy → Copied. The success is silent; a failure notifies
- * (`useCopy`).
+ * a moment, for a button that reads Copy → Copied or shows a check. The success is silent unless
+ * `toast` asks the page's Toaster to say it too; a failure notifies (`useCopy`).
  */
-export function useCopied(): readonly [copied: boolean, copy: (text: string) => Promise<void>] {
-  const write = useCopy({ toast: false });
+export function useCopied({ toast = false }: { toast?: boolean } = {}): readonly [copied: boolean, copy: (text: string) => Promise<void>] {
+  const write = useCopy({ toast });
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     if (!copied) return;

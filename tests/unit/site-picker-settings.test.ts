@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { codeText, tableCode } from '../../apps/site/src/lib/code-table';
 import { codeTable, codeTokens } from '../../apps/site/src/lib/code-tokens';
 import {
+  followChange,
   inFormat,
   paletteCode,
   paletteCodes,
@@ -54,9 +55,22 @@ describe('site picker and palette preview code', () => {
     const hsl = rewriteColors(['#ff0000', '#fe0000', '#245cdb'], 'hsl', false, origins);
     expect(hsl).toEqual(['hsl(0 100% 50%)', 'hsl(0 100% 50%)', 'hsl(222 72% 50%)']);
     expect(rewriteColors(hsl, 'hex', false, origins)).toEqual(['#ff0000', '#fe0000', '#245cdb']);
-    // A color that moved after one before it was removed still finds its origin.
-    rewriteColors(['#ff0000', '#fe0000', '#245cdb'], 'hsl', false, origins);
-    expect(rewriteColors(['hsl(0 100% 50%)', 'hsl(222 72% 50%)'], 'hex', false, origins)).toEqual(['#ff0000', '#245cdb']);
+  });
+
+  it('moves the origins with a removal the palette reports, whichever of two equal strings it was', () => {
+    for (const [index, kept] of [[0, '#fe0000'], [1, '#ff0000']] as const) {
+      const origins: ColorOrigins = [];
+      const hsl = rewriteColors(['#ff0000', '#fe0000', '#245cdb'], 'hsl', false, origins);
+      const left = hsl.filter((_, at) => at !== index);
+      followChange(origins, { type: 'remove', index });
+      expect(rewriteColors(left, 'hex', false, origins)).toEqual([kept, '#245cdb']);
+    }
+    // A set or an added color leaves the others' origins where they are.
+    const origins: ColorOrigins = [];
+    const hsl = rewriteColors(['#ff0000', '#fe0000'], 'hsl', false, origins);
+    followChange(origins, { type: 'set', index: 0 });
+    followChange(origins, { type: 'add', index: 2 });
+    expect(rewriteColors(['#123456', hsl[1]!, '#00ff00'], 'hex', false, origins)).toEqual(['#123456', '#fe0000', '#00ff00']);
   });
 
   it('writes the picker with every default left out', () => {

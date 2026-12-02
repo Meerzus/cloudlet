@@ -403,3 +403,88 @@ describe('one shell for the pill and the Island', () => {
     expect(motionControl.calls).toContain('dispose');
   });
 });
+
+describe('the host moving to a new edge', () => {
+  /** jsdom has no layout: the stack sits at the top (y 16) or bottom (y 700) edge, left (x 16), centre (336) or right (656). */
+  function placeByEdge() {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      const root = this.closest<HTMLElement>('.cloudlet-host');
+      const top = root?.dataset.edge === 'bottom' ? 700 : 16;
+      const left = root?.dataset.align === 'left' ? 16 : root?.dataset.align === 'right' ? 656 : 336;
+      return { width: 352, height: 56, top, left, right: left + 352, bottom: top + 56, x: left, y: top, toJSON() {} } as DOMRect;
+    });
+  }
+  const moves = () => motionControl.calls.filter(call => call.startsWith('move:'));
+
+  it('flies from where the stack was to the new position and side (FLIP on the host)', () => {
+    placeByEdge();
+    const instance = controller();
+    admit(instance, 'Saved');
+    const view = render(tree(instance, { position: 'top-center' }));
+    expect(moves()).toEqual([]);
+    view.rerender(tree(instance, { position: 'bottom-center' }));
+    expect(host()).toHaveAttribute('data-edge', 'bottom');
+    // The layout jumped 684 px down: the host starts that far up and springs back to 0.
+    expect(moves()).toEqual(['move:0:-684']);
+    view.rerender(tree(instance, { position: 'bottom-left' }));
+    expect(moves()).toEqual(['move:0:-684', 'move:320:0']);
+    view.rerender(tree(instance, { position: 'top-right' }));
+    expect(moves()).toEqual(['move:0:-684', 'move:320:0', 'move:-640:684']);
+  });
+
+  it('stays put on renders that keep the edge and side: a theme, a dir, new notifications', () => {
+    placeByEdge();
+    const instance = controller();
+    admit(instance, 'One');
+    const view = render(tree(instance, { position: 'top-left' }));
+    view.rerender(tree(instance, { position: 'top-left', theme: 'dark', dir: 'rtl' }));
+    act(() => { admit(instance, 'Two'); });
+    expect(moves()).toEqual([]);
+  });
+
+  it('moves when auto placement crosses its breakpoint, and never with nothing shown', () => {
+    placeByEdge();
+    let listener: (() => void) | null = null;
+    const wide = { matches: true, addEventListener: (_: string, callback: () => void) => { listener = callback; }, removeEventListener: vi.fn() };
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => query.includes('min-width') ? wide : { matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    const instance = controller();
+    const view = render(tree(instance));
+    expect(host()).toHaveAttribute('data-edge', 'top');
+    // Empty: the edge changes, there is nothing to fly.
+    wide.matches = false;
+    act(() => listener!());
+    expect(host()).toHaveAttribute('data-edge', 'bottom');
+    expect(moves()).toEqual([]);
+    act(() => { admit(instance, 'Shown'); });
+    wide.matches = true;
+    act(() => listener!());
+    expect(host()).toHaveAttribute('data-edge', 'top');
+    expect(moves()).toEqual(['move:0:684']);
+    view.unmount();
+  });
+
+  it('flies on the motion settings of the same render: a new move spring or reduced motion comes before the flight', () => {
+    placeByEdge();
+    const instance = controller();
+    admit(instance, 'Saved');
+    const view = render(tree(instance, { position: 'top-center' }));
+    motionControl.calls.length = 0;
+    view.rerender(tree(instance, { position: 'bottom-center', reducedMotion: true, motion: { overrides: { move: { stiffness: 900, damping: 60, mass: 1 } } } }));
+    const calls = motionControl.calls;
+    const flight = calls.findIndex(call => call.startsWith('move:'));
+    expect(flight).toBeGreaterThan(-1);
+    expect(calls.findIndex(call => call.startsWith('constants:'))).toBeGreaterThan(-1);
+    expect(calls.findIndex(call => call.startsWith('constants:'))).toBeLessThan(flight);
+    expect(calls.indexOf('reduced:true')).toBeGreaterThan(-1);
+    expect(calls.indexOf('reduced:true')).toBeLessThan(flight);
+  });
+
+  it('writes the flight through CSSOM, with no style attribute', () => {
+    placeByEdge();
+    const instance = controller();
+    admit(instance, 'Saved');
+    const view = render(tree(instance, { position: 'top-center' }));
+    view.rerender(tree(instance, { position: 'bottom-center' }));
+    expect(document.querySelectorAll('.cloudlet-host[style], .cloudlet-host [style]')).toHaveLength(0);
+  });
+});

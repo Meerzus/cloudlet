@@ -18,8 +18,8 @@
  * the phone, every page is also loaded 320 px wide and must not scroll sideways. Without reduced motion, the
  * switch on `/` must calm the Toaster of the page and the one on the scene's phone (SWITCH_CHECK).
  *
- * WebKit on Linux runs without WebGL 2 (its software WebGL runs out of memory on the paint): the pages show
- * their fallback there; Safari on a Mac draws the paint. It also leaves out /color-picker (see PAGES).
+ * WebKit on Linux runs without WebGL 2 and without the top edge's blur, both drawn there in software at a frame in two
+ * seconds (software-webkit.mjs): the pages show the paint's fallback there; Safari on a Mac draws both.
  *
  * Writes axe-<browser>.json; exits 1 on any violation, keyboard, reduced-motion or switch failure, or console error.
  */
@@ -28,6 +28,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { chromium, firefox, webkit } from '@playwright/test';
 import { serve } from './serve-out.mjs';
+import { NO_EDGE_BLUR, NO_WEBGL, isSoftwareWebKit } from './software-webkit.mjs';
 
 const DESKTOP = { viewport: { width: 1440, height: 900 } };
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 3 };
@@ -61,6 +62,24 @@ const scrollTo = (page, y) =>
     window.scrollTo({ top, behavior: 'instant' });
     // Long enough for scene 2's snap (delay 0.15 s + up to 0.8 s) to come to rest.
     await new Promise((done) => setTimeout(done, 1800));
+    // WebKit drawing in software runs the scenes' scrub and snap at a frame or two a second, still moving here: wait
+    // (8 s at most) until the scroll and the opacity the scenes write on text (GSAP's inline style) hold for two reads
+    // 250 ms apart, so a caption is not marked at one opacity and measured at another. Motion that only moves (a
+    // drifting cloud's transform) does not count.
+    const signature = () =>
+      `${Math.round(window.scrollY)}|${[...document.querySelectorAll('main [style*="opacity"]')]
+        .filter((element) => element.textContent?.trim())
+        .map((element) => Number(element.style.opacity).toFixed(2))
+        .join(',')}`;
+    const deadline = Date.now() + 8000;
+    let last = signature();
+    let still = 0;
+    while (still < 2 && Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 250));
+      const now = signature();
+      still = now === last ? still + 1 : 0;
+      last = now;
+    }
   }, y);
 
 /** Positions to audit on the home page: each section's top plus points inside the pinned scenes. */
@@ -129,7 +148,7 @@ const markFading = (page) =>
       let opacity = 1;
       for (let node = element; node; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
       const animated = fadingNow.some((target) => target.contains(element));
-      if (((opacity > 0.01 && opacity < 0.99) || animated) && element.childElementCount === 0 && element.textContent?.trim()) {
+      if (((opacity > 0 && opacity < 0.99) || animated) && element.childElementCount === 0 && element.textContent?.trim()) {
         element.setAttribute('data-audit-fading', '');
         const owner = element.closest('[aria-hidden="true"]') ? 'decorative' : (element.closest('[class]')?.className.split(' ')[0] ?? '?');
         where.add(owner);
@@ -138,29 +157,21 @@ const markFading = (page) =>
     return [...where];
   });
 
-const SOFTWARE_WEBKIT = (engine === webkit && process.platform === 'linux') || process.env.AUDIT_NO_WEBGL === '1';
+/** WebKit on Linux, or a run that asks for its conditions elsewhere (software-webkit.mjs). */
+const SOFTWARE_WEBKIT = isSoftwareWebKit(engine) || process.env.AUDIT_NO_WEBGL === '1';
 /**
- * The pages audited. Linux WebKit leaves out /color-picker: scrolling it there ran the runner out of memory again and
- * again (3 → 16 GB in a minute or two, a different scenario each run, with WebGL and without), while a Mac's WebKit
- * holds steady and every other page passes. That page stays covered by Chromium and Firefox here, by the WebKit picker
- * audit (audit-color-picker.mjs) in CI, and by Safari on a Mac locally.
+ * The pages audited, on every engine. Linux WebKit used to leave out /color-picker, where its memory ran away until the
+ * runner died; without the top edge's blur and WebGL 2 (software-webkit.mjs) it draws the page at full rate and holds
+ * at about 2.5 GB through four scenarios in the Playwright image.
  */
-const ALL_PAGES = ['/', '/toaster', '/toaster/frame', '/color-picker', '/docs/components/color-picker'];
-const SKIPPED = SOFTWARE_WEBKIT ? ['/color-picker'] : [];
-const PAGES = ALL_PAGES.filter((path) => !SKIPPED.includes(path));
-/** Takes WebGL 2 away before the page runs (the same switch as the `flat` mode of audit-color-picker.mjs). */
-const NO_WEBGL = () => {
-  const original = HTMLCanvasElement.prototype.getContext;
-  HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
-    return type === 'webgl2' ? null : original.call(this, type, ...rest);
-  };
-};
+const PAGES = ['/', '/toaster', '/toaster/frame', '/color-picker', '/docs/components/color-picker'];
 /** Step by step in the log when AUDIT_TRACE is set (the WebKit job: its runner runs out of memory on one page). */
 const trace = (line) => process.env.AUDIT_TRACE && console.log(`    ${new Date().toISOString().slice(11, 19)} ${line}`);
 
 /**
- * Opens a page and waits for the network to go quiet. A shared CI runner sometimes keeps Firefox from getting
- * there in 30 s on a page that loads at once elsewhere: one more try with a longer wait; a second timeout fails.
+ * Opens a page and waits for the network to go quiet. A shared CI runner sometimes keeps Firefox, or WebKit drawing
+ * in software, from getting there in 30 s on a page that loads at once elsewhere: one more load, which must reach the
+ * load event in 60 s and then gets 15 s more to go quiet; a page that never does is noted and audited as it stands.
  */
 async function visit(page, path) {
   try {
@@ -168,9 +179,31 @@ async function visit(page, path) {
   } catch (error) {
     if (error?.name !== 'TimeoutError') throw error;
     console.log(`  ${path} did not go quiet in 30 s, loading it again`);
-    await page.goto(`${base}${path}`, { waitUntil: 'networkidle', timeout: 60_000 });
+    await page.goto(`${base}${path}`, { waitUntil: 'load', timeout: 60_000 });
+    await page.waitForLoadState('networkidle', { timeout: 15_000 }).catch(() => console.log(`  ${path} loaded but did not go quiet in 15 s more: audited as it stands`));
   }
 }
+
+/**
+ * Waits (up to 5 s) for the colors on the screen to come to rest before axe measures them: the highlight of every
+ * segmented switch placed under its active label (once the page has hydrated, [data-segment-ready],
+ * use-segment-indicator.ts) and faded in, and no color transition still running (a theme switched a moment ago
+ * changes the backgrounds at once and eases the labels' text over 200 ms). Until then a label's text stands on a
+ * background it never rests on, and a check taken right after a slow load or a slow frame (WebKit on Linux)
+ * measured that instead of the page at rest. Whatever does not settle in time is left to axe to report.
+ */
+const COLOR_PROPERTIES = ['color', 'background-color', 'border-color', 'fill', 'stroke', 'all'];
+const colorsAtRest = (page) =>
+  page.waitForFunction((properties) => {
+    const landed = [...document.querySelectorAll('.segment-indicator')].every((indicator) => {
+      const box = indicator.parentElement?.getBoundingClientRect();
+      if (!box || box.bottom < 0 || box.top > window.innerHeight || box.width === 0) return true;
+      const moving = indicator.getAnimations().some((animation) => animation.playState === 'running');
+      return indicator.parentElement.hasAttribute('data-segment-ready') && getComputedStyle(indicator).opacity === '1' && !moving;
+    });
+    const easing = document.getAnimations().some((animation) => animation.playState === 'running' && properties.includes(animation.transitionProperty));
+    return landed && !easing;
+  }, COLOR_PROPERTIES, { timeout: 5000, polling: 100 }).catch(() => {});
 
 /**
  * Marks the text caught mid-fade and runs axe without it; returns both from the same attempt. axe itself sometimes
@@ -178,6 +211,7 @@ async function visit(page, path) {
  * One more attempt, marked afresh (text that finished fading meanwhile is checked); a second crash fails the audit.
  */
 async function axe(page, { pixels = false } = {}) {
+  await colorsAtRest(page);
   const attempt = async () => {
     const fading = await markFading(page);
     const builder = new AxeBuilder({ page }).exclude('[data-audit-fading]');
@@ -241,6 +275,15 @@ async function keyboard(page, path) {
       };
     });
     if (!stop) break;
+    // A stop the page brings into view on its own frames (a scroll or a panel that moves) is in view once they have
+    // run: on a loaded runner that can take longer than the pause after Tab, so a stop out of view gets up to another
+    // second to come into it (one Linux WebKit run under a busy machine missed a picker's value field this way).
+    if (!stop.frame && !stop.hidden && !stop.inView) {
+      stop.inView = await page.waitForFunction(() => {
+        const box = document.activeElement?.getBoundingClientRect();
+        return Boolean(box && box.bottom > 0 && box.top < window.innerHeight && box.width > 0);
+      }, null, { timeout: 1000, polling: 100 }).then(() => true, () => false);
+    }
     stops.push(stop);
     // The hero screen is one stop: its own controls take focus inside the frame.
     if (!stop.frame && !stop.hidden && (!stop.ring || !stop.inView)) failures.push(stop);
@@ -338,17 +381,20 @@ try {
       await context?.close();
       // Firefox has no mobile emulation: its phone scenarios are a narrow touch window.
       context = await browser.newContext(engine === firefox ? { ...options, isMobile: undefined } : options);
-      // WebKit on Linux draws WebGL in software, and there the paint's shader ran the runner out of memory. The paint
-      // is not what this audit checks — audit-color-picker.mjs measures the text over it — so on that engine the
-      // pages get no WebGL 2 and show their own fallback, as a browser without it would.
-      if (SOFTWARE_WEBKIT) await context.addInitScript(NO_WEBGL);
+      // WebKit on Linux draws in software: the paint's shader and the top edge's blur held it at a frame in two
+      // seconds, so every transition was measured mid-way. Neither is what this audit checks (audit-color-picker.mjs
+      // measures the text over the paint), so on that engine the pages run without both (software-webkit.mjs).
+      if (SOFTWARE_WEBKIT) {
+        await context.addInitScript(NO_WEBGL);
+        await context.addInitScript(NO_EDGE_BLUR);
+      }
       page = await context.newPage();
       if (viewport) await page.setViewportSize(viewport);
       page.on('console', (message) => message.type() === 'error' && errors.push(message.text()));
       page.on('pageerror', (error) => errors.push(String(error)));
     };
     await renew();
-    const entry = (report[name] = { errors, checks: [], complete: false, skipped: SKIPPED });
+    const entry = (report[name] = { errors, checks: [], complete: false });
     for (const path of PAGES) {
       // Progress in the log: when a runner dies mid-scenario (the WebKit job ran out of memory), it names the page.
       console.log(`  ${name} ${path}`);
@@ -386,8 +432,10 @@ try {
     // The narrowest phone (320 px): no page scrolls sideways.
     if (name.startsWith('phone') && options.reducedMotion !== 'reduce') {
       entry.narrow = {};
+      // The pages this check measures, so a summary of the report knows when it is complete.
+      entry.narrowPages = PAGES.filter((path) => path !== '/toaster/frame');
       await page.setViewportSize({ width: 320, height: 640 });
-      for (const path of PAGES.filter((path) => path !== '/toaster/frame')) {
+      for (const path of entry.narrowPages) {
         trace(`${name} ${path}: 320 px`);
         await renew({ width: 320, height: 640 });
         await visit(page, path);

@@ -17,6 +17,8 @@ const SEEN = 0.12;
 const STILL_SCALE = 0.5;
 /** Fallback bands (CSS px) when the page does not set `--paint-edge-top` / `--paint-edge-bottom`. */
 const EDGE_FALLBACK = 240;
+/** A lost context that has not come back by then is given up: the sections draw still frames on the CPU. */
+export const RESTORE_WAIT = 3000;
 
 /** How the section's paint is drawn: WebGL on a canvas fixed to the window, WebGL over the section drawn once per change (a software WebGL), or a still frame drawn on the CPU (no WebGL 2). */
 export type SectionPaintMode = 'fixed' | 'page' | 'still';
@@ -58,7 +60,7 @@ interface Member {
   release(): void;
   /** The frame is in the renderer: the section holding it shows the ramp. */
   framed(): void;
-  /** The context is gone: it draws a still frame from now on. */
+  /** The context is gone for good: it draws a still frame from now on. */
   lose(): void;
 }
 
@@ -80,6 +82,9 @@ interface Host {
   readonly dispose: () => void;
 }
 
+/** The context is drawing: lost, the renderer waits for it to come back and lends itself to no section. */
+const drawing = (shared: Host | null): shared is Host & { renderer: PaintRenderer } => shared?.renderer?.live === true;
+
 let host: Host | null = null;
 
 function openHost(lut: Uint8Array): Host {
@@ -87,20 +92,36 @@ function openHost(lut: Uint8Array): Host {
   const canvas = document.createElement('canvas');
   canvas.className = 'paint-section-gl';
   canvas.setAttribute('aria-hidden', 'true');
-  const renderer = PaintRenderer.create(canvas, lut, { transparent: true });
   const members = new Set<Member>();
-  // A lost context leaves every section its still frame.
-  const lost = (event: Event) => {
-    event.preventDefault();
+  let giveUp = 0;
+  // A context gone for good (not back within RESTORE_WAIT, or it would not build again): every section draws its still frame.
+  const abandon = () => {
     const current = host;
-    if (!current) return;
-    current.renderer?.destroy();
+    if (!current?.renderer) return;
+    current.renderer.destroy();
     current.renderer = null;
     current.owner = null;
     canvas.remove();
     for (const member of current.members) member.lose();
   };
-  canvas.addEventListener('webglcontextlost', lost);
+  // Lost (a GPU reset, a laptop's sleep), the canvas leaves and the section shows its flat color; back, the
+  // renderer has rebuilt itself from what it kept (the frame, the ramps) and goes to the section most on screen.
+  const context = (live: boolean) => {
+    const current = host;
+    if (!current?.renderer) return;
+    window.clearTimeout(giveUp);
+    if (live) {
+      arbitrate();
+      return;
+    }
+    current.owner?.release();
+    current.owner = null;
+    // Asleep until a section claims it again: back with no section near, it must not draw on its own.
+    current.renderer.setActive(false);
+    canvas.remove();
+    giveUp = window.setTimeout(abandon, RESTORE_WAIT);
+  };
+  const renderer = PaintRenderer.create(canvas, lut, { transparent: true, onContext: context });
   // Two sections near at once (a short page between them): the one more on screen draws.
   const scroll = () => arbitrate();
   window.addEventListener('scroll', scroll, { passive: true });
@@ -113,7 +134,7 @@ function openHost(lut: Uint8Array): Host {
     members,
     dispose() {
       window.removeEventListener('scroll', scroll);
-      canvas.removeEventListener('webglcontextlost', lost);
+      window.clearTimeout(giveUp);
       this.renderer?.destroy();
       this.renderer = null;
       canvas.remove();
@@ -124,7 +145,7 @@ function openHost(lut: Uint8Array): Host {
 
 /** Lends the renderer to the near section most on screen; keeps it where it is when none is near. */
 function arbitrate() {
-  if (!host?.renderer) return;
+  if (!drawing(host)) return;
   const near = [...host.members].filter((member) => member.near);
   if (near.length === 0) return;
   let best = host.owner && host.owner.near ? host.owner : near[0]!;
@@ -198,10 +219,14 @@ export function mountSectionPaint(options: SectionPaintOptions): SectionPaint {
   const mine = () => (owning ? shared.renderer : null);
 
   // --- The still frame ---------------------------------------------------------------------------
+  // Worked out on the CPU, so only for a section near the window and only once something it shows changed.
   let stillPending = 0;
+  let stillDirty = true;
   const drawStill = () => {
     stillPending = 0;
     if (!alive || mode !== 'still' || !pixels || edges.height <= 0) return;
+    if (!near) return;
+    stillDirty = false;
     const invert = themeOf(root) === 'dark';
     const image = stillPaint(
       { frame: pixels, size: { width: section.clientWidth, height: edges.height }, windowHeight: window.innerHeight, calm, lift: LIFT, invert, lut: rampLut(stops), edges },
@@ -213,7 +238,8 @@ export function mountSectionPaint(options: SectionPaintOptions): SectionPaint {
     setState('drawn');
   };
   const scheduleStill = () => {
-    if (mode === 'still' && !stillPending) stillPending = requestAnimationFrame(drawStill);
+    stillDirty = true;
+    if (mode === 'still' && near && !stillPending) stillPending = requestAnimationFrame(drawStill);
   };
 
   // --- Layout ------------------------------------------------------------------------------------
@@ -228,15 +254,24 @@ export function mountSectionPaint(options: SectionPaintOptions): SectionPaint {
     gl.setScroll(sectionScroll(window.scrollY, sectionTop));
     gl.setLayout({ mode, viewport, pageHeight: edges.height, calm: calm ?? calmMap([], 1, 1), headerCalm, edges });
   };
+  /** What the still frame was last drawn for (size and text lines): a resize elsewhere on the page (the body's) leaves it as it is. */
+  let stillSize = '';
   const measure = () => {
     const rect = section.getBoundingClientRect();
     sectionTop = rect.top + window.scrollY;
     sectionLeft = rect.left + window.scrollX;
     edges = sectionEdges(rect.height, lengthOf(section, '--paint-edge-top'), lengthOf(section, '--paint-edge-bottom'));
     // The section's own coordinates: line boxes relative to its top-left corner.
-    calm = calmMap(lineRects(section.querySelectorAll(calmText), -rect.left, -rect.top), Math.max(1, rect.width), Math.max(1, rect.height));
+    const lines = lineRects(section.querySelectorAll(calmText), -rect.left, -rect.top);
+    calm = calmMap(lines, Math.max(1, rect.width), Math.max(1, rect.height));
     layout();
-    scheduleStill();
+    // Text that moved without a size change (a font loading, a line wrapping anew) moves the paper under it too.
+    const text = lines.map((line) => `${Math.round(line.x)},${Math.round(line.y)},${Math.round(line.width)},${Math.round(line.height)}`).join(';');
+    const size = `${section.clientWidth}x${rect.height}/${window.innerHeight}|${edges.top},${edges.bottom}|${text}`;
+    if (size !== stillSize) {
+      stillSize = size;
+      scheduleStill();
+    }
   };
   let pending = 0;
   // Resizes come in bursts (fonts, the page above the section settling): one map per frame.
@@ -285,7 +320,7 @@ export function mountSectionPaint(options: SectionPaintOptions): SectionPaint {
       return Math.max(0, Math.min(window.innerHeight, top + edges.height) - Math.max(0, top));
     },
     claim() {
-      if (!alive || !shared.renderer || mode === 'still') return;
+      if (!alive || !drawing(shared) || mode === 'still') return;
       owning = true;
       if (shared.canvas.parentElement !== box) box.prepend(shared.canvas);
       box.dataset.active = near ? 'true' : 'false';
@@ -321,6 +356,7 @@ export function mountSectionPaint(options: SectionPaintOptions): SectionPaint {
       near = entry?.isIntersecting ?? false;
       if (owning) box.dataset.active = near ? 'true' : 'false';
       if (near) arbitrate();
+      if (near && stillDirty) scheduleStill();
       activity();
     },
     { rootMargin: ACTIVE_MARGIN },

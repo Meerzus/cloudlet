@@ -124,6 +124,24 @@ describe('useColorPaletteAgent', () => {
     expect(swatches()).toEqual(['Color 1 of 2, #00ff00', 'Color 2 of 2, #0000ff']);
   });
 
+  it('leaves a person\'s open picker on the color it was opened for when a step removes a color before it', async () => {
+    const agent = createAgent();
+    render(<Controlled agent={agent} initial={['#ff0000', '#00ff00', '#0000ff']} />);
+    // A person edits green while the agent removes red.
+    fireEvent.click(within(group()).getByRole('button', { name: 'Color 2 of 3, #00ff00' }));
+    await step(agent, 'remove', [0]);
+    const dialog = screen.getByRole('dialog');
+    expect(within(dialog).getByRole('textbox', { name: 'Color value' })).toHaveValue('#00ff00');
+    fireEvent.keyDown(within(dialog).getByRole('slider', { name: 'Hue' }), { key: 'Home' });
+    expect(colorsOf(agent)).toEqual(['#ff0000', '#0000ff']);
+    // The picker of the color a step removes closes with it rather than staying open over the next one.
+    fireEvent.keyDown(dialog, { key: 'Escape' });
+    fireEvent.click(within(group()).getByRole('button', { name: 'Color 1 of 2, #ff0000' }));
+    await step(agent, 'remove', [0]);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(within(group()).getByRole('button', { name: 'Color 1 of 1, #0000ff' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
   it('hands the app every color in the current format and drops alpha the palette does not keep', async () => {
     const agent = createAgent();
     const onChange = vi.fn();
@@ -154,7 +172,12 @@ describe('useColorPaletteAgent', () => {
     expect(await step(agent, 'set', [0, '#00ff00'])).toMatchObject({ ok: true, steps: [{ result: ['rgb(0 255 0)'] }] });
     expect(await step(agent, 'add', ['#0000ff'])).toMatchObject({ ok: true, steps: [{ result: ['rgb(0 255 0)', 'rgb(0 0 255)'] }] });
     expect(await step(agent, 'remove', [0])).toMatchObject({ ok: true, steps: [{ result: ['rgb(0 0 255)'] }] });
-    expect(onChange.mock.calls).toEqual([[['rgb(0 255 0)']], [['rgb(0 255 0)', 'rgb(0 0 255)']], [['rgb(0 0 255)']]]);
+    // Each call says which color the step changed, as the palette's own changes do.
+    expect(onChange.mock.calls).toEqual([
+      [['rgb(0 255 0)'], { type: 'set', index: 0 }],
+      [['rgb(0 255 0)', 'rgb(0 0 255)'], { type: 'add', index: 1 }],
+      [['rgb(0 0 255)'], { type: 'remove', index: 0 }],
+    ]);
     expect(swatches()).toEqual(['Color 1 of 1, rgb(0 0 255)']);
   });
 

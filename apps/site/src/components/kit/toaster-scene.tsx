@@ -20,7 +20,8 @@ export function ToasterScene() {
           </h2>
           <p className="kit-toaster-lede">
             Both phones get the same notifications at the same moment. The plain stack fades them in and shoves the rest
-            aside; Toaster lets them drift in, stack softly and turn around halfway.
+            aside; Toaster lets them drift in, stack softly and turn around halfway. It shows them one at a time, each for
+            its full time, so its stack empties later.
           </p>
         </div>
         <ToasterCompare />

@@ -1,8 +1,8 @@
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it } from 'vitest';
-import { formatColor, oklchToRgb, parseColor, rgbToOklch, type Rgba } from '../../apps/site/src/components/ui/color-picker/color';
+import { formatColor, hsvToRgb, oklchToRgb, parseColor, rgbToOklch, type Rgba } from '../../apps/site/src/components/ui/color-picker/color';
 import { LIFT } from '../../apps/site/src/components/picker/paint-renderer';
-import { contrast, flatLut, flatOf, heroRamp, LUT_SIZE, pageRamp, paletteRamp, rampLut, sampleRamp, sceneOf, THEME_FOREGROUND, themeOf } from '../../apps/site/src/lib/picker-ramp';
+import { contrast, flatLut, flatOf, heroRamp, LUT_SIZE, pageRamp, paletteRamp, RANK_BLEND, rampLut, sampleRamp, sceneOf, THEME_FOREGROUND, themeOf } from '../../apps/site/src/lib/picker-ramp';
 import { colorFromSearch, paletteFromSearch, paletteParam, START_COLORS, START_GLOBAL, START_SCRIPT, startColor } from '../../apps/site/src/lib/picker-start';
 
 /** Runs the inline start script against a fake <html> and returns what it left there. */
@@ -163,12 +163,62 @@ describe('color picker ramps (COLOR_PICKER §8.2)', () => {
         const { stops } = paletteRamp(colors)!;
         const lightness = stops.map((stop) => l(stop.color));
         expect(lightness, colors.join()).toEqual([...lightness].sort((a, b) => a - b));
-        expect(stops[1]!.color, colors.join()).toBe([...colors].sort((a, b) => l(a) - l(b))[0]);
+        // The darkest color holds the first stop as it is, unless another is too near its lightness to tell them apart.
+        const [darkest, next] = [...colors].sort((a, b) => l(a) - l(b));
+        if (l(next!) - l(darkest!) >= RANK_BLEND) expect(stops[1]!.color, colors.join()).toBe(darkest);
         // The shadow end is darker than the darkest color (unless that is black already), the light end lighter than the lightest.
         expect(lightness[0]!, colors.join()).toBeLessThanOrEqual(Math.min(...colors.map(l)) * 0.5 + 0.001);
         expect(lightness.at(-1)!, colors.join()).toBeGreaterThanOrEqual(Math.max(...colors.map(l)) - 0.001);
       }
     }
+  });
+
+  it('drags a palette color past the others without a jump in the paint: the ramp is continuous in its colors', () => {
+    // The page color dragged round the hue wheel as the picker's area does (HSV), so its OKLCH lightness
+    // crosses the others'; unrounded, so a step is a tenth of a degree and not a whole 8-bit level.
+    const pastels = [{ l: 0.75, c: 0.08, h: 30 }, { l: 0.765, c: 0.08, h: 150 }, { l: 0.74, c: 0.08, h: 270 }].map((color) => formatColor(oklchToRgb({ ...color, a: 1 }), 'hex'));
+    const cases = [
+      { others: pastels, s: 0.42, v: 0.9 },
+      { others: pastels, s: 0.7, v: 0.8 },
+      { others: ['#f7d6e0', '#f2b84b', '#9be7a8'], s: 0.3, v: 0.95 },
+      { others: ['#2f8f9d'], s: 0.7, v: 0.8 },
+    ];
+    for (const { others, s, v } of cases) {
+      const page = (hue: number) => {
+        const { l, c, h } = oklch(hsvToRgb({ h: hue, s, v, a: 1 }));
+        return { l, color: `oklch(${l} ${c} ${h})` };
+      };
+      const lut = (hue: number) => rampLut(paletteRamp([page(hue).color, ...others])!.stops);
+      const step = 0.1;
+      let previous = lut(0);
+      let previousL = page(0).l;
+      let worst = { delta: 0, hue: 0 };
+      let crossings = 0;
+      for (let hue = step; hue <= 360; hue += step) {
+        const next = lut(hue);
+        let delta = 0;
+        for (let index = 0; index < next.length; index += 1) delta = Math.max(delta, Math.abs(next[index]! - previous[index]!));
+        if (delta > worst.delta) worst = { delta, hue };
+        const { l } = page(hue);
+        for (const other of others) if ((previousL - oklch(other).l) * (l - oklch(other).l) <= 0) crossings += 1;
+        previous = next;
+        previousL = l;
+      }
+      const label = `${others.join()} s ${s} v ${v}`;
+      // The page color passes the others' lightness on the way: a sorted ramp swapped stops there, 40–160 levels in one step.
+      expect(crossings, label).toBeGreaterThanOrEqual(2);
+      // A tenth of a degree moves no entry of the table by more than a few of its 255 levels, as a drag that crosses nothing does.
+      expect(worst.delta, `${label} at hue ${worst.hue.toFixed(1)}`).toBeLessThanOrEqual(6);
+    }
+  }, 30_000);
+
+  it('two colors of the same lightness give the same ramp in either order', () => {
+    const a = formatColor(oklchToRgb({ l: 0.75, c: 0.1, h: 20, a: 1 }), 'hex');
+    const b = formatColor(oklchToRgb({ l: 0.75, c: 0.1, h: 200, a: 1 }), 'hex');
+    expect(oklch(a).l).toBeCloseTo(oklch(b).l, 2);
+    const forward = rampLut(paletteRamp([a, b, '#1b1f4a'])!.stops);
+    const backward = rampLut(paletteRamp([b, a, '#1b1f4a'])!.stops);
+    for (let index = 0; index < forward.length; index += 1) expect(Math.abs(forward[index]! - backward[index]!), String(index)).toBeLessThanOrEqual(1);
   });
 
   it('turns a ramp into the lookup table the shader samples', () => {

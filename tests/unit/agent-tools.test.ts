@@ -264,6 +264,37 @@ describe('agent.callTool: the changes of a cloudlet_act call', () => {
     expectPlain(result);
   });
 
+  it('keeps the newest 200 changes of a long call and counts the older ones it left out', async () => {
+    const thing = box();
+    thing.run.mockImplementation(() => {
+      // Three reports of 100 (each within a component's own limit), 300 in the call.
+      for (let batch = 0; batch < 3; batch += 1) thing.emit(...Array.from({ length: 100 }, (_, index) => change(`c${batch * 100 + index}`)));
+      return { status: 'done', result: 'started' };
+    });
+    const agent = createAgent();
+    agent.connect(thing.component);
+    const result = (await agent.callTool('cloudlet_act', { steps: [{ ref: 'box', action: 'press' }] })) as AgentActToolResult;
+    expect(result.changes).toHaveLength(200);
+    expect(result.changes[0]).toEqual(change('c100'));
+    expect(result.changes.at(-1)).toEqual(change('c299'));
+    expect(result.changesDropped).toBe(100);
+    expect(Object.isFrozen(result.changes)).toBe(true);
+    expectPlain(result);
+  });
+
+  it('has no changesDropped when the call kept every change', async () => {
+    const thing = box();
+    thing.run.mockImplementation(() => {
+      thing.emit(...Array.from({ length: 200 }, (_, index) => change(`c${index}`)));
+      return { status: 'done', result: 'started' };
+    });
+    const agent = createAgent();
+    agent.connect(thing.component);
+    const result = (await agent.callTool('cloudlet_act', { steps: [{ ref: 'box', action: 'press' }] })) as AgentActToolResult;
+    expect(result.changes).toHaveLength(200);
+    expect('changesDropped' in result).toBe(false);
+  });
+
   it('keeps the changes of two queued calls apart, a person\'s change during allow going to the call that waits', async () => {
     const answers: ReturnType<typeof deferred<boolean>>[] = [];
     const allow = vi.fn<Allow>(() => { const answer = deferred<boolean>(); answers.push(answer); return answer.promise; });

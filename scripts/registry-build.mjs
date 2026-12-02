@@ -115,12 +115,12 @@ for (const file of ['onboarding.tsx', 'geometry.ts', 'spring-channel.ts', 'stora
 }
 assert(onboarding.files.every((file) => !/color-picker/.test(importsOf(file).join(' '))));
 assert(onboardingFile('onboarding.css').content.includes('var(--ring'));
-// The notification center's wrapper and its stylesheet. The wrapper may import React (types only), the
-// package's center entry, the package's styles and its own CSS: never the root entry's controller, the
-// Toaster's wrapper or @cloudlet/agent.
+// The notification center's wrapper, its bell and their stylesheet. The wrapper may import the package's
+// center entry, the package's styles, its own CSS and the bell; the bell React (types only), the
+// center's types and the CSS: never the root entry's controller, the Toaster's wrapper or @cloudlet/agent.
 const center = await readJSON('registry/r/notification-center.json');
 assert(validateItem(center), JSON.stringify(validateItem.errors));
-assert.deepEqual(center.files.map((file) => [file.path.split('/').pop(), file.type]), [['notification-center.tsx', 'registry:ui'], ['notification-center.css', 'registry:ui']]);
+assert.deepEqual(center.files.map((file) => [file.path.split('/').pop(), file.type]), [['notification-center.tsx', 'registry:ui'], ['notification-center-button.tsx', 'registry:ui'], ['notification-center.css', 'registry:ui']]);
 assert.deepEqual(center.dependencies, [`${candidate.name}@${candidate.version}`]);
 assert.equal(center.registryDependencies, undefined);
 const centerWrapper = center.files[0];
@@ -128,10 +128,16 @@ assert(centerWrapper.content.startsWith("'use client';"));
 assert(centerWrapper.content.includes("import '@cloudlet/toast/styles.css';"));
 assert(centerWrapper.content.includes("import './notification-center.css';"));
 assert(!/createCloudlet|packages\/toast|src\//.test(centerWrapper.content));
-assertImports(centerWrapper, ['react', '@cloudlet/toast/center', '@cloudlet/toast/styles.css', './notification-center.css']);
+assertImports(centerWrapper, ['@cloudlet/toast/center', '@cloudlet/toast/styles.css', './notification-center.css', './notification-center-button']);
+// The bell apart from the panel: only the hook's result (a type) and its CSS, so it never brings the panel's code.
+const centerButton = center.files[1];
+assert(centerButton.content.startsWith("'use client';"));
+assert(centerButton.content.includes("import type { UseNotificationCenterResult } from '@cloudlet/toast/center';"));
+assert(!/^import \{[^}]*\} from '@cloudlet\/toast\/center'/mu.test(centerButton.content), 'the bell imports no value of the center');
+assertImports(centerButton, ['react', '@cloudlet/toast/center', './notification-center.css']);
 for (const file of center.files) assert(file.content === (await readFile(resolve(root, file.path), 'utf8')), `${file.path} differs from the site's file`);
-assert(center.files[1].content.includes('var(--ring'));
-assert(center.files[1].content.includes('var(--popover'));
+assert(center.files[2].content.includes('var(--ring'));
+assert(center.files[2].content.includes('var(--popover'));
 // The catalog lists items without their source: the CLI reads `content` from `/r/<item>.json`, and the
 // shadcn registry index rejects a catalog whose files carry `content`.
 const catalog = { ...source, items: [item, picker, palette, onboarding, center].map((entry) => ({ ...entry, files: entry.files.map(({ content, ...file }) => file) })) };

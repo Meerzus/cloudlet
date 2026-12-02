@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -239,6 +239,7 @@ function layout({ x, y, width, height }: { x: number; y: number; width: number; 
   });
 }
 const flip = (dialog: HTMLElement) => dialog.parentElement?.getAttribute('data-flip');
+const shift = (dialog: HTMLElement) => dialog.parentElement?.style.getPropertyValue('--color-picker-shift');
 
 describe('ColorPicker motion', () => {
   afterEach(() => {
@@ -264,12 +265,47 @@ describe('ColorPicker motion', () => {
     expect(calls.length).toBeGreaterThan(0);
   });
 
+  it("lets the theme's corner reach the panel once it has opened: the morph's clip goes with its animations", async () => {
+    animate();
+    vi.stubGlobal('CSS', { registerProperty() {}, supports: () => true });
+    render(<Owner />);
+    const dialog = open();
+    expect(dialog.dataset.morph).toBe('channels');
+    expect(dialog.style.getPropertyValue('--color-picker-clip-radius')).not.toBe('');
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(dialog.dataset.morph).toBeUndefined();
+    for (const side of ['top', 'right', 'bottom', 'left', 'radius']) expect(dialog.style.getPropertyValue(`--color-picker-clip-${side}`)).toBe('');
+  });
+
   it("opens instantly inside a data-reduced-motion ancestor, an app's own reduce-motion setting", () => {
     const calls = animate();
     render(<div data-reduced-motion=""><Owner /></div>);
     const dialog = open();
     expect(calls).toHaveLength(0);
     expect(area(dialog)).toHaveFocus();
+  });
+});
+
+describe('ColorPicker format radios', () => {
+  it('wrap with the arrows from the last format to the first and back, as WebKit does not on its own', () => {
+    const onChange = vi.fn();
+    render(<ColorPicker defaultColor="#245cdb" defaultFormat="oklch" labels={LABELS} onChange={onChange} />);
+    const dialog = open();
+    const radio = (format: string) => dialog.querySelector<HTMLInputElement>(`input[type="radio"][value="${format}"]`)!;
+    expect(radio('oklch')).toBeChecked();
+    fireEvent.keyDown(radio('oklch'), { key: 'ArrowRight' });
+    expect(radio('hex')).toBeChecked();
+    expect(radio('hex')).toHaveFocus();
+    expect(onChange).toHaveBeenLastCalledWith('#245cdb');
+    fireEvent.keyDown(radio('hex'), { key: 'ArrowUp' });
+    expect(radio('oklch')).toBeChecked();
+    expect(radio('oklch')).toHaveFocus();
+    // An arrow between two ends stays the browser's own.
+    fireEvent.keyDown(radio('oklch'), { key: 'ArrowLeft' });
+    expect(radio('oklch')).toBeChecked();
   });
 });
 
@@ -282,7 +318,34 @@ describe('ColorPicker placement', () => {
   it('opens down and to the right when there is room', () => {
     layout({ x: 100, y: 100, width: 1024, height: 768 });
     render(<Owner />);
-    expect(flip(open())).toBe('');
+    const dialog = open();
+    expect(flip(dialog)).toBe('');
+    expect(shift(dialog)).toBe('');
+  });
+
+  it('moves along the edge when the panel fits on neither side, keeping 8 px from it', () => {
+    // A palette's fourth color on a 390 px phone: 149…405 to the right, −59…197 mirrored, so it stays right and moves 23 px left.
+    layout({ x: 157, y: 100, width: 390, height: 844 });
+    const { unmount } = render(<Owner />);
+    let dialog = open();
+    expect(flip(dialog)).toBe('');
+    expect(shift(dialog)).toBe('-23px');
+    unmount();
+    // Mirrored, with more room on the left, and still past the left edge: −36…220 moves 44 px right.
+    layout({ x: 180, y: 100, width: 375, height: 844 });
+    render(<Owner />);
+    dialog = open();
+    expect(flip(dialog)).toBe('left');
+    expect(shift(dialog)).toBe('44px');
+  });
+
+  it('never moves past the other edge: in a viewport narrower than the panel it starts at the left edge', () => {
+    // 32…288 in 250 px: 46 px would keep 8 px from the right edge, 32 px puts the panel at 0.
+    layout({ x: 40, y: 100, width: 250, height: 844 });
+    render(<Owner />);
+    const dialog = open();
+    expect(flip(dialog)).toBe('');
+    expect(shift(dialog)).toBe('-32px');
   });
 
   it('flips up and to the left at the bottom-right corner of the viewport', () => {
@@ -316,5 +379,16 @@ describe('ColorPicker placement', () => {
     vi.stubGlobal('innerWidth', 500);
     fireEvent(window, new Event('resize'));
     expect(flip(dialog)).toBe('left');
+  });
+
+  it('measures the move again on a resize, and drops it once the panel fits', () => {
+    layout({ x: 157, y: 100, width: 390, height: 844 });
+    render(<Owner />);
+    const dialog = open();
+    expect(shift(dialog)).toBe('-23px');
+    vi.stubGlobal('innerWidth', 1024);
+    fireEvent(window, new Event('resize'));
+    expect(flip(dialog)).toBe('');
+    expect(shift(dialog)).toBe('');
   });
 });

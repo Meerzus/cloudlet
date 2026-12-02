@@ -306,13 +306,28 @@ function FormatSwitch({ state, label }: { state: PickerState; label: string }) {
     };
   }, [active]);
   const style = { '--color-picker-segment-ease': SEGMENT.easing, '--color-picker-segment-duration': `${SEGMENT.duration}ms` } as CSSProperties;
+  // Arrows wrap from the last format to the first and back, as a radio group should: Chromium does it natively,
+  // WebKit stops at the ends. Only the step past an end is handled here; every other arrow stays the browser's.
+  const wrap = (event: KeyboardEvent<HTMLInputElement>) => {
+    const formats = state.formats;
+    const at = formats.indexOf(state.format);
+    if (at < 0 || formats.length < 2 || event.altKey || event.ctrlKey || event.metaKey) return;
+    const rtl = getComputedStyle(event.currentTarget).direction === 'rtl';
+    const forward = event.key === 'ArrowDown' || event.key === (rtl ? 'ArrowLeft' : 'ArrowRight');
+    const back = event.key === 'ArrowUp' || event.key === (rtl ? 'ArrowRight' : 'ArrowLeft');
+    const next = forward && at === formats.length - 1 ? 0 : back && at === 0 ? formats.length - 1 : -1;
+    if (next < 0) return;
+    event.preventDefault();
+    state.setFormat(formats[next]!);
+    group.current?.querySelectorAll<HTMLInputElement>('input[type="radio"]')[next]?.focus();
+  };
   return (
     <fieldset className="color-picker-formats" aria-label={label} style={style}>
       <div ref={group} className="color-picker-segments">
         <span ref={indicator} className="color-picker-segment-indicator" aria-hidden="true" />
         {state.formats.map((format) => (
           <label key={format} data-segment className="color-picker-segment">
-            <input type="radio" name={name} value={format} checked={state.format === format} onChange={() => state.setFormat(format)} className="color-picker-sr-only" />
+            <input type="radio" name={name} value={format} checked={state.format === format} onChange={() => state.setFormat(format)} onKeyDown={wrap} className="color-picker-sr-only" />
             {FORMAT_NAMES[format]}
           </label>
         ))}
@@ -450,14 +465,44 @@ function flipFor(panel: Box, trigger: Box, viewport: { readonly width: number; r
   return sides.join(' ');
 }
 
-/** Measures the panel where it opens by default and mirrors it away from the viewport's edges (`data-flip` on the wrapper). */
+/** How far a panel that has to move along the edge keeps from it, as Radix's collision padding. */
+const EDGE = 8;
+
+/**
+ * How far the panel moves sideways, in px (negative: left), to stay inside the viewport when it
+ * crosses the edge on the side it opens to: a swatch in the middle of a narrow screen has room on
+ * neither side. It moves only away from the trigger's corner, and never so far that its own swatch,
+ * which follows the trigger inside the panel, would leave the panel's padding.
+ */
+function shiftFor(panel: Box, trigger: Box, width: number, left: boolean): number {
+  const size = panel.right - panel.left;
+  const inset = trigger.left - panel.left;
+  // Where the panel stands on the side it opens to: its left edge at the trigger's, or its right edge.
+  const start = left ? trigger.right + inset - size : panel.left;
+  const room = Math.max(0, size - 2 * inset - (trigger.right - trigger.left));
+  if (!left && start + size > width) return -Math.min(room, start + size - (width - EDGE), Math.max(0, start));
+  if (left && start < 0) return Math.min(room, EDGE - start, Math.max(0, width - (start + size)));
+  return 0;
+}
+
+/**
+ * Measures the panel where it opens by default, mirrors it away from the viewport's edges
+ * (`data-flip` on the wrapper) and, if it still crosses one, moves it along that edge
+ * (`--color-picker-shift` on the wrapper; the panel's swatch moves back by as much).
+ */
 function place(wrapper: HTMLElement, panel: HTMLElement, trigger: HTMLElement) {
   wrapper.setAttribute('data-flip', '');
+  wrapper.style.removeProperty('--color-picker-shift');
   const view = wrapper.ownerDocument.defaultView ?? window;
   const root = wrapper.ownerDocument.documentElement;
   // clientWidth leaves out a classic scrollbar; jsdom reports 0 for it.
   const viewport = { width: root.clientWidth || view.innerWidth, height: root.clientHeight || view.innerHeight };
-  wrapper.setAttribute('data-flip', flipFor(panel.getBoundingClientRect(), trigger.getBoundingClientRect(), viewport));
+  const box = panel.getBoundingClientRect();
+  const origin = trigger.getBoundingClientRect();
+  const flip = flipFor(box, origin, viewport);
+  wrapper.setAttribute('data-flip', flip);
+  const shift = shiftFor(box, origin, viewport.width, flip.includes('left'));
+  if (shift !== 0) wrapper.style.setProperty('--color-picker-shift', `${shift}px`);
 }
 
 // --- Public components --------------------------------------------------------------------------
@@ -481,8 +526,9 @@ export function ColorPickerPanel({ className, labels: partial, alpha = false, na
  * close interrupted in flight keeps its momentum (owner's pick V3, C03). Escape and the in-panel swatch close and return focus to the trigger; a press outside,
  * or Tab past the last control, closes without moving focus (the panel would otherwise cover what Tab reaches next). Without the Web Animations API, under reduced motion or inside a
  * `data-reduced-motion` ancestor it opens and closes instantly. The panel opens down and to the right, and flips up and/or left when that would
- * cross the viewport's edge; it is not portalled, so a container with `overflow: hidden` clips it.
- * Styles: color-picker.css, imported here (shadcn tokens: background, foreground, border, ring).
+ * cross the viewport's edge; a panel that still crosses it moves along the edge, its swatch staying on the trigger. It is not portalled, so a
+ * container with `overflow: hidden` clips it.
+ * Styles: color-picker.css, imported here (shadcn tokens: background, foreground, border, ring, muted, primary, primary-foreground, radius).
  */
 export function ColorPicker({ swatch, labels: partial, alpha = false, name, ...rest }: ColorPickerProps) {
   const labels = { ...DEFAULT_LABELS, ...partial };
@@ -528,7 +574,9 @@ export function ColorPicker({ swatch, labels: partial, alpha = false, name, ...r
     const dot = origin.getBoundingClientRect();
     const collapsed: [number, number, number, number] = [dot.top - box.top, box.right - dot.right, box.bottom - dot.bottom, dot.left - box.left];
     const circle = dot.width / 2;
-    const corner = parseFloat(getComputedStyle(element).borderRadius) || 20;
+    // The panel's corner as the theme sets it (shadcn's --radius, 0 included); 20 px where nothing can be read.
+    const read = parseFloat(getComputedStyle(element).borderTopLeftRadius);
+    const corner = Number.isFinite(read) ? read : 20;
     const animations: Animation[] = [];
     const play = (node: Element, keyframes: PropertyIndexedKeyframes, timing: KeyframeAnimationOptions) => {
       const animation = node.animate(keyframes, { fill: 'both', ...timing });
@@ -585,10 +633,14 @@ export function ColorPicker({ swatch, labels: partial, alpha = false, name, ...r
       // Settled: drop the animations so the panel rests on its inline values. Held by `fill: both`, they keep their
       // last frame, and a spring's linear() curve ends just short of 1 (the clip stays a fraction of a pixel in);
       // a WebKit that drops a frame can hold it far short.
+      // The clip goes too, so the theme's corner (shadcn's --radius) reaches an open panel when the app changes it;
+      // a close measures the corner again before it starts.
       void Promise.all(animations.map((animation) => animation.finished)).then(() => {
         if (running.current !== animations) return;
         for (const animation of animations) animation.cancel();
         running.current = [];
+        delete element.dataset.morph;
+        for (const name of [...CLIP_VARS, RADIUS_VAR]) element.style.removeProperty(name);
       }, () => {});
     } else {
       if (last) last.finished.then(() => setPhase('closed'), () => {});

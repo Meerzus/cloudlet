@@ -6,6 +6,7 @@ import './globals.css';
 import '@/components/site/scene-transition.css';
 import { INDEXABLE, KIT_DESCRIPTION, KIT_PATH, KIT_TITLE, METADATA_BASE } from '@/lib/site';
 import { THEME_INIT_SCRIPT } from '@/lib/theme';
+import { HashEntries } from '@/components/site/hash-entries';
 import { SceneStage } from '@/components/site/scene-transition';
 
 /* Inter's opsz axis switches headlines to its Display cut automatically. */
@@ -45,6 +46,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body>
+        <HashEntries />
         <SceneStage>{children}</SceneStage>
       </body>
     </html>

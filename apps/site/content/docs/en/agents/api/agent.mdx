@@ -90,7 +90,7 @@ The listener receives a frozen array of `AgentChange` records, empty when the sn
 | Type | Definition | Description |
 |---|---|---|
 | `AgentSnapshotToolResult` | `{ entries, verbs }` | What `cloudlet_snapshot` answers: the records, and what the verbs of each kind present do (`AgentVerbs`). It takes `{}` or nothing. |
-| `AgentActToolResult` | `ActResult & { changes }` | What `cloudlet_act` answers: the call's result and every `AgentChange` heard from the moment the call started running until it answered, from any source. The list is not shortened: a call that set off many changes carries them all. |
+| `AgentActToolResult` | `ActResult & { changes, changesDropped? }` | What `cloudlet_act` answers: the call's result and the `AgentChange`s heard from the moment the call started running until it answered, from any source. It keeps the newest 200; when a call heard more (say, it waited for `allow` beside a busy component), `changesDropped` counts the older ones left out. |
 | `AgentToolError` | `{ ok: false, error: { message } }` | An unknown name, input `cloudlet_snapshot` does not take, or a snapshot a component failed to give. |
 | `AgentCallTool` | overloads by name | Narrows the answer for the two known names. |
 

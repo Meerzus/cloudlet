@@ -24,6 +24,8 @@ export const MOTION = {
   bodyOut: 120, bodyIn: 200, bodyOffset: 4, bodyQuiet: 600,
   /** Horizontal slide of the body between notifications (the heading blur-swaps in place); swipes release with it. */
   slide: { stiffness: 1200, damping: 60, mass: 1 },
+  /** The stack flying to its new edge when `position` changes: critically damped, so it lands without overshoot. */
+  move: { stiffness: 500, damping: 45, mass: 1 },
   /** Badge presence (scale .6↔1, opacity), badge number and indicator text blur swap. */
   badge: { duration: 200, bounce: 0, scale: 0.6 }, countSwap: 160,
   /** Numeric progress value tween. */
@@ -89,12 +91,12 @@ const channelKeys = [
   'tail1', 'tail1Opacity', 'tail2', 'tail2Opacity', 'lift', 'badge',
   'chrome', 'chromeOut', 'headerIn', 'headerOut', 'bodyIn', 'bodyOut',
   'slide', 'slideIn', 'slideOut', 'badgeIn', 'badgeOut', 'pageIn', 'pageOut',
-  'progress', 'exitOpacity', 'exitScale', 'exitY', 'exitX', 'headX', 'headY', 'dragX', 'dragY',
+  'progress', 'exitOpacity', 'exitScale', 'exitY', 'exitX', 'headX', 'headY', 'dragX', 'dragY', 'hostX', 'hostY',
 ] as const;
 export type Channel = typeof channelKeys[number];
 /** Spatial channels jump under reduced motion; every other channel fades for MOTION.reduced. */
 const spatial = new Set<Channel>(['scale', 'y', 'width', 'height', 'radius', 'tail1', 'tail2', 'lift', 'slide', 'progress',
-  'exitScale', 'exitY', 'exitX', 'headX', 'headY', 'dragX', 'dragY']);
+  'exitScale', 'exitY', 'exitX', 'headX', 'headY', 'dragX', 'dragY', 'hostX', 'hostY']);
 const initial: Partial<Record<Channel, number>> = { scale: 1, headerIn: 1, bodyIn: 1, slideIn: 1, badgeIn: 1, pageIn: 1, exitScale: 1 };
 
 export type ShellFrame = Readonly<Record<Channel, number>> & {
@@ -169,6 +171,13 @@ export function createShellMotion(options: ShellMotionOptions) {
   let m = options.constants ?? tunable;
   let slideDirection = 1;
   let slideWidth = 0;
+  /**
+   * The sampler's time never goes back. Requests read `now()` while frames get the frame's timestamp,
+   * which Firefox can set before a request that ran just ahead of the frame: sampling that earlier
+   * time would set every running channel back by a few pixels.
+   */
+  let sampled = -Infinity;
+  const clock = (time: number) => (sampled = Math.max(sampled, time));
 
   const active = (keys: readonly Channel[]) => keys.some(key => values[key].animation !== null);
   const output = (): ShellFrame => {
@@ -204,7 +213,7 @@ export function createShellMotion(options: ShellMotionOptions) {
   function tick(time: number) {
     frame = null;
     if (disposed) return;
-    sample(time);
+    sample(clock(time));
     write();
     complete();
     if (active(channelKeys)) schedule();
@@ -235,7 +244,7 @@ export function createShellMotion(options: ShellMotionOptions) {
   /** Shared entry for every public request: sample now, mutate, write the first frame, schedule. */
   function request(change: (time: number) => void) {
     if (disposed) return;
-    const time = options.now();
+    const time = clock(options.now());
     sample(time);
     change(time);
     write();
@@ -309,6 +318,19 @@ export function createShellMotion(options: ShellMotionOptions) {
           if (!Number.isFinite(delta) || Math.abs(delta) < 0.5) continue;
           values[key].value += delta;
           to(key, 0, spec, time);
+        }
+      });
+    },
+    /**
+     * The host moved to another edge or side (FLIP): the layout jump of (dx, dy) CSS px is cancelled
+     * and springs back to 0 on `move`. A move during a move adds to where it is, keeping its speed.
+     */
+    move(dx: number, dy: number) {
+      request(time => {
+        for (const [key, delta] of [['hostX', dx], ['hostY', dy]] as const) {
+          if (!Number.isFinite(delta) || Math.abs(delta) < 0.5) continue;
+          values[key].value += delta;
+          to(key, 0, m.move, time);
         }
       });
     },
@@ -462,7 +484,7 @@ export function createShellMotion(options: ShellMotionOptions) {
     setTimeScale(next: number | undefined) {
       const scale = validScale(next);
       if (disposed || scale === timeScale) return;
-      const time = options.now();
+      const time = clock(options.now());
       sample(time);
       // Rebase running animations so their generator time stays continuous.
       for (const key of channelKeys) {

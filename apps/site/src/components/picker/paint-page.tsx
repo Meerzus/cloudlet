@@ -52,7 +52,9 @@ export function PaintPage() {
     const root = document.documentElement;
     /** Without the frame the page shows one flat color: that is what a click on it takes. */
     const flat = () => flatOf(current.current.hex, themeOf(root))!;
-    const instance = PaintRenderer.create(element, flatLut(flatOf(hex, themeOf(root))!));
+    // A lost context (a GPU reset, a laptop's sleep) shows the flat background until it comes back (below).
+    let context = (_live: boolean) => {};
+    const instance = PaintRenderer.create(element, flatLut(flatOf(hex, themeOf(root))!), { onContext: (live) => context(live) });
     if (!instance) {
       setMode('flat');
       paint.current = { colorAt: flat };
@@ -160,13 +162,17 @@ export function PaintPage() {
       },
     };
 
-    const lost = (event: Event) => {
-      event.preventDefault();
-      gone = true;
-      delete root.dataset.cpPaint;
-      setMode('flat');
+    context = (live) => {
+      gone = !live;
+      if (!live) {
+        delete root.dataset.cpPaint;
+        setMode('flat');
+        return;
+      }
+      // The renderer filled the new context from what it kept (the frame, the ramps); the page is measured again.
+      setMode(kind);
+      measure();
     };
-    element.addEventListener('webglcontextlost', lost);
     return () => {
       alive = false;
       cancelAnimationFrame(pending);
@@ -180,7 +186,6 @@ export function PaintPage() {
       watchTheme.disconnect();
       document.removeEventListener('visibilitychange', visible);
       img?.removeEventListener('load', load);
-      element.removeEventListener('webglcontextlost', lost);
       element.style.height = '';
       paint.current = null;
       delete root.dataset.cpPaint;
