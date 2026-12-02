@@ -146,7 +146,7 @@ try {
   report.checks.runtimeInstalledFromExactTarballByShadcn = 'passed';
   report.checks.publicImportsAndClientDirective = 'passed';
   report.checks.aliasesAndCss = 'passed';
-  // The notification center beside the Toaster: two files under the ui alias, the Toaster's files
+  // The notification center beside the Toaster: three files under the ui alias, the Toaster's files
   // as they were, and no change to package.json (the toaster item brought @cloudlet/toast at the
   // version the center asks for).
   const dependenciesBeforeCenter = (await readJSON(join(consumer, 'package.json'))).dependencies;
@@ -158,11 +158,14 @@ try {
   assert.equal(await readFile(join(consumer, 'components/ui/toaster.css'), 'utf8'), installedCss);
   const installedCenter = await readFile(join(consumer, 'components/ui/notification-center.tsx'), 'utf8');
   const installedCenterCss = await readFile(join(consumer, 'components/ui/notification-center.css'), 'utf8');
+  const installedCenterButton = await readFile(join(consumer, 'components/ui/notification-center-button.tsx'), 'utf8');
+  assert(installedCenterButton.startsWith("'use client'"));
+  assert(installedCenter.includes("from './notification-center-button';"));
   assert(installedCenter.startsWith("'use client'"));
   assert(installedCenter.includes("} from '@cloudlet/toast/center';"));
   assert(installedCenter.includes("import '@cloudlet/toast/styles.css';\nimport './notification-center.css';"));
   assert(!installedCenter.includes('@cloudlet/agent'));
-  assert(!/from '@cloudlet\/toast'/.test(installedCenter));
+  assert(!/from '@cloudlet\/toast'/.test(installedCenter) && !/from '@cloudlet\/toast'/.test(installedCenterButton));
   assert(installedCenterCss.includes('var(--popover') && installedCenterCss.includes('var(--ring'));
   report.checks.notificationCenterInstalledBesideToaster = 'passed';
   // The color palette, which brings the color picker as its registry dependency `@cloudlet/color-picker`:

@@ -23,9 +23,10 @@ Import `NotificationCenter` and `useNotificationCenter` from `@cloudlet/toast/ce
 
 <InstallCommand command="npx shadcn@latest add https://cloudlet.dev/r/notification-center.json" />
 
-It copies two files and adds `@cloudlet/toast` as a dependency:
+It copies three files and adds `@cloudlet/toast` as a dependency:
 
 - **`components/ui/notification-center.tsx`**: `NotificationCenter`, `NotificationCenterButton` (a bell with a badge of your count), and `useNotificationCenter` with the types.
+- **`components/ui/notification-center-button.tsx`**: the bell on its own, which the first file re-exports.
 - **`components/ui/notification-center.css`**: your shadcn tokens mapped onto the panel's, and the bell's styles.
 
 ## Usage
@@ -323,6 +324,8 @@ A notification that arrives while the center is open is spoken in the panel's ow
 ### Registry item
 
 The item's `components/ui/notification-center.tsx` exports `NotificationCenter`, the package's panel with every prop as it is, `NotificationCenterButton`, and `useNotificationCenter` with the types `NotificationCenterProps`, `NotificationItem` and `UseNotificationCenterResult`, passed through from `@cloudlet/toast/center`.
+
+The bell is its own file, `components/ui/notification-center-button.tsx`, and needs only the hook's result. A page that shows the bell at once can load the panel when it is first wanted: import `NotificationCenterButton` from that file and `useNotificationCenter` from `@cloudlet/toast/center`, and render `NotificationCenter` through `React.lazy` or `next/dynamic` once the page is ready, so the panel is mounted before the first press.
 
 #### NotificationCenterButton
 

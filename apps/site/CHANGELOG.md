@@ -9,6 +9,9 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 
 ### Website
 
+- `/` starts with less JavaScript: the install section's tour and notification center panel load
+  when the section nears the screen (or on a press that comes earlier), not with the page's first
+  scripts. They showed nothing before Start tour or the bell anyway.
 - The install section's component switch on `/` and the device switch on `/toaster` show the active
   choice readably from the first frame: until the sliding highlight is in place (before the page's
   script runs, or without it), the active segment carries the highlight itself instead of showing a
@@ -71,6 +74,12 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
   `remove` (or any removal from outside) takes the removed color's swatch with it, so a picker a
   person has open stays on the color it was opened for, instead of the last swatch being dropped
   and the open picker landing on the next color.
+
+### Notification center
+
+- The bell is its own file, `components/ui/notification-center-button.tsx`, which
+  `components/ui/notification-center.tsx` re-exports, so existing imports stay as they are. It
+  imports nothing of the panel: a page can show the bell at once and load the panel later.
 
 ## 2026-12-01
 

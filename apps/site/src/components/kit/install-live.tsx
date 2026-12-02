@@ -1,14 +1,16 @@
 'use client';
 
 import { Check, Copy, Play } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from 'react';
 import { usePageNotifications } from '@/components/site/notifications';
 import { useCopied } from '@/components/site/use-copied';
 import { useTheme } from '@/components/site/theme';
 import { ColorPalette } from '@/components/ui/color-palette/color-palette';
 import { ColorPicker } from '@/components/ui/color-picker/color-picker';
-import { NotificationCenter, NotificationCenterButton, useNotificationCenter, type NotificationItem } from '@/components/ui/notification-center';
-import { Onboarding, type OnboardingStep } from '@/components/ui/onboarding/onboarding';
+import { useNotificationCenter } from '@cloudlet/toast/center';
+import type { NotificationItem } from '@/components/ui/notification-center';
+import { NotificationCenterButton } from '@/components/ui/notification-center-button';
+import type { OnboardingStep } from '@/components/ui/onboarding/onboarding';
 import { highlight } from '@/lib/highlight';
 import {
   importLine,
@@ -30,6 +32,18 @@ import { sendToast } from './toast-flight';
 function addedMessage(unread: number): string {
   return unread > 0 ? `Added to the notification center, ${unread} unread` : 'Added to the notification center';
 }
+
+/*
+ * The tour and the center's panel show nothing until Start tour or the bell opens them, so they are
+ * chunks of their own: loaded when the block nears the screen (APPROACH), or at once on a press
+ * that came before that, and not with the page's first scripts.
+ */
+const loadOnboarding = () => import('@/components/ui/onboarding/onboarding');
+const loadCenter = () => import('@/components/ui/notification-center');
+const Onboarding = lazy(() => loadOnboarding().then((module) => ({ default: module.Onboarding })));
+const NotificationCenter = lazy(() => loadCenter().then((module) => ({ default: module.NotificationCenter })));
+/** How far below (or above) the window the block starts loading them: one window's height. */
+const APPROACH = '100% 0px';
 
 /** A notification the snippet's Run adds: an id of its own, now, unread. */
 let nextNote = 0;
@@ -83,6 +97,23 @@ export function InstallLive() {
   const toasterLine = useRef<HTMLSpanElement>(null);
   const codeBlock = useRef<HTMLElement>(null);
   const [touring, setTouring] = useState(false);
+  // The tour's and the center's chunks: wanted once the block nears the screen or one of them is opened.
+  const root = useRef<HTMLDivElement>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const element = root.current;
+    if (!element || typeof IntersectionObserver === 'undefined') {
+      setNear(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      setNear(true);
+      observer.disconnect();
+    }, { rootMargin: APPROACH });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   // The snippet's steps, with the selector of its first step standing for this block.
   const tourSteps = useMemo<OnboardingStep[]>(
     () => SNIPPET_STEPS.map((step) => ('target' in step ? { ...step, target: () => codeBlock.current } : { ...step })),
@@ -221,7 +252,7 @@ export function InstallLive() {
           </Line>
           <Line
             live={
-              <button type="button" className="ki-run" onClick={() => setTouring(true)}>
+              <button type="button" className="ki-run" onPointerEnter={() => void loadOnboarding()} onFocus={() => void loadOnboarding()} onClick={() => setTouring(true)}>
                 <Play className="ki-run-icon" aria-hidden="true" />
                 Start tour
               </button>
@@ -247,7 +278,7 @@ export function InstallLive() {
           <Line>
             <Src>{count!}</Src>
           </Line>
-          <Line live={<NotificationCenterButton center={center} count={unread} className="ki-bell" />}>
+          <Line live={<NotificationCenterButton center={center} count={unread} className="ki-bell" onPointerEnter={() => void loadCenter()} onFocus={() => void loadCenter()} />}>
             <Src>{bell!}</Src>
           </Line>
           <Line>
@@ -291,8 +322,10 @@ export function InstallLive() {
     })(),
   };
 
+  const later = near || touring || center.open;
+
   return (
-    <div className="ki-grid">
+    <div ref={root} className="ki-grid">
       <div className="ki-commands">
         <InstallCommand
           item={item}
@@ -330,15 +363,23 @@ export function InstallLive() {
           ))}
         </div>
       </figure>
-      <Onboarding steps={tourSteps} open={touring} onOpenChange={setTouring} />
-      <NotificationCenter
-        center={center}
-        notifications={notes}
-        theme={resolved}
-        onDismiss={(id) => setNotes((list) => list.filter((entry) => entry.id !== id))}
-        onClear={(ids) => setNotes((list) => list.filter((entry) => !ids.includes(entry.id)))}
-        onRead={(ids) => setNotes((list) => list.map((entry) => (ids.includes(entry.id) ? { ...entry, read: true } : entry)))}
-      />
+      {later ? (
+        <>
+          <Suspense fallback={null}>
+            <Onboarding steps={tourSteps} open={touring} onOpenChange={setTouring} />
+          </Suspense>
+          <Suspense fallback={null}>
+            <NotificationCenter
+              center={center}
+              notifications={notes}
+              theme={resolved}
+              onDismiss={(id) => setNotes((list) => list.filter((entry) => entry.id !== id))}
+              onClear={(ids) => setNotes((list) => list.filter((entry) => !ids.includes(entry.id)))}
+              onRead={(ids) => setNotes((list) => list.map((entry) => (ids.includes(entry.id) ? { ...entry, read: true } : entry)))}
+            />
+          </Suspense>
+        </>
+      ) : null}
       <span role="status" className="ki-status">
         {added}
       </span>
