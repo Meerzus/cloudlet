@@ -179,28 +179,40 @@ export function ToasterCompare() {
     return () => observer.disconnect();
   }, []);
 
-  // The first time the phones are on screen (and the tab is in front), one step plays by itself; a new fit
-  // (a resize) watches again at its own thresholds until then.
+  // The first time the phones are on screen (and the tab is in front), one step plays by itself; a new fit or a
+  // resized window (its height alone moves the share that fills the screen) watches again at its own thresholds.
   const firstSeen = useRef(false);
   useEffect(() => {
     const element = phones.current;
     if (!element || firstSeen.current) return;
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        // The first callback reports any overlap at all: the step waits for the share (of the phones, or of
-        // the screen when the stacked phones are taller than it can ever show), and gives way to a press.
-        if (!entry?.isIntersecting || document.visibilityState !== 'visible') return;
-        const screen = entry.rootBounds?.height ?? window.innerHeight;
-        // Half a pixel of slack: the report at the exact threshold may land a fraction short of it.
-        if (entry.intersectionRatio < FIRST_VISIBLE && entry.intersectionRect.height < FIRST_VISIBLE * screen - 0.5) return;
-        observer.disconnect();
-        firstSeen.current = true;
-        if (!pressed.current) play(COMPARE_FIRST_STEP, true);
-      },
-      { threshold: firstViewThresholds(element.getBoundingClientRect().height, window.innerHeight) },
-    );
-    observer.observe(element);
-    return () => observer.disconnect();
+    let observer: IntersectionObserver | null = null;
+    const watch = () => {
+      observer?.disconnect();
+      if (firstSeen.current) return;
+      const current = new IntersectionObserver(
+        ([entry]) => {
+          // The first callback reports any overlap at all: the step waits for the share (of the phones, or of
+          // the screen when the stacked phones are taller than it can ever show), and gives way to a press.
+          if (!entry?.isIntersecting || document.visibilityState !== 'visible') return;
+          const screen = entry.rootBounds?.height ?? window.innerHeight;
+          // Half a pixel of slack: the report at the exact threshold may land a fraction short of it.
+          if (entry.intersectionRatio < FIRST_VISIBLE && entry.intersectionRect.height < FIRST_VISIBLE * screen - 0.5) return;
+          current.disconnect();
+          firstSeen.current = true;
+          window.removeEventListener('resize', watch);
+          if (!pressed.current) play(COMPARE_FIRST_STEP, true);
+        },
+        { threshold: firstViewThresholds(element.getBoundingClientRect().height, window.innerHeight) },
+      );
+      current.observe(element);
+      observer = current;
+    };
+    watch();
+    window.addEventListener('resize', watch);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', watch);
+    };
   }, [play, fit]);
 
   // Replies from the frame: only our origin and only from the iframe we created.

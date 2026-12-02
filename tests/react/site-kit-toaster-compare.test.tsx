@@ -168,6 +168,32 @@ describe('the Toaster scene on the kit landing', () => {
     expect(firstViewThresholds(400, 1000)).toEqual(steps);
   });
 
+  it('measures its thresholds again when only the window height changes, and plays at the new one', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ height: 760 } as DOMRect);
+    const height = window.innerHeight;
+    try {
+      window.innerHeight = 280;
+      const { ready, shown } = mount();
+      ready();
+      expect(autoplay().options?.threshold).toContain((0.6 * 280) / 760);
+      window.innerHeight = 70;
+      act(() => void window.dispatchEvent(new Event('resize')));
+      const latest = watchers.filter((watcher) => watcher.options?.threshold !== undefined).at(-1)!;
+      expect(latest.options?.threshold).toContain((0.6 * 70) / 760);
+      // 42 px of the phones in the 70 px window: 60 % of it, at 5.5 % of them.
+      act(() => {
+        latest.callback(
+          [{ isIntersecting: true, intersectionRatio: 42 / 760, intersectionRect: { height: 42 }, rootBounds: { height: 70 } } as unknown as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+      });
+      wait(1000);
+      expect(shown()).toEqual(['r1-a', 'r1-b', 'r1-c']);
+    } finally {
+      window.innerHeight = height;
+    }
+  });
+
   it('does not play its first step after a press made once the frame was ready', () => {
     const { ready, press, shown } = mount();
     ready();
