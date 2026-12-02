@@ -6,7 +6,8 @@ name: kit-release
 # Its notes are that day's section of apps/site/CHANGELOG.md, the website and the registry items,
 # under links to the npm packages released the same day. Nothing is built or published here: the npm
 # packages keep their own releases (release.yml, toast-v… and agent-v…). Push the tag only after
-# those workflows have finished, not just after their tags: a stable toast-v… release takes the
+# those workflows have finished successfully, each with its GitHub Release created (a failed one is
+# re-run to the end first), not just after their tags: a stable toast-v… release takes the
 # repository's Latest mark when it is created, which can be long after its tag while it waits for the
 # owner's approval, and the mark stays with the release created last.
 on:

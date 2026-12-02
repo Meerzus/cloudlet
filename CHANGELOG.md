@@ -16,6 +16,7 @@ The kit as a whole has no version: registry items are installed as source. Its G
 named after the day the changes reached cloudlet.dev: the tag `kit-vYYYY.MM.DD` on `prod` creates
 "Cloudlet — YYYY-MM-DD" with that day's section of [apps/site/CHANGELOG.md](apps/site/CHANGELOG.md)
 and links to the npm packages released the same day. It is pushed only after the
-packages' release workflows of that day have finished: a stable `toast-v…` release takes the
+packages' release workflows of that day have finished successfully, each with its GitHub Release
+created (a failed one is re-run to the end first): a stable `toast-v…` release takes the
 repository's Latest mark when it is created, which can be long after its tag while it waits for
 approval, and the mark stays with the release created last.
