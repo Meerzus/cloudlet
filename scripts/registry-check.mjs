@@ -199,7 +199,7 @@ try {
   await run(process.execPath, [resolve(root, 'registry/tooling/node_modules/shadcn/dist/index.js'), 'add', `${origin}/r/onboarding.json`, '--yes', '--overwrite', '--cwd', consumer], consumer, 'shadcn-add-onboarding');
   assert.deepEqual((await readJSON(join(consumer, 'package.json'))).dependencies, dependenciesBeforeOnboarding);
   const installedTour = await readFile(join(consumer, 'components/ui/onboarding/onboarding.tsx'), 'utf8');
-  for (const file of ['onboarding.css', 'geometry.ts', 'spring-channel.ts', 'storage.ts']) await readFile(join(consumer, 'components/ui/onboarding', file), 'utf8');
+  for (const file of ['engine.ts', 'onboarding.css', 'geometry.ts', 'spring-channel.ts', 'storage.ts']) await readFile(join(consumer, 'components/ui/onboarding', file), 'utf8');
   assert(installedTour.startsWith("'use client'"));
   assert(installedTour.includes("import './onboarding.css';"));
   assert(installedTour.includes("from '@/lib/spring'"));

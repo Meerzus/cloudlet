@@ -94,6 +94,10 @@
           "type": "registry:ui"
         },
         {
+          "path": "apps/site/src/components/ui/onboarding/engine.ts",
+          "type": "registry:ui"
+        },
+        {
           "path": "apps/site/src/components/ui/onboarding/onboarding.css",
           "type": "registry:ui"
         },

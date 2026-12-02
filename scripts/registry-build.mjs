@@ -93,7 +93,7 @@ assert(palette.files[1].content.includes('var(--ring'));
 // @cloudlet/agent or the color picker.
 const onboarding = await readJSON('registry/r/onboarding.json');
 assert(validateItem(onboarding), JSON.stringify(validateItem.errors));
-assert.deepEqual(onboarding.files.map((file) => [file.path.split('/').pop(), file.type]), [['onboarding.tsx', 'registry:ui'], ['onboarding.css', 'registry:ui'], ['geometry.ts', 'registry:ui'], ['spring-channel.ts', 'registry:ui'], ['storage.ts', 'registry:ui'], ['checklist.tsx', 'registry:ui'], ['checklist.css', 'registry:ui'], ['onboarding-agent.ts', 'registry:ui'], ['checklist-agent.ts', 'registry:ui'], ['spring.ts', 'registry:lib']]);
+assert.deepEqual(onboarding.files.map((file) => [file.path.split('/').pop(), file.type]), [['onboarding.tsx', 'registry:ui'], ['engine.ts', 'registry:ui'], ['onboarding.css', 'registry:ui'], ['geometry.ts', 'registry:ui'], ['spring-channel.ts', 'registry:ui'], ['storage.ts', 'registry:ui'], ['checklist.tsx', 'registry:ui'], ['checklist.css', 'registry:ui'], ['onboarding-agent.ts', 'registry:ui'], ['checklist-agent.ts', 'registry:ui'], ['spring.ts', 'registry:lib']]);
 assert.equal(onboarding.dependencies, undefined);
 assert.equal(onboarding.registryDependencies, undefined);
 const onboardingFile = (name) => onboarding.files.find((file) => file.path.endsWith(`/${name}`));
@@ -110,8 +110,8 @@ assertImports(onboardingAdapter, ['react', 'react-dom', './geometry', './onboard
 const checklistAdapter = onboardingFile('checklist-agent.ts');
 assert(checklistAdapter.content.startsWith("'use client';"));
 assertImports(checklistAdapter, ['react', 'react-dom', './checklist', './onboarding-agent', './storage']);
-for (const file of ['onboarding.tsx', 'geometry.ts', 'spring-channel.ts', 'storage.ts'].map(onboardingFile)) {
-  assertImports(file, ['react', 'react-dom', '@/lib/spring', './geometry', './spring-channel', './storage', './onboarding.css']);
+for (const file of ['onboarding.tsx', 'engine.ts', 'geometry.ts', 'spring-channel.ts', 'storage.ts'].map(onboardingFile)) {
+  assertImports(file, ['react', 'react-dom', '@/lib/spring', './engine', './geometry', './spring-channel', './storage', './onboarding.css']);
 }
 assert(onboarding.files.every((file) => !/color-picker/.test(importsOf(file).join(' '))));
 assert(onboardingFile('onboarding.css').content.includes('var(--ring'));
