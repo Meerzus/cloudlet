@@ -80,6 +80,8 @@ cloudlet.dev. The history of the npm packages is in their own changelogs:
 - The bell is its own file, `components/ui/notification-center-button.tsx`, which
   `components/ui/notification-center.tsx` re-exports, so existing imports stay as they are. It
   imports nothing of the panel: a page can show the bell at once and load the panel later.
+- The `toaster` and `notification-center` items install `@cloudlet/toast@1.6.0`, whose stack flies
+  to a new edge instead of jumping there.
 
 ## 2026-12-01
 

@@ -9,7 +9,7 @@
       "title": "Cloudlet Toaster",
       "description": "Client Provider/Toaster adapter with shadcn theme tokens. The application explicitly owns its @cloudlet/toast controller.",
       "dependencies": [
-        "@cloudlet/toast@1.5.0"
+        "@cloudlet/toast@1.6.0"
       ],
       "files": [
         {
@@ -135,7 +135,7 @@
       "title": "Cloudlet Notification Center",
       "description": "A panel at the edge of the screen for your app's own notifications, from any source (a REST API, a WebSocket, local state), in groups that expand from stacks, and a bell button with a badge of the count you give it. The center never changes your list: dismiss, clear, actions and reading are callbacks.",
       "dependencies": [
-        "@cloudlet/toast@1.5.0"
+        "@cloudlet/toast@1.6.0"
       ],
       "files": [
         {

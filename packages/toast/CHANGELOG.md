@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 1.6.0 — 2026-12-02
+
+The stack moves instead of jumping. When `position` changes, or `auto` crosses its breakpoint, the
+Toaster flies the stack or the Island to its new edge on a spring. Nothing breaks: upgrade in place.
 
 - A new `position` on the Toaster (or `auto` crossing its 48rem breakpoint) flies the stack or the
   Island to its new edge and side on a spring instead of jumping there. A quick second change picks
