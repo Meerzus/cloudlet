@@ -230,14 +230,19 @@ const AGENT_MODULES = ['dist/agent.js', 'dist/core/agent-port.js'];
 // never loaded by the root.
 const CENTER_MODULES = ['dist/center.js', 'dist/center-react.js', 'dist/react/center.js', 'dist/react/center-backdrop.js'];
 const CENTER_EXPORTS = ['NotificationCenter', 'useNotificationCenter'];
+// The Island guide's entry and its client facade: never loaded by the root. Its content channel
+// loads with the renderer (the host draws the guide), never with the root's start bundle.
+const GUIDE_MODULES = ['dist/guide.js', 'dist/guide-react.js', 'dist/react/guide-hook.js'];
+const GUIDE_CHANNEL = 'dist/react/guide-channel.js';
+const GUIDE_EXPORTS = ['useIslandGuide'];
 
 async function checkToast(directory, archive) {
   const { manifest, packageRoot } = archive;
   const common = await checkArchive(directory, archive, {
     homepage: 'https://cloudlet.dev/toaster',
-    exports: ['.', './agent', './center', './styles.css'],
+    exports: ['.', './agent', './center', './guide', './styles.css'],
     files: ['THIRD_PARTY_NOTICES.md', 'dist/index.d.ts', 'dist/styles.css'],
-    clientEntries: ['dist/react.js', 'dist/center-react.js'],
+    clientEntries: ['dist/react.js', 'dist/center-react.js', 'dist/guide-react.js'],
     extraDeepImports: ['react', 'core', 'controller'],
     preload: REACT_PEERS,
   });
@@ -245,6 +250,7 @@ async function checkToast(directory, archive) {
   assert.equal(manifest.exports['.'].import, './dist/index.js');
   assert.equal(manifest.exports['./agent'].import, './dist/agent.js');
   assert.equal(manifest.exports['./center'].import, './dist/center.js');
+  assert.equal(manifest.exports['./guide'].import, './dist/guide.js');
   assert.equal(manifest.exports['./styles.css'], './dist/styles.css');
   assert.equal(manifest.peerDependencies.react, '^18.2.0 || ^19.0.0');
   assert.equal(manifest.peerDependencies['react-dom'], '^18.2.0 || ^19.0.0');
@@ -259,12 +265,25 @@ async function checkToast(directory, archive) {
   // dynamic chunks included, stays free of it, and nothing in dist names the bridge package.
   const rootGraph = await moduleGraph(packageRoot, 'dist/index.js');
   assert.ok(rootGraph.has('dist/react.js') && rootGraph.has('dist/react/renderer.js'), 'The graph walk must follow static and dynamic imports');
-  for (const module of [...AGENT_MODULES, ...CENTER_MODULES]) assert.ok(!rootGraph.has(module), `The root entry reaches ${module}`);
+  for (const module of [...AGENT_MODULES, ...CENTER_MODULES, ...GUIDE_MODULES]) assert.ok(!rootGraph.has(module), `The root entry reaches ${module}`);
   // Running actions and editing forms load with the renderer, never with the root itself.
   const rootStart = await moduleGraph(packageRoot, 'dist/index.js', { staticOnly: true });
   assert.ok(rootStart.has('dist/core/controller.js') && !rootStart.has('dist/react/renderer.js'), 'The static walk must stop at dynamic imports');
   assert.ok(rootGraph.has('dist/core/actions.js'), 'The renderer must reach the shared action functions');
   assert.ok(!rootStart.has('dist/core/actions.js'), 'The root entry statically reaches dist/core/actions.js');
+  assert.ok(rootGraph.has(GUIDE_CHANNEL) && !rootStart.has(GUIDE_CHANNEL), 'The guide channel must load with the renderer only');
+  // The guide holds the Island through the controller's core: it statically reaches the provider and
+  // the core, never the renderer, the host or the bridge (only the provider's Toaster loads them
+  // later, as for the root); nor, dynamically either, the center or the agent adapter.
+  const guideEntry = await readFile(join(packageRoot, 'dist/guide.js'), 'utf8');
+  assert.match(guideEntry, /from\s+["']\.\/guide-react\.js["']/u, 'The guide\'s React exports must pass through the client boundary');
+  const guideGraph = await moduleGraph(packageRoot, 'dist/guide.js', { staticOnly: true });
+  assert.ok([...GUIDE_MODULES, GUIDE_CHANNEL, 'dist/core/controller.js', 'dist/react/bindings.js'].every((module) => guideGraph.has(module)), 'The guide entry must reach its modules');
+  for (const module of ['dist/react/renderer.js', 'dist/react/host.js', 'dist/core/bridge.js']) {
+    assert.ok(!guideGraph.has(module), `The guide entry statically reaches ${module}`);
+  }
+  const guideWhole = await moduleGraph(packageRoot, 'dist/guide.js');
+  for (const module of [...CENTER_MODULES, ...AGENT_MODULES]) assert.ok(!guideWhole.has(module), `The guide entry reaches ${module}`);
   const agentGraph = await moduleGraph(packageRoot, 'dist/agent.js');
   assert.ok(AGENT_MODULES.every((module) => agentGraph.has(module)), 'The agent entry must reach its port');
   // Agent steps run through the shared action functions, never through the renderer's bridge.
@@ -272,14 +291,14 @@ async function checkToast(directory, archive) {
   for (const module of ['dist/core/bridge.js', 'dist/react.js', 'dist/react/renderer.js']) {
     assert.ok(!agentGraph.has(module), `The agent entry reaches ${module}`);
   }
-  for (const module of CENTER_MODULES) assert.ok(!agentGraph.has(module), `The agent entry reaches ${module}`);
+  for (const module of [...CENTER_MODULES, ...GUIDE_MODULES]) assert.ok(!agentGraph.has(module), `The agent entry reaches ${module}`);
   // The center shows the app's own list: it reaches no controller, never the Toaster's host, the
   // renderer, the bridge or the agent adapter. Its React values pass through their own client facade.
   const centerEntry = await readFile(join(packageRoot, 'dist/center.js'), 'utf8');
   assert.match(centerEntry, /from\s+["']\.\/center-react\.js["']/u, 'The center\'s React exports must pass through the client boundary');
   const centerGraph = await moduleGraph(packageRoot, 'dist/center.js');
   assert.ok(CENTER_MODULES.every((module) => centerGraph.has(module)), 'The center entry must reach its modules');
-  for (const module of ['dist/react.js', 'dist/react/host.js', 'dist/react/renderer.js', 'dist/react/bindings.js', 'dist/core/bridge.js', 'dist/core/controller.js', ...AGENT_MODULES]) {
+  for (const module of ['dist/react.js', 'dist/react/host.js', 'dist/react/renderer.js', 'dist/react/bindings.js', 'dist/core/bridge.js', 'dist/core/controller.js', ...AGENT_MODULES, ...GUIDE_MODULES]) {
     assert.ok(!centerGraph.has(module), `The center entry reaches ${module}`);
   }
   for (const path of files.filter((path) => path.startsWith('dist/'))) {
@@ -400,7 +419,17 @@ async function checkToast(directory, archive) {
     }
     const centerHtml = renderToString(createElement(Inbox));
     assert.ok(centerHtml.startsWith('<div><button type="button" aria-expanded="true" aria-controls="cloudlet-center-') && centerHtml.endsWith('" aria-haspopup="dialog">Bell</button></div>'), 'The center renders no panel on the server, even open: ' + centerHtml);
-    assert.deepEqual(resourceCalls, [], 'Cloudlet first import, SSR, unmounted lifecycle, the agent read and the center render must not read DOM or allocate timers/listeners');
+    // The Island guide's hook renders on the server: nothing held, nothing drawn.
+    const guideEntry = await import(${JSON.stringify(`${manifest.name}/guide`)});
+    assert.deepEqual(Object.keys(guideEntry).sort(), ${JSON.stringify(GUIDE_EXPORTS)}, 'The guide subpath exports exactly useIslandGuide');
+    const guideController = namespace.createCloudlet();
+    function Guided() {
+      const guide = guideEntry.useIslandGuide();
+      return createElement('p', null, String(guide.active), ' ', String(guide.frame));
+    }
+    assert.equal(renderToString(createElement(namespace.CloudletProvider, { controller: guideController }, createElement(Guided))), '<p>false<!-- --> <!-- -->null</p>');
+    guideController.dispose();
+    assert.deepEqual(resourceCalls, [], 'Cloudlet first import, SSR, unmounted lifecycle, the agent read, the center and guide renders must not read DOM or allocate timers/listeners');
   `;
   run(directory, 'module', probe);
   const commonJsProbe = `
@@ -417,10 +446,13 @@ async function checkToast(directory, archive) {
     assert.ok(require.resolve(${JSON.stringify(`${manifest.name}/center`)}).endsWith('/dist/center.js'), 'CommonJS resolution must reach the center subpath');
     const centerEntry = require(${JSON.stringify(`${manifest.name}/center`)});
     assert.deepEqual(Object.keys(centerEntry).filter((key) => key !== '__esModule').sort(), ${JSON.stringify(CENTER_EXPORTS)}, 'require() of the center subpath exposes exactly its two values');
+    assert.ok(require.resolve(${JSON.stringify(`${manifest.name}/guide`)}).endsWith('/dist/guide.js'), 'CommonJS resolution must reach the guide subpath');
+    const guideEntry = require(${JSON.stringify(`${manifest.name}/guide`)});
+    assert.deepEqual(Object.keys(guideEntry).filter((key) => key !== '__esModule').sort(), ${JSON.stringify(GUIDE_EXPORTS)}, 'require() of the guide subpath exposes exactly useIslandGuide');
   `;
   run(directory, 'commonjs', commonJsProbe);
   await typecheckConsumer(directory, 'package-contracts.ts', ['ES2022', 'DOM']);
-  console.log(`${manifest.name}: ${files.length} packed files, ESM/CSS/agent/center exports, peer boundaries, navigable declaration maps, client boundary, root graph free of the agent adapter and the notification center (${rootGraph.size} modules), center subpath graph through its client facade, free of the controller, host, renderer, bridge and agent adapter (${centerGraph.size} modules), cold no-DOM import/SSR, CommonJS require() through the default condition, guarded notification/operation lifecycle, server-side agent snapshot, notification center server render, ${common.rejectedDeepImports} rejected deep imports, strict tarball React consumer typecheck.`);
+  console.log(`${manifest.name}: ${files.length} packed files, ESM/CSS/agent/center/guide exports, peer boundaries, navigable declaration maps, client boundary, root graph free of the agent adapter, the notification center and the Island guide (${rootGraph.size} modules), center subpath graph through its client facade, free of the controller, host, renderer, bridge and agent adapter (${centerGraph.size} modules), guide subpath graph through its client facade, statically free of the renderer, host and bridge (${guideGraph.size} modules), cold no-DOM import/SSR, CommonJS require() through the default condition, guarded notification/operation lifecycle, server-side agent snapshot, notification center and Island guide server renders, ${common.rejectedDeepImports} rejected deep imports, strict tarball React consumer typecheck.`);
 }
 
 async function checkAgent(directory, archive) {

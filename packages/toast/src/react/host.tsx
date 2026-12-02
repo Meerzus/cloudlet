@@ -16,11 +16,16 @@ import type { ShellPlan, ShellView } from './plan.js';
 import { visibleViewport } from './viewport.js';
 import { cssZoom } from './zoom.js';
 import { createTwoStep } from './two-step.js';
+import type { GuideChannel, GuideEntry } from './guide-channel.js';
 
 interface HostProps {
   readonly bridge: RendererBridge<ReactNode>;
   readonly lease: HostLease;
   readonly snapshot: RendererSnapshot<ReactNode>;
+  /** The guide's content while a guest holds the Island (`useIslandGuide`); null otherwise. */
+  readonly guide: GuideEntry | null;
+  /** Where the host reports the guide's frame. */
+  readonly channel: GuideChannel;
   readonly options: ToasterProps;
   readonly document: Document;
 }
@@ -122,6 +127,13 @@ function createHostRuntime(owner: Host) {
   const exitRef = createRef<HTMLDivElement>();
   const slideOutRef = createRef<HTMLDivElement>();
   const chromeOutRef = createRef<HTMLDivElement>();
+  /** The guide's box while it is drawn; the resize observer follows it. */
+  let guideElement: HTMLDivElement | null = null;
+  const guideRef = (node: HTMLDivElement | null) => {
+    if (guideElement) observer?.unobserve(guideElement);
+    guideElement = node;
+    if (node) observer?.observe(node);
+  };
   const announcer = createAnnouncer(bridge, lease, doc, () => owner.props.options.announcements);
   let previousFocus: HTMLElement | null = null;
   let navigating: NotificationHandle | null = null;
@@ -243,7 +255,9 @@ function createHostRuntime(owner: Host) {
   const syncFocus = (element: Element | null) => {
     const inside = !!element && !!rootRef.current?.contains(element);
     pause('focus', inside);
-    bridge.setFocused(lease, inside ? bridge.getSnapshot().presentation?.handle ?? null : null);
+    // Focus on the guide is on no notification.
+    const onGuide = !!element && !!guideElement?.contains(element);
+    bridge.setFocused(lease, inside && !onGuide ? bridge.getSnapshot().presentation?.handle ?? null : null);
   };
   function measureViewport() {
     if (!mounted || !view) return;
@@ -256,6 +270,12 @@ function createHostRuntime(owner: Host) {
     for (const edge of ['top', 'right', 'bottom', 'left', 'width', 'height'] as const) {
       rules.viewport?.setProperty(`--cloudlet-viewport-${edge}`, `${rect[edge] / zoom}px`);
     }
+    reportGuide();
+  }
+  /** Where the guide is drawn, for `useIslandGuide().frame`; null without one. */
+  function reportGuide() {
+    const bounds = mounted && owner.props.guide ? guideElement?.getBoundingClientRect() : undefined;
+    owner.props.channel.setFrame(bounds ? { x: bounds.left, y: bounds.top, width: bounds.width, height: bounds.height } : null);
   }
   const bottomEdge = () => rootRef.current?.dataset.edge === 'bottom';
   const edgeSign = (): -1 | 1 => bottomEdge() ? 1 : -1;
@@ -362,6 +382,8 @@ function createHostRuntime(owner: Host) {
     const clip = clipRef.current;
     const presented = shellView(owner.props.snapshot).presented;
     if (!stack || !clip || !view || !motion || !presented) { measurable = false; return; }
+    // A guide holds the Island: the shell is hidden, and its notification is not read meanwhile.
+    if (owner.props.guide) { measurable = false; syncReadable(presented); return; }
     const rect = stack.getBoundingClientRect();
     const zoom = cssZoom(stack);
     const bounds = { width: rect.width / zoom, height: rect.height / zoom };
@@ -776,8 +798,9 @@ function createHostRuntime(owner: Host) {
       syncReduced = null;
     };
     // Measure HTML only: the clip's layout box never depends on animated values.
-    observer = view.ResizeObserver ? new view.ResizeObserver(() => { measure(); acknowledgePresentation(); }) : null;
+    observer = view.ResizeObserver ? new view.ResizeObserver(() => { measure(); acknowledgePresentation(); reportGuide(); }) : null;
     if (clipRef.current) observer?.observe(clipRef.current);
+    if (guideElement) observer?.observe(guideElement);
     observer?.observe(root);
     visibility();
     pause('window-blur', !doc.hasFocus());
@@ -787,6 +810,7 @@ function createHostRuntime(owner: Host) {
     animate(emptyView, shellView(owner.props.snapshot), null);
     acknowledgePresentation();
     commitFocusRequest();
+    reportGuide();
   }
   function getSnapshotBeforeUpdate(previous: HostProps): Pending | null {
     const before = shellView(previous.snapshot);
@@ -843,6 +867,7 @@ function createHostRuntime(owner: Host) {
     commitFocusRequest();
     // Focus moved by this lifecycle during commit emits no React focus events: reconcile the pause.
     syncFocus(doc.activeElement);
+    reportGuide();
   }
   /** True before a commit that puts the visible stack on another edge or side (`position`, or `auto` crossing its breakpoint). */
   function moves(): boolean {
@@ -865,6 +890,7 @@ function createHostRuntime(owner: Host) {
     motion.move((from.left - to.left) / zoom, (from.top - to.top) / zoom);
   }
   function componentWillUnmount() {
+    owner.props.channel.setFrame(null);
     swipe?.dispose(); swipe = null;
     peek = null; fling = null;
     clearing.dispose();
@@ -921,8 +947,22 @@ function createHostRuntime(owner: Host) {
     event.preventDefault();
     bridge.navigate(lease, handle);
   }
+  /** An app callback of the guide; a throw is reported, never thrown into React's event handling. */
+  function callGuide(source: 'onAction' | 'onDismiss', callback: () => void) {
+    try { callback(); } catch (error) {
+      bridge.reportDiagnostic(lease, { code: 'callback-error', source: `useIslandGuide.${source}`, message: `useIslandGuide ${source} failed`, error });
+    }
+  }
+  function onGuideKey(event: ReactKeyboardEvent) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.key !== 'Escape') return;
+    const onDismiss = owner.props.guide?.content.onDismiss;
+    if (!onDismiss) return;
+    event.preventDefault();
+    callGuide('onDismiss', onDismiss);
+  }
   function render() {
     const { snapshot, options } = owner.props;
+    const guide = owner.props.guide?.content ?? null;
     const labels = { ...defaultLabels, ...options.labels };
     const instance = snapshot.controller ?? 'cloudlet';
     const dir = options.dir ?? (doc.documentElement.dir === 'rtl' ? 'rtl' : 'ltr');
@@ -934,7 +974,8 @@ function createHostRuntime(owner: Host) {
     if (current.badge) badgeCount = current.count;
     const preview = open && peek ? snapshot.notifications.find(item => item.handle === peek!.handle) : undefined;
     const { position, bottom, align } = placement(options);
-    const tails = Math.min(2, Math.max(current.depth, heldTails));
+    // Under a guide the stack has no tails: the guide stands in its place.
+    const tails = guide ? 0 : Math.min(2, Math.max(current.depth, heldTails));
     const slot = presented ? slotRenderer(bridge, lease, presented.handle, rejectSlotFocus) : null;
     const page = format(labels.page, defaultLabels.page, index + 1, total);
     const confirm = format(labels.clearAllConfirm, defaultLabels.clearAllConfirm, total);
@@ -946,7 +987,7 @@ function createHostRuntime(owner: Host) {
         data-cloudlet-focus-anchor="" data-cloudlet-instance={instance} data-theme={theme}
         data-resolved-theme={theme === 'system' ? view?.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' : theme}
         data-position={position} data-edge={bottom ? 'bottom' : 'top'} data-align={align} data-state={open ? 'island' : 'stack'}
-        data-island-reason={snapshot.island.reason ?? undefined} data-overflow={snapshot.overflow.pending} dir={dir}
+        data-island-reason={snapshot.island.reason ?? undefined} data-overflow={snapshot.overflow.pending} data-guide={guide ? '' : undefined} dir={dir}
         onPointerDownCapture={event => { activation = (event.target as Element).closest('button'); }}
         onPointerCancelCapture={() => { activation = null; }}
         onKeyDownCapture={event => {
@@ -977,7 +1018,7 @@ function createHostRuntime(owner: Host) {
         <style ref={styleRef} nonce={options.nonce} data-cloudlet-motion="" />
         <div ref={stackRef} className={part('stack', 'cloudlet-stack')} data-empty={!presented}>
           {[1, 2].filter(tail => tail <= tails).map(tail => <div key={tail} className={part('tail', 'cloudlet-tail')} data-cloudlet-tail={tail} aria-hidden="true" />)}
-          <div ref={shellRef} id={islandId} className={part('island', 'cloudlet-shell')} hidden={!presented} data-state={open ? 'island' : 'stack'}
+          <div ref={shellRef} id={islandId} className={part('island', 'cloudlet-shell')} hidden={!presented || !!guide} data-state={open ? 'island' : 'stack'}
             data-kind={presented?.kind}
             {...(open ? { role: 'region', 'aria-roledescription': labels.carousel, 'aria-label': labels.island, 'aria-describedby': `${islandId}-hint` } : {})}
             onKeyDown={open ? event => onIslandKey(event, snapshot.stack, index, dir === 'rtl') : undefined}>
@@ -1025,6 +1066,23 @@ function createHostRuntime(owner: Host) {
                 ...(presented.draft ? [labels.draft] : [])].join(', ')} />}
             <span className={part('badge', 'cloudlet-badge')} aria-hidden="true"><span className="cloudlet-badge-value">{badgeCount}</span><span className="cloudlet-badge-out" /></span>
           </div>
+          {guide && <div ref={guideRef} className={part('guide', 'cloudlet-guide')} role="group" aria-labelledby={`${islandId}-guide-title`}
+            data-pending={guide.pending ? 'true' : undefined} onKeyDown={onGuideKey}>
+            <div className={part('guide-header', 'cloudlet-guide-header')}>
+              <span className="cloudlet-guide-dot" aria-hidden="true" />
+              <p id={`${islandId}-guide-title`} className={part('guide-title', 'cloudlet-guide-title')}>{guide.title}</p>
+              {guide.counter ? <span className={part('guide-counter', 'cloudlet-guide-counter')}>{guide.counter}</span> : null}
+            </div>
+            {guide.body ? <p className={part('guide-body', 'cloudlet-guide-body')}>{guide.body}</p> : null}
+            {guide.actions.length > 0 && <div className={part('guide-actions', 'cloudlet-guide-actions')}>{guide.actions.map(action =>
+              <button key={action.id} type="button" className={part('guide-action', 'cloudlet-guide-action')} data-variant={action.variant ?? 'default'}
+                data-cloudlet-control="guide-action" disabled={action.disabled === true}
+                onClick={() => { const onAction = owner.props.guide?.content.onAction; if (onAction) callGuide('onAction', () => onAction(action.id)); }}>
+                {action.label}
+              </button>)}</div>}
+            {/* The notifications that wait in the stack (missed ones included). */}
+            {current.count > 0 && <span className={part('badge', 'cloudlet-badge cloudlet-guide-badge')} aria-hidden="true">{current.count}</span>}
+          </div>}
           <div ref={exitRef} className="cloudlet-exit" aria-hidden="true" />
         </div>
       </div>
@@ -1036,7 +1094,7 @@ function createHostRuntime(owner: Host) {
 /** Changes that can remove or hide a focused control. */
 function structure(snapshot: RendererSnapshot<ReactNode>): string {
   const presented = snapshot.notifications.find(item => item.location === 'current');
-  return [snapshot.island.open, snapshot.overflow.pending, snapshot.stack.map(handle => handle.generation).join(','),
+  return [snapshot.island.open, snapshot.guest !== null, snapshot.overflow.pending, snapshot.stack.map(handle => handle.generation).join(','),
     presented?.handle.generation, presented?.content.action?.kind, presented?.action.status, presented?.operation?.status,
     presented?.operation?.canRetry, presented?.operation?.canCancel].join('|');
 }

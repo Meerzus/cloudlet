@@ -117,3 +117,30 @@ void [createElement(NotificationCenter, drawer), createElement(Bell), drawerComp
 void createElement(NotificationCenter, {});
 // @ts-expect-error The side is physical: left or right.
 void createElement(NotificationCenter, { notifications: items, side: 'start' });
+
+// The Island guide subpath resolves from the tarball too: app content held in the Toaster's Island.
+import {
+  useIslandGuide,
+  type IslandGuideAction, type IslandGuideContent, type IslandGuideFrame, type IslandGuideResult,
+  type UseIslandGuide, type UseIslandGuideResult,
+} from '@cloudlet/toast/guide';
+const guideHook: UseIslandGuide = useIslandGuide;
+const guideNext: IslandGuideAction = { id: 'next', label: 'Next', variant: 'primary' };
+const guideStep: IslandGuideContent = {
+  title: 'Create a project', body: 'Projects keep your files together.', counter: '1/3', pending: false, label: 'Product tour',
+  actions: [{ id: 'skip', label: 'Skip', variant: 'quiet' }, { id: 'back', label: 'Back', disabled: true }, guideNext],
+  onAction: (id: string) => void id, onDismiss: () => undefined,
+};
+// @ts-expect-error A button is primary, quiet or default.
+const guideLoud: IslandGuideAction = { id: 'x', label: 'X', variant: 'loud' };
+// @ts-expect-error A step has its actions, even none.
+const guideBare: IslandGuideContent = { title: 'No actions' };
+const guidePart: ToasterProps['classNames'] = { guide: 'app-guide', 'guide-counter': 'app-counter', 'guide-action': 'app-button' };
+function Tour(): ReactNode {
+  const guide: UseIslandGuideResult = useIslandGuide(controller);
+  const result: IslandGuideResult = guide.show(guideStep);
+  const frame: IslandGuideFrame | null = guide.frame;
+  const reason: string | null = result.status === 'shown' ? null : result.reason;
+  return createElement('p', null, String(guide.active), frame?.width ?? 0, reason);
+}
+void [guideHook, guideLoud, guideBare, guidePart, createElement(Tour)];
