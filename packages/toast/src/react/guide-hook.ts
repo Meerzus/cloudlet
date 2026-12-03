@@ -23,10 +23,11 @@ const optionalFunction = (value: unknown) => value === undefined || typeof value
 /** The content as `IslandGuideContent` describes it; anything else is refused whole. */
 function valid(content: unknown): content is IslandGuideContent {
   if (typeof content !== 'object' || content === null) return false;
-  const { title, body, counter, actions, pending, label, onAction, onDismiss } = content as Record<string, unknown>;
+  const { title, body, counter, actions, pending, label, ref, onAction, onDismiss } = content as Record<string, unknown>;
   if (typeof title !== 'string' || !optionalString(body) || !optionalString(counter) || !optionalBoolean(pending)
     || !optionalFunction(onAction) || !optionalFunction(onDismiss)) return false;
   if (label !== undefined && (typeof label !== 'string' || !label)) return false;
+  if (ref !== undefined && (typeof ref !== 'string' || !ref)) return false;
   if (!Array.isArray(actions)) return false;
   const ids = new Set<string>();
   const roles = new Set<unknown>();
@@ -110,7 +111,7 @@ export function useIslandGuide(controller?: ReactCloudletController | null): Use
     const channel = guideChannel(target);
     // The content first: the commit of `occupy` renders the host, which draws what it finds here.
     channel.set(owner, content, options?.focus === true);
-    const result = kernel.occupy(owner, content.label ?? null, 'app');
+    const result = kernel.occupy(owner, content.ref ?? content.label ?? null, 'app');
     if (result.status === 'rejected') {
       channel.clear(owner);
       return rejected(result.reason === 'occupied' || result.reason === 'disposed' ? result.reason : 'invalid-input');

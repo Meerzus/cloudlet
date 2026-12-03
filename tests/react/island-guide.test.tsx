@@ -97,6 +97,10 @@ describe('useIslandGuide', () => {
     act(() => { guide().show(step({ label: 'Setup tour' })); });
     expect(getControllerKernel(instance).guest?.view.ref).toBe('Setup tour');
     expect(guideBox()).not.toHaveAttribute('data-pending');
+    // A ref names the guest for agents; the landmark keeps the label.
+    act(() => { guide().show(step({ label: 'Setup tour', ref: 'onboarding' })); });
+    expect(getControllerKernel(instance).guest?.view.ref).toBe('onboarding');
+    expect(guideBox()).toHaveAccessibleName('Setup tour');
   });
 
   it('calls onAction with the button id, never for a disabled one, and onDismiss on Escape', () => {
@@ -219,7 +223,7 @@ describe('useIslandGuide', () => {
     const instance = controller({ onDiagnostic });
     render(<Probe name="explicit" controller={instance} />);
     for (const content of [{ actions: [] }, step({ actions: [{ id: 'a', label: 'A' }, { id: 'a', label: 'B' }] }),
-      step({ actions: [{ id: 'a', label: 'A', variant: 'loud' as 'quiet' }] }), step({ label: '' }), null]) {
+      step({ actions: [{ id: 'a', label: 'A', variant: 'loud' as 'quiet' }] }), step({ label: '' }), step({ ref: '' }), step({ ref: 3 as never }), null]) {
       expect(guide('explicit').show(content as IslandGuideContent)).toEqual({ status: 'rejected', reason: 'invalid-input' });
     }
     expect(onDiagnostic).toHaveBeenCalledWith(expect.objectContaining({ code: 'invalid-input', source: 'useIslandGuide.show' }));

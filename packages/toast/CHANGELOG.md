@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `IslandGuideContent.ref` names the guide for agents apart from `label`: `toasterAgent` reports
+  the Island as held by `guest: { ref }` with this `ref` (else the `label`), so a guide can point
+  agents at its own record on the bridge while screen readers keep reading its `label`. A nonempty
+  string; anything else is refused as `invalid-input`.
+
 ## 1.7.0-rc.1 — 2026-12-02
 
 A trial prerelease under the npm `next` dist-tag (`npm install @cloudlet/toast@next`); `latest` stays
