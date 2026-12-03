@@ -88,7 +88,7 @@ const registryServer = createServer(async (request, response) => {
     response.end(archive.bytes);
     return;
   }
-  if (['/r/toaster.json', '/r/color-picker.json', '/r/color-palette.json', '/r/onboarding.json', '/r/notification-center.json', '/r/registry.json'].includes(path)) {
+  if (['/r/toaster.json', '/r/color-picker.json', '/r/color-palette.json', '/r/onboarding.json', '/r/onboarding-island.json', '/r/notification-center.json', '/r/registry.json'].includes(path)) {
     response.setHeader('Content-Type', 'application/json');
     response.end(await readFile(resolve(root, `registry${path}`)));
     return;
@@ -218,16 +218,37 @@ try {
   assert(!/-agent['"]/.test(installedChecklist));
   assert(!installedTour.includes('./checklist'));
   report.checks.onboardingChecklistInstalled = 'passed';
+  // The tour in the Island: its files beside the tour's folder, the tour through `@cloudlet/onboarding`
+  // (the namespace points at this server), and no change to package.json — the toaster item brought
+  // @cloudlet/toast at the version the item asks for. The tour's files stay as they were.
+  const dependenciesBeforeIsland = (await readJSON(join(consumer, 'package.json'))).dependencies;
+  await assert.rejects(readFile(join(consumer, 'components/ui/onboarding-island/onboarding-island.tsx'), 'utf8'));
+  const requestsBeforeIsland = requests.length;
+  await run(process.execPath, [resolve(root, 'registry/tooling/node_modules/shadcn/dist/index.js'), 'add', `${origin}/r/onboarding-island.json`, '--yes', '--overwrite', '--cwd', consumer], consumer, 'shadcn-add-onboarding-island');
+  assert(requests.slice(requestsBeforeIsland).some((request) => request.path === '/r/onboarding.json'), 'the Island tour must fetch the tour as its dependency');
+  assert.deepEqual((await readJSON(join(consumer, 'package.json'))).dependencies, dependenciesBeforeIsland);
+  assert.equal((await readJSON(join(consumer, 'package-lock.json'))).packages['node_modules/@cloudlet/toast'].integrity, integrity);
+  assert.equal(await readFile(join(consumer, 'components/ui/onboarding/onboarding.tsx'), 'utf8'), installedTour);
+  assert.equal(await readFile(join(consumer, 'components/ui/onboarding/checklist.tsx'), 'utf8'), installedChecklist);
+  const installedIsland = await readFile(join(consumer, 'components/ui/onboarding-island/onboarding-island.tsx'), 'utf8');
+  for (const file of ['onboarding-island.css', 'thread.ts']) await readFile(join(consumer, 'components/ui/onboarding-island', file), 'utf8');
+  assert(installedIsland.startsWith("'use client'"));
+  assert(installedIsland.includes("import './onboarding-island.css';"));
+  assert(installedIsland.includes("} from '@cloudlet/toast/guide';"));
+  assert(installedIsland.includes("} from '../onboarding/engine';"));
+  assert(!/from '\.\.\/onboarding\/onboarding'|-agent['"]/.test(installedIsland), 'the Island tour imports neither the highlight nor an adapter');
+  report.checks.onboardingIslandInstalledWithTourDependency = 'passed';
   // The picker, the palette, the tour and the checklist bring their agent bridge adapters. The adapters mirror the bridge's protocol instead of
   // importing @cloudlet/agent, so the consumer has no such package and still typechecks
   // (tsconfig includes every installed file, the adapters among them).
-  const installedAdapters = await Promise.all(['color-picker/color-picker-agent.ts', 'color-palette/color-palette-agent.ts', 'onboarding/onboarding-agent.ts', 'onboarding/checklist-agent.ts'].map((file) => readFile(join(consumer, 'components/ui', file), 'utf8')));
+  const installedAdapters = await Promise.all(['color-picker/color-picker-agent.ts', 'color-palette/color-palette-agent.ts', 'onboarding/onboarding-agent.ts', 'onboarding/checklist-agent.ts', 'onboarding-island/onboarding-island-agent.ts'].map((file) => readFile(join(consumer, 'components/ui', file), 'utf8')));
   for (const adapter of installedAdapters) {
     assert(adapter.startsWith("'use client'"));
     assert(!/^(?:import|export) [^'"]*?from ['"]@cloudlet\/agent/m.test(adapter));
   }
   assert(installedAdapters[1].includes("from '@/components/ui/color-picker/color-picker-agent'"));
   assert(installedAdapters[3].includes("from './onboarding-agent'"));
+  assert(installedAdapters[4].includes("from '../onboarding/onboarding-agent'"));
   assert(!(await readJSON(join(consumer, 'package.json'))).dependencies['@cloudlet/agent']);
   await assert.rejects(realpath(join(consumer, 'node_modules/@cloudlet/agent')));
   await run('npm', ['run', 'typecheck'], consumer, 'consumer-types-without-bridge');
@@ -583,6 +604,65 @@ try {
       await page.waitForFunction(() => document.querySelector('.onboarding-checklist').getAnimations({ subtree: true }).every((animation) => animation.playState !== 'running'));
       assert.deepEqual(errors, []);
       await page.screenshot({ path: resolve(evidencePath, `${name}-checklist.png`) });
+      // The installed tour in the Island (registry/consumer/app/onboarding-island): a press opens it in the
+      // Island of the page's Toaster with focus in it and "1/3", a ring settles on the target, Next moves
+      // the ring to the next target, the page under it stays pressable and a notification sent mid-tour
+      // waits, Esc skips, the layer leaves and the notification shows in the Island.
+      await page.goto(`${baseURL}/onboarding-island`);
+      const islandStart = page.getByRole('button', { name: 'Start Island tour', exact: true });
+      await page.waitForFunction(() => document.querySelector('[data-island-tour="start"]')?.disabled === false);
+      await islandStart.click();
+      const islandGuide = page.getByRole('region', { name: 'Island tour', exact: true });
+      await islandGuide.waitFor();
+      const islandCounter = islandGuide.locator('.cloudlet-guide-counter');
+      await page.waitForFunction(() => document.querySelector('.cloudlet-guide .cloudlet-guide-counter')?.textContent === '1/3');
+      await page.waitForFunction(() => document.querySelector('.cloudlet-guide')?.contains(document.activeElement));
+      // At rest: the layer is open with the ring lit around the step's target, nothing in it animates and
+      // the ring's and the thread's paths hold for a few frames.
+      const settledIsland = (target) => page.evaluate((selector) => new Promise((resolveSettled) => {
+        const layer = document.querySelector('.onboarding-island');
+        const ring = document.querySelector('.onboarding-island-ring');
+        const thread = document.querySelector('.onboarding-island-thread');
+        const goal = document.querySelector(selector)?.getBoundingClientRect();
+        if (!layer || !ring || !goal || layer.dataset.state !== 'open' || !layer.hasAttribute('data-lit') || layer.hasAttribute('data-away')) { resolveSettled(false); return; }
+        const box = ring.getBoundingClientRect();
+        const around = box.left <= goal.left && box.top <= goal.top && box.right >= goal.right && box.bottom >= goal.bottom && box.width - goal.width < 24 && box.height - goal.height < 24;
+        if (!around || layer.getAnimations({ subtree: true }).some((animation) => animation.playState === 'running')) { resolveSettled(false); return; }
+        const read = () => `${ring.getAttribute('d')}|${thread?.getAttribute('d')}`;
+        const first = read();
+        let frames = 0;
+        const tick = () => { if (read() !== first) { resolveSettled(false); return; } if (++frames >= 10) { resolveSettled(true); return; } requestAnimationFrame(tick); };
+        requestAnimationFrame(tick);
+      }), target);
+      const settleIsland = async (target) => {
+        const deadline = Date.now() + 10000;
+        while (!(await settledIsland(target))) {
+          assert(Date.now() < deadline, `the Island tour did not settle on ${target}`);
+          await page.waitForTimeout(100);
+        }
+      };
+      await settleIsland('[data-island-tour="start"]');
+      await islandGuide.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.waitForFunction(() => document.querySelector('.cloudlet-guide .cloudlet-guide-counter')?.textContent === '2/3');
+      await settleIsland('[data-island-tour="notes"]');
+      await page.getByRole('button', { name: 'Send a notification', exact: true }).click();
+      // The notification waits: the tour keeps the Island on its step and the pill stays folded away
+      // (the host keeps its element, zero wide, until the Island is free).
+      await page.waitForTimeout(400);
+      assert.equal(await islandCounter.textContent(), '2/3');
+      assert(await page.evaluate(() => [...document.querySelectorAll('.cloudlet-host .cloudlet-pill')].every((pill) => pill.getBoundingClientRect().width < 1)), 'the pill shows while the tour holds the Island');
+      assert.equal(await page.locator('[data-registry-onboarding-island]').textContent(), 'not finished');
+      await settleIsland('[data-island-tour="notes"]');
+      const islandRing = await page.locator('.onboarding-island-ring').evaluate((element) => getComputedStyle(element).stroke);
+      await page.screenshot({ path: resolve(evidencePath, `${name}-onboarding-island.png`) });
+      await islandGuide.getByRole('button', { name: 'Next', exact: true }).focus();
+      await page.keyboard.press('Escape');
+      await islandGuide.waitFor({ state: 'detached' });
+      await page.locator('.onboarding-island').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('[data-registry-onboarding-island]').textContent(), 'skipped notes');
+      await page.waitForFunction(() => [...document.querySelectorAll('.cloudlet-host .cloudlet-pill[aria-label="Sent during the tour"]')].some((pill) => pill.getBoundingClientRect().width > 40));
+      assert.deepEqual(errors, []);
+      await page.screenshot({ path: resolve(evidencePath, `${name}-onboarding-island-after.png`) });
       // The installed notification center (registry/consumer/app/notification-center) over the page's
       // own list: a notification the app receives counts 1 unread on the bell, the bell opens the
       // panel with it and the app marks it read (the count goes), Escape closes it with the focus on
@@ -650,7 +730,7 @@ try {
       await centerDialog.waitFor({ state: 'hidden' });
       await page.waitForFunction(() => document.activeElement?.matches('[data-slot="notification-center-button"]'));
       assert.deepEqual(errors, []);
-      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter, checklistEntry, checklistStep, checklistChanges }, notificationCenter: { added: centerAdded, opened: centerOpened, readOnOpen: 'passed', focusBackOnEscape: 'passed' }, onboarding: { colors: tourColors, finish: 'skipped notes', advanceOnPress: { menu: 'open', cutout: 'Export', finish: 'skipped export' }, acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' }, checklist: { marked: '1/2', afterReload: '1/2' } } });
+      report.browsers.push({ name, version: browser.version(), browserReactVersion, status: 'passed', beforeMount: 'passed', hydrationErrors: errors, explicitRuntimeCss: 'passed', light, dark, wrapperContext: 'passed', settledTransition: 'passed', colorPicker: { pickerBackground, fieldBackground, picked, inlineBefore, inlineAfter }, colorPalette: { added: paletteAdded, after: paletteAfter }, bridge: { snapshot: bridgeSnapshot, pickerStep, paletteStep, after: bridgeAfter, tourStep, tourAfter, checklistEntry, checklistStep, checklistChanges }, notificationCenter: { added: centerAdded, opened: centerOpened, readOnOpen: 'passed', focusBackOnEscape: 'passed' }, onboarding: { colors: tourColors, finish: 'skipped notes', advanceOnPress: { menu: 'open', cutout: 'Export', finish: 'skipped export' }, acrossPages: { url: '/onboarding-pages', count: '2/3', finish: 'skipped report' }, checklist: { marked: '1/2', afterReload: '1/2' } }, onboardingIsland: { ring: islandRing, finish: 'skipped notes', notificationWaited: 'passed' } });
       await page.close();
     } finally { await browser.close(); }
   }
@@ -663,6 +743,7 @@ try {
   report.checks.onboardingAdapterOnBridgeInBrowsers = 'passed';
   report.checks.onboardingChecklistInBrowsers = 'passed';
   report.checks.onboardingChecklistAdapterOnBridgeInBrowsers = 'passed';
+  report.checks.onboardingIslandInBrowsers = 'passed';
   report.checks.notificationCenterInBrowsers = 'passed';
   await cp(join(consumer, 'package-lock.json'), resolve(evidencePath, 'installed-package-lock.json'));
   await cp(join(consumer, 'package.json'), resolve(evidencePath, 'installed-package.json'));
