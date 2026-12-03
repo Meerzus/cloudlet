@@ -357,7 +357,7 @@ export function IslandTourAgent() {
 }
 ```
 
-**The Island is taken.** Only the tour's record describes the step. With `toasterAgent` of the same controller on the agent, the Toaster's record says just that the Island is held, `guest: { ref }` with the tour's `ref`, and its `open` and `show` are refused with "A tour is in progress in the Island" until the tour ends.
+**The Island is taken.** Only the tour's record describes the step. With `toasterAgent` of the same controller on the agent, the Toaster's record says just that the Island is held, `guest: { ref }` with the tour's `ref` (the adapter passes it as `guestRef`; the Island keeps `labels.tour` as its name for screen readers), and its `open` and `show` are refused with "A tour is in progress in the Island" until the tour ends.
 
 `OnboardingAgentOptions` and `OnboardingChecklistAgentOptions` take `name` (default `onboarding` and `checklist`) and `label` (default `Tour` and `Checklist`); `ONBOARDING_VERBS` and `ONBOARDING_CHECKLIST_VERBS` are the verbs' text for a model.
 
@@ -460,6 +460,7 @@ The checklist's pill is a button with `aria-expanded`, named by its progress, "G
 | `controller` | `ReactCloudletController \| null` | the nearest `CloudletProvider`'s | The controller whose `Toaster` carries the tour. Without one, or without a mounted Toaster, the tour shows nothing until they come, and development says so. |
 | `exit` | `"collapse" \| "complete"` | `"collapse"` | How the tour leaves when your app closes it through `open`: `collapse` folds the Island back at once, like Skip; `complete` says "You're all set" first, like Done. |
 | `labels` | `Partial<OnboardingIslandLabels>` | `ISLAND_LABELS` | The tour's labels plus `tour` and `complete`. |
+| `guestRef` | `string` | `labels.tour` | The name agents read for the tour in the Toaster's record, `guest: { ref }`. `useOnboardingIslandAgent` sets it to the tour record's `ref`; screen readers keep naming the Island by `labels.tour`. |
 | `reducedMotion` | `boolean` | `false` | The ring and the thread move without flight or bend. The Island follows the Toaster's own setting. |
 | `className` | `string` | — | Added to the layer of the ring and the thread; set `--onboarding-island-*` through it. |
 

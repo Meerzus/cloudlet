@@ -33,7 +33,9 @@ day. The history of the npm packages is in their own changelogs:
   `toaster`, so your own Toaster file stays as it is.
 - `useOnboardingIslandAgent` in the same item connects that tour to the experimental agent bridge
   with the same record, verbs and rules as the highlight's; the Toaster's record says the Island is
-  taken by the tour and refuses to open notifications until it ends.
+  taken by the tour, `guest: { ref }` with the tour record's `ref` (passed as the new `guestRef`
+  prop), and refuses to open notifications until it ends. Screen readers keep naming the Island by
+  `labels.tour`.
 - The `onboarding` item has a new file, `engine.ts`: the steps without a face (the current step, its
   waits, the memory and how the tour finished), shared by the highlight and the Island.
   `onboarding-agent.ts` now imports it instead of `onboarding.tsx`, so the agent adapter no longer

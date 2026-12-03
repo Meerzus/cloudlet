@@ -55,6 +55,12 @@ export interface OnboardingIslandProps extends OnboardingTourProps {
   readonly exit?: 'collapse' | 'complete';
   readonly labels?: Partial<OnboardingIslandLabels>;
   /**
+   * The name agents read for the tour in the Toaster's record (`guest: { ref }`), so they steer it
+   * through the tour's own record; `labels.tour` when omitted. `useOnboardingIslandAgent` sets it to
+   * the record's `ref`. Screen readers keep naming the Island by `labels.tour`.
+   */
+  readonly guestRef?: string;
+  /**
    * Moves the ring and the thread without flight or bend, like the system's reduced motion or a
    * `data-reduced-motion` ancestor of `<body>`. The Island itself follows the Toaster's own setting.
    */
@@ -732,7 +738,7 @@ function warnOnce(kind: string, message: string) {
  * onboarding-island.css, imported here (`--onboarding-island-*`).
  */
 export function OnboardingIsland(props: OnboardingIslandProps) {
-  const { open: openProp, controller: given, exit = 'collapse', labels: partial, reducedMotion = false, className } = props;
+  const { open: openProp, controller: given, exit = 'collapse', labels: partial, guestRef, reducedMotion = false, className } = props;
   const labels: OnboardingIslandLabels = { ...ISLAND_LABELS, ...partial };
   const provided = useOptionalCloudlet();
   const controller = given ?? provided;
@@ -863,7 +869,7 @@ export function OnboardingIsland(props: OnboardingIslandProps) {
       const reduced = still();
       const complete = reason === 'completed' || (reason === null && latest.current.exit === 'complete');
       if (complete && latest.current.guide.active) {
-        latest.current.guide.show({ title: labels.complete, actions: [], label: labels.tour });
+        latest.current.guide.show({ title: labels.complete, actions: [], label: labels.tour, ref: guestRef });
         closing.current = setTimeout(() => {
           latest.current.guide.hide();
           done();
@@ -891,6 +897,7 @@ export function OnboardingIsland(props: OnboardingIslandProps) {
         counter: single ? undefined : fill(labels.counter, index + 1, steps.length),
         pending,
         label: labels.tour,
+        ref: guestRef,
         actions: [
           { id: 'skip', label: labels.skip, variant: 'quiet' },
           ...(optOut.offered ? [{ id: 'opt-out', label: labels.dontShowAgain, variant: 'quiet' } satisfies IslandGuideAction] : []),

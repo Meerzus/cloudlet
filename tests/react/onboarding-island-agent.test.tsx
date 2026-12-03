@@ -73,9 +73,8 @@ describe('useOnboardingIslandAgent with the Toaster on one agent', () => {
     await waitFor(() => expect(title()).toBe('Create a project'));
     expect(t.tour()).toMatchObject({ open: true, step: 'create', actions: ['next', 'go', 'close'] });
     expect(t.toaster().guest).toEqual({ ref: t.tour().ref });
-    // The guide has one name for the guest: while an agent is connected it is the record's ref, so
-    // the Island's landmark reads it too.
-    expect(guideBox()).toHaveAccessibleName('onboarding');
+    // The guest's ref is the record's; screen readers still name the Island by labels.tour.
+    expect(guideBox()).toHaveAccessibleName('Product tour');
     expect(t.toaster().island).toEqual({ open: false, current: null });
     // The step's words reach the agent once, through the tour's map of steps; the Toaster's record
     // has no title, text or counter of its own for the guest.
@@ -142,12 +141,13 @@ describe('useOnboardingIslandAgent with the Toaster on one agent', () => {
     expect(t.instance.getSnapshot().island.open).toBe(true);
   });
 
-  it('names the guest after the record\'s ref and the record after labels.tour, or the options', async () => {
+  it('names the guest after the record\'s ref, the record after labels.tour or the options, and the Island after labels.tour', async () => {
     const t = setup({ name: 'billing-tour', label: 'Billing tour' });
     act(() => { t.instance.show({ title: 'Deployed', attention: 'stack', duration: null }); });
     expect(t.tour()).toMatchObject({ ref: 'billing-tour', label: 'Billing tour' });
     await t.run('billing-tour', 'start');
     await waitFor(() => expect(t.toaster().guest).toEqual({ ref: 'billing-tour' }));
+    expect(guideBox()).toHaveAccessibleName('Product tour');
     expect(error(await t.run('toaster', 'open'))).toBe('A tour is in progress in the Island: "billing-tour". Try again after it ends.');
   });
 
