@@ -119,13 +119,20 @@ function radiusOf(element: Element, rect: Rect): number {
   return value.trim().endsWith('%') ? (Math.min(rect.width, rect.height) * number) / 100 : number;
 }
 
-/** Inside an element that stays put while the page scrolls (a fixed or sticky header), itself included. */
+/**
+ * Inside an element that stays put while the page scrolls (a fixed header, or a sticky one on the
+ * screen), itself included. A sticky element out of view is still in the page's flow: a scroll brings it.
+ */
 function pinned(element: Element): boolean {
   const view = element.ownerDocument.defaultView;
   if (!view) return false;
   for (let node: Element | null = element; node; node = node.parentElement) {
     const position = view.getComputedStyle(node).position;
-    if (position === 'fixed' || position === 'sticky') return true;
+    if (position === 'fixed') return true;
+    if (position === 'sticky') {
+      const box = node.getBoundingClientRect();
+      if (box.bottom > 0 && box.top < viewportOf(element).height) return true;
+    }
   }
   return false;
 }
@@ -201,6 +208,8 @@ class Mark {
   private on = false;
   /** The ring stands on a target. */
   private lit = false;
+  /** The step waits (`before`, its target): its target is the engine's watch to find, not the marks'. */
+  private waiting = false;
   /** The ring lit before the Island had a frame: it grows out of the Island once that comes. */
   private fromIsland = false;
   /** The marks keep the Island's last frame while they fade out. */
@@ -258,7 +267,7 @@ class Mark {
     this.areaObserver = null;
     this.parts = null;
     this.callbacks = null;
-    this.on = this.lit = this.fromIsland = this.frozen = this.pressed = false;
+    this.on = this.lit = this.waiting = this.fromIsland = this.frozen = this.pressed = false;
     this.target = null;
     this.targetRect = null;
     this.island = null;
@@ -298,6 +307,7 @@ class Mark {
   open() {
     if (!this.parts) return;
     this.on = true;
+    this.waiting = false;
     this.frozen = false;
     this.parts.root.dataset.state = 'open';
   }
@@ -305,6 +315,7 @@ class Mark {
   /** Puts the ring on `target`, or takes it away for a step without one. `changed`: another step was shown before. */
   show(target: Element | null, changed: boolean) {
     if (!this.parts || !this.on) return;
+    this.waiting = false;
     this.follow(target);
     if (target && targetShown(target)) this.light(changed);
     else this.dark();
@@ -314,6 +325,7 @@ class Mark {
   /** The step waits: the ring stays on the previous target while that is still shown, or goes. */
   hold() {
     if (!this.parts || !this.on) return;
+    this.waiting = true;
     if (this.target && !targetShown(this.target)) {
       this.follow(null);
       this.dark();
@@ -332,6 +344,7 @@ class Mark {
     const parts = this.parts;
     if (!parts) return;
     this.on = false;
+    this.waiting = false;
     this.frozen = true;
     this.pressed = false;
     this.stopTracking();
@@ -385,16 +398,18 @@ class Mark {
     if (inView && clear) return;
     // The scroll margin widens the target by the Island's band for this one call: the browser keeps
     // its own scroll padding and nested scrollers, and the target lands clear of the Island.
+    // The app's own inline value comes back as it was, `!important` included.
     const style = (target as HTMLElement | SVGElement).style as CSSStyleDeclaration | undefined;
-    const before = style ? [style.scrollMarginTop, style.scrollMarginBottom] : null;
-    if (style) {
-      if (top) style.scrollMarginTop = `${top}px`;
-      if (bottom) style.scrollMarginBottom = `${bottom}px`;
-    }
-    target.scrollIntoView({ block: inView ? 'nearest' : 'center', inline: 'nearest', behavior: this.still ? 'instant' : 'smooth' });
-    if (style && before) {
-      style.scrollMarginTop = before[0]!;
-      style.scrollMarginBottom = before[1]!;
+    const widened = style ? ([['scroll-margin-top', top], ['scroll-margin-bottom', bottom]] as const).filter(([, size]) => size > 0) : [];
+    const before = widened.map(([name]) => [name, style!.getPropertyValue(name), style!.getPropertyPriority(name)] as const);
+    try {
+      for (const [name, size] of widened) style!.setProperty(name, `${size}px`);
+      target.scrollIntoView({ block: inView ? 'nearest' : 'center', inline: 'nearest', behavior: this.still ? 'instant' : 'smooth' });
+    } finally {
+      for (const [name, value, priority] of before) {
+        if (value) style!.setProperty(name, value, priority);
+        else style!.removeProperty(name);
+      }
     }
   }
 
@@ -482,8 +497,13 @@ class Mark {
     }
   }
 
-  /** The target the step resolved is gone and the page shows another for it: follow that one. */
+  /**
+   * The target the step resolved is gone and the page shows another for it: follow that one. A step
+   * shown without its target (it was not found in time) takes it once it is there.
+   */
   private relocated(): boolean {
+    // A waiting step's target is the engine's watch to find: the ring does not light on it early.
+    if (this.waiting) return false;
     const found = this.callbacks?.relocate() ?? null;
     if (!found || found === this.target || !targetShown(found)) return false;
     const late = this.target === null;
@@ -556,7 +576,9 @@ class Mark {
   /** Moves the ring with its target as it is this frame: the whole movement shifts, so a flight goes on. True when it moved. */
   private followTarget(): boolean {
     const target = this.target;
-    if (!this.lit || !target) return false;
+    // No target yet: the step showed without one after its wait ran out, and the page may show it now.
+    if (!target) return this.on && !this.lit ? this.relocated() : false;
+    if (!this.lit) return false;
     if (!targetShown(target)) {
       if (!this.relocated()) this.dark();
       return true;
@@ -724,7 +746,7 @@ function warnOnce(kind: string, message: string) {
  * The steps, their waits (`before`, a target not on the page yet, `advanceOn`, `requireAction`,
  * `timeout`), `storageKey` and `remind` work as in `Onboarding`; a waiting step pulses its count in
  * the Island and Next is off. Notifications that arrive during the tour wait in the stack (its badge
- * counts them) and open once it ends.
+ * counts them) and open once it ends; a timed one keeps its own clock and may expire before that.
  *
  * Focus moves into the Island, on Next, only when the app opens the tour through `open` right after a
  * press (a "Start tour" button); a tour that opens on its own (`defaultOpen`, `remind`) or by an agent
@@ -816,7 +838,11 @@ export function OnboardingIsland(props: OnboardingIslandProps) {
           relocate: () => engine.current?.relocate() ?? null,
           areas: () => engine.current?.resolveAreas() ?? [],
           onElementsChange: () => engine.current?.elementsChanged(m.element),
-          onFound: (found) => engine.current?.found(found),
+          // Found late: the step is on its target now, and a target out of sight or under the Island is scrolled clear of it.
+          onFound: (found) => {
+            requestReveal(found);
+            engine.current?.found(found);
+          },
         },
       );
       const refresh = () => m.setStill(still());
@@ -856,7 +882,11 @@ export function OnboardingIsland(props: OnboardingIslandProps) {
       mark.current?.show(target, changed);
       requestReveal(target);
     },
-    hold: () => mark.current?.hold(),
+    hold: () => {
+      // A reveal queued for the previous step must not scroll the page while this one waits.
+      revealFor.current = null;
+      mark.current?.hold();
+    },
     // Focus stays where the person put it: the Island keeps it on its own buttons.
     moved: () => {},
     recheck: () => mark.current?.recheck(),

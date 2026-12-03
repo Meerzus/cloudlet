@@ -647,6 +647,8 @@ export function useOnboardingEngine(options: OnboardingTourProps, surface: Onboa
   const target = useRef<Element | null>(null);
   /** How the person closed the tour; the app closing it through `open` leaves it null. */
   const closing = useRef<OnboardingFinish['reason'] | null>(null);
+  /** The surface was told to close this show: a later commit while it closes (a controlled `step` reset) does not close it again. */
+  const closeStarted = useRef(false);
   const shownIndex = useRef<number | null>(null);
   /** The current step's wait for its target, kept across re-runs of the step effect that are not a step change. */
   const gate = useRef<WaitGate | null>(null);
@@ -732,9 +734,9 @@ export function useOnboardingEngine(options: OnboardingTourProps, surface: Onboa
   useLayoutEffect(() => {
     const face = latest.current.surface;
     const document = face.document;
-    if (!document) return;
     if (!showing) {
-      if (!present) return;
+      if (!present || closeStarted.current) return;
+      closeStarted.current = true;
       const reason = closing.current;
       closing.current = null;
       shownIndex.current = null;
@@ -744,13 +746,18 @@ export function useOnboardingEngine(options: OnboardingTourProps, surface: Onboa
       setWait(null);
       const was = target.current;
       target.current = null;
-      face.close(reason, was, () => {
+      const done = () => {
         setExiting(false);
         // An uncontrolled tour starts over next time.
         if (!latest.current.stepControlled) setOwnStep(latest.current.initialStep);
-      });
+      };
+      // No surface on the page (its step went away with the steps): nothing to animate, the close settles now.
+      if (document) face.close(reason, was, done);
+      else done();
       return;
     }
+    closeStarted.current = false;
+    if (!document) return;
     const current = latest.current.step;
     if (!current) return;
     // The same step again (the placement or the surface's layout changed): a wait goes on, a

@@ -6,7 +6,7 @@ cloudlet.dev, and the tag `kit-vYYYY.MM.DD` on `prod` makes it the GitHub Releas
 day. The history of the npm packages is in their own changelogs:
 [`@cloudlet/toast`](../../packages/toast/CHANGELOG.md), [`@cloudlet/agent`](../../packages/agent/CHANGELOG.md).
 
-## Unreleased
+## 2026-12-03
 
 ### Toaster
 
