@@ -1,0 +1,116 @@
+---
+title: Island guide
+description: Your own content in the Island, such as a hint or the steps of a tour, through @cloudlet/toast/guide — while notifications wait in the stack.
+---
+
+`useIslandGuide` from `@cloudlet/toast/guide` lets your app hold the Toaster's Island with content of its own: a title, a text, a counter and a row of buttons. You give data and get callbacks; the Toaster draws it in its own theme. [Onboarding in the Island](/docs/components/onboarding#island) is built on it.
+
+## A hint in the Island
+
+`show(content)` puts the content in the Island, and the same call replaces it; `hide()` gives the Island back. Without an argument the hook takes the controller of the nearest `CloudletProvider`. Show the hint, then send a notification while it is there.
+
+<Example name="toaster/hint" />
+
+The guide holds the Island until `hide()`, or until its component unmounts or its controller changes. The subpath is imported on its own, so an app without a guide does not load its code.
+
+## Content
+
+`IslandGuideContent` is data, given whole on every `show`:
+
+- `title` (required), `body` and `counter`, a short position such as `2/5` in monospace figures at the end of the title row;
+- `actions`: the buttons in order, each an `IslandGuideAction` with a unique `id`, a `label`, a `variant` (`IslandGuideActionVariant`: `primary` filled, `quiet` without a background, `default`) and `disabled`; an empty array draws no row;
+- `pending`: the guide waits for something outside it, such as the next step's target; the counter shows it and the guide is `aria-busy`;
+- `label`: the guide's name for screen readers (the title when omitted);
+- `onAction(id)` on a press of an enabled button, and `onDismiss()` on Escape while focus is in the guide. Escape only asks: the guide stays until `hide()`.
+
+## What show returns
+
+`show` answers with an `IslandGuideResult`:
+
+| `status` | `reason` | What it means |
+| --- | --- | --- |
+| `shown` | — | The Island shows the content now. |
+| `waiting` | `no-host` | The guide holds the Island, but no `Toaster` of this controller is mounted; the content appears once one mounts. |
+| `rejected` | `occupied` | Another `useIslandGuide` holds the Island: one guide per controller. Nothing changed. |
+| `rejected` | `no-controller` | No argument and no `CloudletProvider` with a controller. |
+| `rejected` | `disposed` | The controller was disposed. |
+| `rejected` | `invalid-input` | The content is not an `IslandGuideContent`; also an `invalid-input` diagnostic. |
+
+## Notifications wait
+
+While a guide holds the Island it shows the guide alone. Notifications still arrive into the stack and its badge counts them, but none opens the Island, even with `attention: 'open'`; screen readers hear them as usual. Their timers run, so one that should outlive the guide takes `duration: null` or an action. After `hide()` the waiting notifications open as usual.
+
+## Focus and keyboard
+
+The guide is a landmark (`role="region"`) named by `label`. Tab reaches it in the Island's place, and F6 jumps to it and back to where focus was. A new title, counter or body is read in the Toaster's polite live region.
+
+- `show(content, { focus: true })` (`IslandGuideShowOptions`) moves focus into the guide, on its `primary` button or its first enabled one: for a guide a person has just asked for. Without it focus stays where it is. When no Toaster is mounted yet, focus moves once one draws the guide.
+- `role: 'back'` and `role: 'next'` on two buttons (`IslandGuideActionRole`) let ← and → press them while focus is in the guide, mirrored in a right-to-left document.
+- After `hide()`, focus that was in the guide returns where it was before it entered.
+
+```tsx title="steps.ts"
+import type { IslandGuideContent } from "@cloudlet/toast/guide";
+
+export const step: IslandGuideContent = {
+  title: "Find anything",
+  counter: "2/3",
+  label: "Product tour",
+  actions: [
+    { id: "skip", label: "Skip", variant: "quiet" },
+    { id: "back", label: "Back", role: "back" },
+    { id: "next", label: "Next", variant: "primary", role: "next" },
+  ],
+};
+```
+
+## Drawing towards the Island
+
+`frame` is where the guide comes to rest, an `IslandGuideFrame` (`x`, `y`, `width`, `height` in viewport pixels), and changes only when the content or the layout does. To follow the shape while it grows and morphs, `subscribeFrame(listener)` calls back on every animation frame of the motion, outside React; it returns the function that stops listening. Both belong to the hook that holds the Island and are null while it holds nothing or nothing is drawn.
+
+```tsx title="hint-marker.tsx"
+"use client";
+
+import { useEffect, useRef } from "react";
+import { useIslandGuide } from "@cloudlet/toast/guide";
+
+export function HintMarker() {
+  const { show, hide, subscribeFrame } = useIslandGuide();
+  const marker = useRef<HTMLDivElement>(null);
+  // A dot that rides under the Island while the hint grows, moves and folds.
+  useEffect(
+    () =>
+      subscribeFrame((frame) => {
+        if (!marker.current) return;
+        marker.current.hidden = !frame;
+        if (frame) marker.current.style.translate = `${frame.x + frame.width / 2}px ${frame.y + frame.height + 8}px`;
+      }),
+    [subscribeFrame],
+  );
+  return (
+    <>
+      <button type="button" onClick={() => show({ title: "Look here", actions: [{ id: "ok", label: "OK", variant: "primary" }], onAction: hide })}>
+        Show
+      </button>
+      <div ref={marker} hidden style={{ position: "fixed", left: 0, top: 0, width: 6, height: 6, borderRadius: 3, background: "currentColor" }} />
+    </>
+  );
+}
+```
+
+## Agents
+
+With [`toasterAgent`](/docs/agents/api/toast) on the bridge, the Toaster's record says the Island is held (`guest`), and its `open` and `show` are refused with "A tour is in progress in the Island" until `hide()`. The guide itself has no record: describe its steps through your own adapter, as [the tour's](/docs/components/onboarding#island-and-the-agent) does.
+
+## Reference
+
+`useIslandGuide(controller?)`, typed as `UseIslandGuide`, returns `UseIslandGuideResult`:
+
+| Field | Type | Description |
+| --- | --- | --- |
+| `show` | `(content: IslandGuideContent, options?: IslandGuideShowOptions) => IslandGuideResult` | Puts the content in the Island or replaces it. Call it from an event handler or an effect, not during render. |
+| `hide` | `() => void` | Gives the Island back. |
+| `active` | `boolean` | This hook holds the Island. |
+| `frame` | `IslandGuideFrame \| null` | The box the guide comes to rest in. |
+| `subscribeFrame` | `(listener: (frame: IslandGuideFrame \| null) => void) => () => void` | The box on every frame of the motion; a listener that throws is reported as a `callback-error` diagnostic. |
+
+`show`, `hide` and `subscribeFrame` keep their identity across renders while the controller stays the same.

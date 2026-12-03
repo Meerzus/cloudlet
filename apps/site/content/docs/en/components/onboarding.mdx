@@ -3,7 +3,7 @@ title: Onboarding
 description: A product tour that dims the page around a cutout springing from target to target, and a get-started checklist built from the same steps. Installed as source with the shadcn CLI.
 ---
 
-`Onboarding` walks a person through your app one step at a time: the page dims around a cutout that springs from one element to the next, and a dark pill beside it carries the step's text with Back, Next, Done and Skip. `OnboardingChecklist` turns the same steps into a get-started list in a corner of the screen ([Checklist](#checklist)).
+`Onboarding` walks a person through your app one step at a time: the page dims around a cutout that springs from one element to the next, and a dark pill beside it carries the step's text with Back, Next, Done and Skip. `OnboardingChecklist` turns the same steps into a get-started list in a corner of the screen ([Checklist](#checklist)); `OnboardingIsland` shows them in the Island of your Toaster while the page stays bright ([Island](#island)).
 
 ## Preview
 
@@ -173,6 +173,61 @@ With `storageKey`, a `defaultOpen` tour that was completed or skipped stays clos
 
 <Example name="onboarding/remind" />
 
+## Island
+
+`OnboardingIsland` shows the same steps in the Island of your [Toaster](/docs/components/toaster) instead of the dark pill. The page stays bright, scrolls and takes presses; a ring stands on the target and a thin thread runs from the Island to it. Start the tour, press Like, send a notification in the second step, then finish: the notification waits in the stack and opens once the tour gives the Island back.
+
+<Example name="onboarding/island" />
+
+### Installation
+
+A registry item of its own. It brings the `onboarding` item for the steps, and `@cloudlet/toast` into `package.json`. It needs a mounted `Toaster` of the package: the `toaster` item's or your own.
+
+<InstallCommand command="npx shadcn@latest add https://cloudlet.dev/r/onboarding-island.json" />
+
+| File | What it holds |
+| --- | --- |
+| `components/ui/onboarding-island/onboarding-island.tsx` | `OnboardingIsland`, its props and labels |
+| `components/ui/onboarding-island/onboarding-island.css` | The ring and the thread, imported by the component itself |
+| `components/ui/onboarding-island/thread.ts` | The thread's path and its bend towards the pointer |
+| `components/ui/onboarding-island/onboarding-island-agent.ts` | `useOnboardingIslandAgent`, the agent bridge for this tour; nothing runs until you import it |
+
+### Usage
+
+Render the tour inside the `CloudletProvider` of your Toaster, or pass its `controller`. It takes every prop of `Onboarding` except `overlay`; the steps, their waits, `storageKey` and `remind` work the same.
+
+```tsx title="island-tour.tsx"
+"use client";
+
+import { useState } from "react";
+import { OnboardingIsland, type OnboardingStep } from "@/components/ui/onboarding-island/onboarding-island";
+
+const steps: OnboardingStep[] = [
+  { id: "new", target: "#new-project", title: "Create a project", body: "Every project starts here." },
+  { id: "done", title: "All set", body: "Start the tour again from Help." },
+];
+
+export function IslandTour() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)}>Start tour</button>
+      <OnboardingIsland steps={steps} open={open} onOpenChange={setOpen} labels={{ tour: "Product tour" }} />
+    </>
+  );
+}
+```
+
+**Notifications wait.** While the tour holds the Island, notifications still arrive into the stack and its badge counts them, but none opens the Island, even with `attention: 'open'`; their timers run as usual, so one that should outlive the tour takes `duration: null` or an action. Screen readers still hear them.
+
+**Focus.** A tour opened right after a press (a Start tour button) moves focus into the Island, on Next; one that opens on its own (`defaultOpen`, `remind`) or by an agent leaves focus where it is and is announced. The Island is a landmark named by `labels.tour`: Tab and F6 reach it, ← → go back and on and Esc skips while focus is in it, and focus returns where it was when the tour ends.
+
+**The end.** Done says "You're all set" (`labels.complete`) for about 1.3 s, 0.6 s under reduced motion, before the Island folds back; Skip and Esc fold it at once.
+
+**Styling.** The ring and the thread take the Toaster's accent, which the component copies into `--onboarding-island-accent` on their layer, `.onboarding-island`; set `--onboarding-island-ring`, `--onboarding-island-thread` or `--onboarding-island-thread-opacity` (0.6) through `className` to change them. The Island itself follows the Toaster's theme and its own reduced-motion setting.
+
+Your own content in the Island, without a tour, goes through [`@cloudlet/toast/guide`](/docs/components/toaster/guide).
+
 ## Checklist
 
 `OnboardingChecklist` takes the same steps as tasks: a pill in the corner grows into a list, and the person does the tasks in any order. A press on a task shows it with a ring on its target; doing it there marks it done, and the list comes back with the next task ready, so Enter goes on. A step's `task` is its line in the list.
@@ -276,6 +331,34 @@ export function GetStartedAgent() {
 
 The checklist is one `OnboardingChecklistEntry` — `ref`, `component: 'onboarding-checklist'`, `label`, `open`, `expanded`, `active`, `done`, `total` and `tasks` (each an `OnboardingChecklistEntryTask` with `id`, `task`, `title`, `body` and `done`). Its verbs, an `OnboardingChecklistAction`, are `expand`, `collapse`, `show [id]` and `hide`; each answers with `{ expanded, active, done }`. No verb marks a task done, opens or dismisses the checklist: an agent can lead the person to a task, not do it for them. Changes carry their author as in the tour; the list opened again after a show goes with whoever ended it.
 
+### Island and the agent
+
+`useOnboardingIslandAgent(agent, props, options)` from `onboarding-island-agent.ts` connects an `OnboardingIsland` the same way: the same `OnboardingEntry`, verbs and rules, its `label` taken from `labels.tour` unless `options.label` names it.
+
+```tsx title="island-tour-agent.tsx"
+"use client";
+
+import { createAgent } from "@cloudlet/agent";
+import { useState } from "react";
+import { OnboardingIsland, type OnboardingStep } from "@/components/ui/onboarding-island/onboarding-island";
+import { useOnboardingIslandAgent } from "@/components/ui/onboarding-island/onboarding-island-agent";
+
+const agent = createAgent();
+
+const steps: OnboardingStep[] = [
+  { id: "new", target: "#new-project", title: "Create a project" },
+  { id: "search", target: "#search", title: "Find anything" },
+];
+
+export function IslandTourAgent() {
+  const [open, setOpen] = useState(false);
+  const tour = useOnboardingIslandAgent(agent, { steps, open, onOpenChange: setOpen });
+  return <OnboardingIsland {...tour} />;
+}
+```
+
+**The Island is taken.** Only the tour's record describes the step. With `toasterAgent` of the same controller on the agent, the Toaster's record says just that the Island is held, `guest: { ref }` with the tour's `ref`, and its `open` and `show` are refused with "A tour is in progress in the Island" until the tour ends.
+
 `OnboardingAgentOptions` and `OnboardingChecklistAgentOptions` take `name` (default `onboarding` and `checklist`) and `label` (default `Tour` and `Checklist`); `ONBOARDING_VERBS` and `ONBOARDING_CHECKLIST_VERBS` are the verbs' text for a model.
 
 The adapters carry copies of the bridge's protocol types, so they need no `@cloudlet/agent` import: `AgentEntryShape`, `AgentSignalShape`, `AgentValueShape`, `AgentPermissionShape`, `AgentStepCallShape`, `AgentStepNamesShape`, `AgentStepCheckShape`, `AgentRunContextShape`, `AgentRunOutcomeShape`, `AgentSummonOutcomeShape`, `AgentChangeShape`, `AgentVerbsShape`, `AgentComponentShape` and `AgentConnectorShape`. The tour's and the checklist's adapters share the author of a change through `commitNow`, `useChangeAuthor` with `ChangeAuthor` and `ChangeSourceShape`, and `useAgentPort` with `AgentPortMethods`, which you do not need to call.
@@ -367,6 +450,29 @@ The checklist's pill is a button with `aria-expanded`, named by its progress, "G
 | `position` | `Step {n} of {total}` | spoken before the step's title and text |
 | `waiting` | `Loading…` | spoken in place of the step's text while the step waits |
 | `dontShowAgain` | `Don't show again` | the checkbox of a `remind` tour after its first completion |
+
+### Island props
+
+`OnboardingIslandProps`: every prop of `OnboardingProps` except `overlay`, with these differences; only `steps` is required.
+
+| Prop | Type | Default | Description |
+| --- | --- | --- | --- |
+| `controller` | `ReactCloudletController \| null` | the nearest `CloudletProvider`'s | The controller whose `Toaster` carries the tour. Without one, or without a mounted Toaster, the tour shows nothing until they come, and development says so. |
+| `exit` | `"collapse" \| "complete"` | `"collapse"` | How the tour leaves when your app closes it through `open`: `collapse` folds the Island back at once, like Skip; `complete` says "You're all set" first, like Done. |
+| `labels` | `Partial<OnboardingIslandLabels>` | `ISLAND_LABELS` | The tour's labels plus `tour` and `complete`. |
+| `reducedMotion` | `boolean` | `false` | The ring and the thread move without flight or bend. The Island follows the Toaster's own setting. |
+| `className` | `string` | — | Added to the layer of the ring and the thread; set `--onboarding-island-*` through it. |
+
+`OnboardingIsland` re-exports the step types, `OnboardingStep`, `OnboardingTarget`, `OnboardingPlacement`, `OnboardingAdvance`, `OnboardingBeforeContext`, `OnboardingWait` and `OnboardingFinish`, so a tour in the Island imports nothing from `onboarding.tsx`. In the Island, Don't show again is a quiet button rather than a checkbox: it finishes the tour as skipped and stops the reminders.
+
+### Island labels
+
+`OnboardingIslandLabels`: the keys of `OnboardingLabels` and two of its own.
+
+| Key | Default | Where |
+| --- | --- | --- |
+| `tour` | `Product tour` | the Island's name for screen readers while the tour holds it, and the tour's name for agents |
+| `complete` | `You're all set` | what the Island says for a moment after Done |
 
 ### Checklist props
 

@@ -18,6 +18,7 @@
     "components/toaster/styling",
     "---Toaster advanced---",
     "components/toaster/positioning",
+    "components/toaster/guide",
     "components/toaster/ssr",
     "components/toaster/csp",
     "components/toaster/accessibility",

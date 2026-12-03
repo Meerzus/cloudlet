@@ -31,6 +31,7 @@ const SPEC_ORDER = [
   `${TOASTER}/styling`,
   '---Toaster advanced---',
   `${TOASTER}/positioning`,
+  `${TOASTER}/guide`,
   `${TOASTER}/ssr`,
   `${TOASTER}/csp`,
   `${TOASTER}/accessibility`,

@@ -41,7 +41,7 @@ describe('site docs live examples', () => {
       expect(imports.length, name).toBeGreaterThan(0);
       const kit = center
         ? /^(react|@cloudlet\/toast|@cloudlet\/toast\/center|@\/components\/ui\/notification-center)$/u
-        : /^(react|@\/components\/ui\/(color-picker\/color-picker|color-palette\/color-palette|onboarding\/onboarding|onboarding\/checklist))$/u;
+        : /^(react|@cloudlet\/toast|@cloudlet\/toast\/guide|@\/components\/ui\/(color-picker\/color-picker|color-palette\/color-palette|onboarding\/onboarding|onboarding\/checklist|onboarding-island\/onboarding-island))$/u;
       for (const path of imports) expect(path, name).toMatch(kit);
       expect(code, name).not.toContain("'");
     }
