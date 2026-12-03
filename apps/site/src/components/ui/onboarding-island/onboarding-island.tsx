@@ -838,7 +838,11 @@ export function OnboardingIsland(props: OnboardingIslandProps) {
           relocate: () => engine.current?.relocate() ?? null,
           areas: () => engine.current?.resolveAreas() ?? [],
           onElementsChange: () => engine.current?.elementsChanged(m.element),
-          onFound: (found) => engine.current?.found(found),
+          // Found late: the step is on its target now, and a target out of sight or under the Island is scrolled clear of it.
+          onFound: (found) => {
+            requestReveal(found);
+            engine.current?.found(found);
+          },
         },
       );
       const refresh = () => m.setStill(still());

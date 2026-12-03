@@ -439,4 +439,43 @@ describe('OnboardingIsland', () => {
     await waitFor(() => expect(ringPath()).toBe(ringOn(boxes.get('later')!)));
     await waitFor(() => expect(within(guideBox()!).queryByRole('button', { name: 'Next' })).toBeNull());
   });
+
+  it('scrolls a target that appears after its wait ran out clear of the Island', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const steps: OnboardingStep[] = [
+      { id: 'later', target: '#later', title: 'Open the report', requireAction: true, timeout: 30 },
+      { id: 'end', title: 'Done' },
+    ];
+    function Late() {
+      const [shown, setShown] = useState(false);
+      return (
+        <>
+          <button type="button" onClick={() => setShown(true)}>Load</button>
+          {shown ? <button id="later" type="button">Report</button> : null}
+        </>
+      );
+    }
+    // Under the Island (0, 0, 352 × 56).
+    boxes.set('later', { x: 100, y: 30, width: 120, height: 40 });
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    const instance = controller();
+    render(
+      <CloudletProvider controller={instance}>
+        <Toaster />
+        <Late />
+        <OnboardingIsland steps={steps} reducedMotion defaultOpen />
+      </CloudletProvider>,
+    );
+    await waitFor(() => expect(button('Next')).toBeEnabled());
+    expect(scroll).not.toHaveBeenCalled();
+    const load = screen.getAllByRole('button', { name: 'Load' })[0]!;
+    fireEvent.pointerDown(load);
+    fireEvent.click(load);
+    fireEvent.pointerUp(load);
+    await waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'nearest', inline: 'nearest', behavior: 'instant' }));
+    expect((scroll.mock.contexts[0] as HTMLElement).id).toBe('later');
+    // @ts-expect-error jsdom has no scrollIntoView of its own.
+    delete Element.prototype.scrollIntoView;
+  });
 });
