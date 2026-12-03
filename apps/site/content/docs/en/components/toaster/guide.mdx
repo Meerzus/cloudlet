@@ -21,6 +21,7 @@ The guide holds the Island until `hide()`, or until its component unmounts or it
 - `actions`: the buttons in order, each an `IslandGuideAction` with a unique `id`, a `label`, a `variant` (`IslandGuideActionVariant`: `primary` filled, `quiet` without a background, `default`) and `disabled`; an empty array draws no row;
 - `pending`: the guide waits for something outside it, such as the next step's target; the counter shows it and the guide is `aria-busy`;
 - `label`: the guide's name for screen readers (the title when omitted);
+- `ref`: the guide's name for agents, the `ref` of its own record on the agent bridge (`label` when omitted); see [Agents](#agents);
 - `onAction(id)` on a press of an enabled button, and `onDismiss()` on Escape while focus is in the guide. Escape only asks: the guide stays until `hide()`.
 
 ## What show returns
@@ -99,7 +100,7 @@ export function HintMarker() {
 
 ## Agents
 
-With [`toasterAgent`](/docs/agents/api/toast) on the bridge, the Toaster's record says the Island is held (`guest`), and its `open` and `show` are refused with "A tour is in progress in the Island" until `hide()`. The guide itself has no record: describe its steps through your own adapter, as [the tour's](/docs/components/onboarding#island-and-the-agent) does.
+With [`toasterAgent`](/docs/agents/api/toast) on the bridge, the Toaster's record says the Island is held, `guest: { ref }` with the content's `ref` (its `label` when there is none), and its `open` and `show` are refused with "A tour is in progress in the Island" until `hide()`. The guide itself has no record: describe its steps through your own adapter and give that record's `ref` as `ref`, so an agent knows where to steer it, as [the tour's](/docs/components/onboarding#island-and-the-agent) does.
 
 ## Reference
 
