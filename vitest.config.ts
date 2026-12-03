@@ -19,7 +19,7 @@ const agent = { find: /^@cloudlet\/agent$/, replacement: fileURLToPath(new URL('
 export default defineConfig({
   test: {
     projects: [
-      { resolve: { alias: [toastCenter, toastGuide, toastStyles, agent, { find: '@', replacement: site }] }, test: { name: 'unit', environment: 'node', include: ['tests/unit/**/*.test.ts'] } },
+      { resolve: { alias: [{ find: /^@cloudlet\/toast$/, replacement: toast }, toastCenter, toastGuide, toastStyles, agent, { find: '@', replacement: site }] }, test: { name: 'unit', environment: 'node', include: ['tests/unit/**/*.test.ts'] } },
       { resolve: { alias: [{ find: /^@cloudlet\/toast$/, replacement: toast }, { find: /^@cloudlet\/toast\/agent$/, replacement: toastAgent }, toastCenter, toastGuide, toastStyles, agent, { find: '@', replacement: site }] }, test: {
         name: 'react', environment: 'jsdom', include: ['tests/react/**/*.test.tsx'],
         setupFiles: ['tests/setup/react.ts'],
