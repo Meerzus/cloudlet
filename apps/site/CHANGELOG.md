@@ -34,8 +34,8 @@ day. The history of the npm packages is in their own changelogs:
   thin thread runs from the Island to it, bending towards the pointer. It takes the props of
   `Onboarding` except `overlay`, plus `controller`, and `labels.tour` names the Island for screen
   readers while the tour holds it. A tour opened by a press moves focus into the Island; Tab and F6
-  reach it, ← → and Esc work there. Notifications sent during the tour wait in the stack and open
-  after it. The item brings `onboarding` and depends on `@cloudlet/toast`; it does not bring
+  reach it, ← → and Esc work there. Notifications sent during the tour wait in the stack, and those
+  still there open after it (give one `duration: null` to outlive the tour). The item brings `onboarding` and depends on `@cloudlet/toast`; it does not bring
   `toaster`, so your own Toaster file stays as it is.
 - `useOnboardingIslandAgent` in the same item connects that tour to the experimental agent bridge
   with the same record, verbs and rules as the highlight's; the Toaster's record says the Island is

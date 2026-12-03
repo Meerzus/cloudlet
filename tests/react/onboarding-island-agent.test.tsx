@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CloudletProvider, Toaster, createCloudlet, type ReactCloudletController } from '../../packages/toast/src/index.js';
 import { toasterAgent, type ToasterEntry } from '../../packages/toast/src/agent.js';
+import { getControllerKernel } from '../../packages/toast/src/core/controller.js';
 import { OnboardingIsland, type OnboardingStep } from '@/components/ui/onboarding-island/onboarding-island';
 import { useOnboardingIslandAgent } from '@/components/ui/onboarding-island/onboarding-island-agent';
 import type { OnboardingAgentOptions, OnboardingEntry } from '@/components/ui/onboarding/onboarding-agent';
@@ -183,5 +184,13 @@ describe('useOnboardingIslandAgent with the Toaster on one agent', () => {
     }
     render(<Plain />);
     await waitFor(() => expect(guideBox()).toHaveAccessibleName('Product tour'));
+  });
+
+  it('treats an empty guestRef as omitted: the tour still shows, its guest named by labels.tour', async () => {
+    const instance = createCloudlet({ autoDismiss: false });
+    controllers.push(instance);
+    render(<CloudletProvider controller={instance}><Toaster /><OnboardingIsland steps={STEPS} defaultOpen reducedMotion guestRef="" /></CloudletProvider>);
+    await waitFor(() => expect(guideBox()).toHaveAccessibleName('Product tour'));
+    expect(getControllerKernel(instance).guest?.view.ref).toBe('Product tour');
   });
 });

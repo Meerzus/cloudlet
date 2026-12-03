@@ -57,7 +57,8 @@ export interface OnboardingIslandProps extends OnboardingTourProps {
   /**
    * The name agents read for the tour in the Toaster's record (`guest: { ref }`), so they steer it
    * through the tour's own record; `labels.tour` when omitted. `useOnboardingIslandAgent` sets it to
-   * the record's `ref`. Screen readers keep naming the Island by `labels.tour`.
+   * the record's `ref`. Screen readers keep naming the Island by `labels.tour`. An empty string
+   * counts as omitted.
    */
   readonly guestRef?: string;
   /**
@@ -869,7 +870,7 @@ export function OnboardingIsland(props: OnboardingIslandProps) {
       const reduced = still();
       const complete = reason === 'completed' || (reason === null && latest.current.exit === 'complete');
       if (complete && latest.current.guide.active) {
-        latest.current.guide.show({ title: labels.complete, actions: [], label: labels.tour, ref: guestRef });
+        latest.current.guide.show({ title: labels.complete, actions: [], label: labels.tour, ref: guestRef || undefined });
         closing.current = setTimeout(() => {
           latest.current.guide.hide();
           done();
@@ -897,7 +898,7 @@ export function OnboardingIsland(props: OnboardingIslandProps) {
         counter: single ? undefined : fill(labels.counter, index + 1, steps.length),
         pending,
         label: labels.tour,
-        ref: guestRef,
+        ref: guestRef || undefined,
         actions: [
           { id: 'skip', label: labels.skip, variant: 'quiet' },
           ...(optOut.offered ? [{ id: 'opt-out', label: labels.dontShowAgain, variant: 'quiet' } satisfies IslandGuideAction] : []),
