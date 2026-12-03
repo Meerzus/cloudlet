@@ -296,8 +296,11 @@ export function createShellMotion(options: ShellMotionOptions) {
   const tailKeys: readonly Channel[] = ['tail1', 'tail1Opacity', 'tail2', 'tail2Opacity', 'badge'];
 
   return {
-    /** Target geometry measured from HTML; the first measurement and `instant` never animate. */
-    setShape(target: ShellGeometry, mode: ShapeMode) {
+    /**
+     * Target geometry measured from HTML; the first measurement and `instant` never animate. `done`
+     * runs once the shape has reached it (from a frame, never synchronously).
+     */
+    setShape(target: ShellGeometry, mode: ShapeMode, done?: () => void) {
       request(time => {
         const spec = mode === 'open' ? m.shapeOpen : m.shapeClose;
         for (const key of ['width', 'height', 'radius'] as const) {
@@ -305,7 +308,12 @@ export function createShellMotion(options: ShellMotionOptions) {
           else if (values[key].target !== target[key]) to(key, target[key], spec, time);
         }
         measured = true;
+        after('shape', ['width', 'height', 'radius'], done);
       });
+    },
+    /** The silhouette as it is drawn at this instant (a morph that starts from it continues it). */
+    geometry(): ShellGeometry {
+      return { width: values.width.value, height: values.height.value, radius: values.radius.value };
     },
     /**
      * The title and icon are the same nodes in both states, so a morph moves them
@@ -375,6 +383,30 @@ export function createShellMotion(options: ShellMotionOptions) {
     },
     /** Hides the live shell at once (its look moved to the exit layer). */
     hide() { request(() => jump('opacity', 0)); },
+    /** Shows the live shell at once (it takes over a silhouette that is already drawn). */
+    show() { request(() => jump('opacity', 1)); },
+    /** Opacity on its own: in within `enter.fade`, out on the exit spring; from where it is. */
+    fade(target: 0 | 1, done?: () => void) {
+      request(time => {
+        to('opacity', target, target ? tween(m.enter.fade) : exitSpring(), time);
+        after('fade', ['opacity'], done);
+      });
+    },
+    /**
+     * The content inside a shape that is not a notification (the Island guide), as `open` and
+     * `collapse` show the chrome: in after `chromeDelay` (unless it is already partly in) while the
+     * snapshot of what was there before fades in `chromeOut`; out in `chromeOut`.
+     */
+    content(visible: boolean, done?: () => void) {
+      request(time => {
+        if (visible) {
+          jump('chromeOut', 1);
+          to('chromeOut', 0, tween(m.chromeOut), time);
+          to('chrome', 1, tween(m.chromeIn), time, values.chrome.value > 0 ? 0 : m.chromeDelay);
+        } else to('chrome', 0, tween(m.chromeOut), time);
+        after('content', ['chrome', 'chromeOut'], done);
+      });
+    },
     /**
      * Collapsed stack depth (0–2 tails). `arrival`: tails shift back from the pill;
      * `rise`: they move up one step; `settle`: spring to their slots in place.

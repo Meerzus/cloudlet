@@ -86,13 +86,14 @@ test('a day without a section in the site changelog fails and names the file', (
 });
 
 test('the command prints the notes of a real day and its title, and fails for a wrong tag', () => {
-  const notes = spawnSync(process.execPath, [script, 'kit-v2026.12.02'], { encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: '' } });
+  // A day whose releases are all in: today's section can still gain a version.
+  const notes = spawnSync(process.execPath, [script, 'kit-v2026.12.01'], { encoding: 'utf8', env: { ...process.env, GITHUB_REPOSITORY: '' } });
   assert.equal(notes.status, 0, notes.stderr);
-  assert.match(notes.stdout, /^### npm packages\n\n- \[`@cloudlet\/toast` 1\.6\.0\]\(https:\/\/github\.com\/Meerzus\/cloudlet\/releases\/tag\/toast-v1\.6\.0\)\n\n### Website\n/u);
+  assert.match(notes.stdout, /^### npm packages\n\n- \[`@cloudlet\/toast` 1\.5\.0\]\(https:\/\/github\.com\/Meerzus\/cloudlet\/releases\/tag\/toast-v1\.5\.0\)\n\n### Website\n/u);
   assert.doesNotMatch(notes.stdout, /^## /mu);
 
-  const title = spawnSync(process.execPath, [script, 'kit-v2026.12.02', '--title'], { encoding: 'utf8' });
-  assert.equal(title.stdout, 'Cloudlet — 2026-12-02\n');
+  const title = spawnSync(process.execPath, [script, 'kit-v2026.12.01', '--title'], { encoding: 'utf8' });
+  assert.equal(title.stdout, 'Cloudlet — 2026-12-01\n');
 
   const wrong = spawnSync(process.execPath, [script, 'toast-v1.6.0'], { encoding: 'utf8' });
   assert.equal(wrong.status, 1);

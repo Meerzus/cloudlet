@@ -4,7 +4,7 @@
   "title": "Cloudlet Notification Center",
   "description": "A panel at the edge of the screen for your app's own notifications, from any source (a REST API, a WebSocket, local state), in groups that expand from stacks, and a bell button with a badge of the count you give it. The center never changes your list: dismiss, clear, actions and reading are callbacks.",
   "dependencies": [
-    "@cloudlet/toast@1.6.0"
+    "@cloudlet/toast@1.7.0"
   ],
   "files": [
     {

@@ -31,6 +31,7 @@ const SPEC_ORDER = [
   `${TOASTER}/styling`,
   '---Toaster advanced---',
   `${TOASTER}/positioning`,
+  `${TOASTER}/guide`,
   `${TOASTER}/ssr`,
   `${TOASTER}/csp`,
   `${TOASTER}/accessibility`,
@@ -184,7 +185,8 @@ describe('site docs tree', () => {
     expect(commands).toEqual([registryCommand('color-picker'), registryUrlCommand('color-picker'), INSTALL_COMMAND]);
     for (const item of REGISTRY_ITEMS) expect(installation, `installation: item ${item}`).toMatch(new RegExp(`^\\| \`${item}\` \\|`, 'mu'));
     const registry = JSON.parse(readFileSync(new URL('../../registry/registry.json', import.meta.url), 'utf8')) as { items: { name: string }[] };
-    expect(registry.items.map((entry) => entry.name)).toEqual([...REGISTRY_ITEMS]);
+    // The tour in the Island is a registry item of its own but no component page: it follows the tour.
+    expect(registry.items.map((entry) => entry.name)).toEqual(REGISTRY_ITEMS.flatMap((item) => (item === 'onboarding' ? [item, 'onboarding-island'] : [item])));
     expect(installation).toContain('`https://cloudlet.dev/r/<item>.json`');
     expect(installation).toContain('](/docs/components/toaster#installation)');
   });

@@ -2803,3 +2803,19 @@ describe("Onboarding's Don't show again", () => {
     expect(within(dialog()).getAllByRole('checkbox')).toHaveLength(1);
   });
 });
+
+describe('Onboarding without its surface', () => {
+  it('closes a tour whose steps go away while a before runs: the signal aborts and the wait ends', async () => {
+    const before = vi.fn((_: { signal: AbortSignal }) => new Promise<void>(() => {}));
+    const onWaitChange = vi.fn<(wait: OnboardingWait | null) => void>();
+    const steps: OnboardingStep[] = [{ id: 'slow', title: 'Slow', before }];
+    const { rerender } = render(<Onboarding steps={steps} defaultOpen onWaitChange={onWaitChange} />);
+    await waitFor(() => expect(before).toHaveBeenCalledTimes(1));
+    const { signal } = before.mock.calls[0]![0];
+    await waitFor(() => expect(onWaitChange).toHaveBeenLastCalledWith({ step: 'slow', for: 'before' }));
+    rerender(<Onboarding steps={[]} defaultOpen onWaitChange={onWaitChange} />);
+    await act(async () => {});
+    expect(signal.aborted).toBe(true);
+    expect(onWaitChange).toHaveBeenLastCalledWith(null);
+  });
+});

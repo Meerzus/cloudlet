@@ -9,18 +9,24 @@ import { createAnnouncer } from './announcer.js';
 import { createSwipe, decideRelease, rubberBand } from './gestures.js';
 import type { SwipeCandidate, SwipeSession } from './gestures.js';
 import { createShellMotion, MOTION, resolveMotion } from './motion.js';
-import type { Fling, ShapeMode, ShellFrame, ShellMotion, SwapLayer } from './motion.js';
+import type { Fling, ShapeMode, ShellFrame, ShellGeometry, ShellMotion, SwapLayer } from './motion.js';
 import { createRoundedRectPath } from './shape.js';
 import { emptyView, planShell, shellView } from './plan.js';
 import type { ShellPlan, ShellView } from './plan.js';
 import { visibleViewport } from './viewport.js';
 import { cssZoom } from './zoom.js';
 import { createTwoStep } from './two-step.js';
+import type { GuideChannel, GuideEntry } from './guide-channel.js';
+import type { IslandGuideContent } from '../guide-react.js';
 
 interface HostProps {
   readonly bridge: RendererBridge<ReactNode>;
   readonly lease: HostLease;
   readonly snapshot: RendererSnapshot<ReactNode>;
+  /** The guide's content while a guest holds the Island (`useIslandGuide`); null otherwise. */
+  readonly guide: GuideEntry | null;
+  /** Where the host reports the guide's frame. */
+  readonly channel: GuideChannel;
   readonly options: ToasterProps;
   readonly document: Document;
 }
@@ -40,8 +46,24 @@ function inertClone<T extends Element>(element: T): T {
   for (const removed of clone.querySelectorAll('.cloudlet-live,.cloudlet-pill')) removed.remove();
   return clone;
 }
-const snapshotContainers = '.cloudlet-exit,.cloudlet-slide-out,.cloudlet-chrome-out,.cloudlet-heading-out,.cloudlet-body-out,.cloudlet-badge-out,.cloudlet-page-out';
+const snapshotContainers = '.cloudlet-exit,.cloudlet-slide-out,.cloudlet-chrome-out,.cloudlet-heading-out,.cloudlet-body-out,.cloudlet-badge-out,.cloudlet-page-out,'
+  + '.cloudlet-guide-out,.cloudlet-guide-title-out,.cloudlet-guide-counter-out,.cloudlet-guide-body-out';
 type Layer = 'exit' | 'slide' | 'chrome' | SwapLayer;
+
+/** The guide's texts that blur-swap when a step changes them, and the motion layer each one uses. */
+const guideSwaps = { title: 'header', counter: 'page', body: 'body' } as const;
+type GuideText = keyof typeof guideSwaps;
+/** Where an empty stack's guide grows from and shrinks into: a dot in the Island's place. */
+const DOT: ShellGeometry = { width: 12, height: 12, radius: 6 };
+
+interface GuidePending {
+  /** The shell the guide grows out of: its silhouette at this instant and an inert picture of its content. */
+  readonly from: { readonly geometry: ShellGeometry; readonly clone: Element; readonly width: number; readonly height: number; readonly depth: number } | null;
+  /** Pictures of the texts a new step changes, where they were on screen (the box may move as it changes size). */
+  readonly swaps: Partial<Record<GuideText, { readonly clone: Element; readonly rect: DOMRect; readonly width: number }>>;
+  /** The texts the new step changes (a swap may have nothing to picture: a counter that appears). */
+  readonly changed: readonly GuideText[];
+}
 
 interface Pending {
   readonly plan: ShellPlan;
@@ -52,6 +74,7 @@ interface Pending {
   readonly height: number;
   /** Visual position of the stack before a commit that moves it to another edge or side, for FLIP. */
   readonly place: DOMRect | null;
+  readonly guide: GuidePending;
 }
 
 /**
@@ -93,6 +116,18 @@ const rulePaths = {
   exitClip: ' .cloudlet-stack > .cloudlet-exit > .cloudlet-shell > .cloudlet-clip',
   exitBg: ' .cloudlet-stack > .cloudlet-exit > .cloudlet-shell > .cloudlet-bg',
   exitBadge: ' .cloudlet-stack > .cloudlet-exit > .cloudlet-shell > .cloudlet-badge',
+  guide: ' .cloudlet-stack > .cloudlet-guide',
+  guideBg: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-bg',
+  guideClip: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-guide-clip',
+  guideOut: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-guide-clip > .cloudlet-guide-out',
+  guideChrome: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-guide-clip > :is(.cloudlet-guide-header,.cloudlet-guide-actions)',
+  guideTitle: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-guide-clip > .cloudlet-guide-header > .cloudlet-guide-title',
+  guideTitleOut: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-guide-clip > .cloudlet-guide-title-out',
+  guideCounter: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-guide-clip > .cloudlet-guide-header > .cloudlet-guide-counter',
+  guideCounterOut: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-guide-clip > .cloudlet-guide-counter-out',
+  guideBody: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-guide-clip > .cloudlet-guide-body',
+  guideBodyOut: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-guide-clip > .cloudlet-guide-body-out',
+  guideBadge: ' .cloudlet-stack > .cloudlet-guide > .cloudlet-badge',
 } as const;
 type Rule = keyof typeof rulePaths;
 
@@ -105,6 +140,13 @@ function token(style: CSSStyleDeclaration | undefined, name: string, fallback: n
   const value = parseFloat(style?.getPropertyValue(name) ?? '');
   return Number.isFinite(value) ? value : fallback;
 }
+/**
+ * A waiting guide's counter pulses (styles.css, `cloudlet-guide-pulse`): its cycle in ms, its lowest
+ * opacity, and how long a full ease back to 1 takes when the wait ends.
+ */
+const PULSE = { cycle: 1200, low: 0.45, settle: 240 } as const;
+/** The pulse's opacity this long after it started: a cosine from 1 down to `low` and back, as the keyframes ease it. */
+const pulseOpacity = (elapsed: number) => 1 - ((1 - PULSE.low) * (1 - Math.cos((2 * Math.PI * elapsed) / PULSE.cycle))) / 2;
 
 // Keep React's pre-mutation lifecycle for focus and snapshots. Attachment state is
 // closure-private, so ordinary lexical minification needs no property mangling.
@@ -122,11 +164,59 @@ function createHostRuntime(owner: Host) {
   const exitRef = createRef<HTMLDivElement>();
   const slideOutRef = createRef<HTMLDivElement>();
   const chromeOutRef = createRef<HTMLDivElement>();
+  /** The guide's box while it is drawn; the resize observer follows it. */
+  let guideElement: HTMLDivElement | null = null;
+  const guideRef = (node: HTMLDivElement | null) => {
+    if (guideElement) observer?.unobserve(guideElement);
+    guideElement = node;
+    if (node) {
+      observer?.observe(node);
+      for (const out of node.querySelectorAll('.cloudlet-guide-clip > [class$="-out"]')) out.setAttribute('inert', '');
+    }
+  };
+  /**
+   * The guide's own sampler, created with the first guide: its silhouette (one rounded rectangle,
+   * like the shell's) grows out of a dot or the stack's pill, morphs to each step and shrinks back.
+   */
+  let guideMotion: ShellMotion | null = null;
+  /** `shown` while a guide holds the Island; `leaving` while the last one shrinks into the stack or a dot. */
+  let guideState: 'none' | 'shown' | 'leaving' = 'none';
+  /** The content drawn last: a leaving guide keeps it until it is gone. */
+  let lastGuide: IslandGuideContent | null = null;
+  /** Layout box of the guide (the target shape), its viewport position without the host's flight, and its zoom. */
+  let guideLayout = { width: 0, height: 0 };
+  let guideBase: { x: number; y: number } | null = null;
+  let guideZoom = 1;
+  /** The silhouette as the guide's sampler drew it last, and the host's flight offset as the shell's sampler did. */
+  let guideShape = { width: 0, height: 0 };
+  let hostOffset = { x: 0, y: 0 };
+  let liveMuted = false;
+  let guideBadgeCount = 1;
+  /** Bumped by every arrival and departure: completions of an earlier one do nothing. */
+  let departure = 0;
+  /** A guide leaving into the pill: first its shape morphs to the shell's (`morph`), then the shell fades in over it (`appear`). */
+  let handoff: 'morph' | 'appear' | null = null;
+  let releaseHandoff: (() => void) | null = null;
+  /** The commit that gives the Island back places the shell at once: the guide's shape does the moving. */
+  let shellAtOnce = false;
+  /** When the counter started pulsing, to ease it back from the phase it is in when the wait ends. */
+  let pulseSince: number | null = null;
+  let shellRadius = 0;
+  /** The shell's sampler has had a shape (it writes nothing before one). */
+  let shellShaped = false;
   const announcer = createAnnouncer(bridge, lease, doc, () => owner.props.options.announcements);
   let previousFocus: HTMLElement | null = null;
   let navigating: NotificationHandle | null = null;
   let focusedBefore: HTMLElement | null = null;
   let restoreAfterCommit = false;
+  /** Where focus was before it entered the guide (Tab, F6, `show(…, { focus: true })`): F6 and `hide()` give it back there. */
+  let guideReturn: HTMLElement | null = null;
+  /** The guide's control that had focus before a commit that keeps the guide (a new step may remove or disable it). */
+  let guideFocusedBefore: HTMLElement | null = null;
+  /** Where the commit that gives the Island back took focus out of the guide; React may put it back on the inert copy. */
+  let guideHandback: Element | null = null;
+  /** The step last read in the polite region: a new title, counter or body is read again. */
+  let guideSpoken: string | null = null;
   let cleanup: (() => void) | null = null;
   let rules: Partial<Record<Rule, CSSStyleDeclaration>> = {};
   let mounted = false;
@@ -142,6 +232,7 @@ function createHostRuntime(owner: Host) {
     overrides = next;
     constants = resolveMotion(next);
     motion?.setConstants(constants);
+    guideMotion?.setConstants(constants);
   };
   let reduced = false;
   /** Re-resolves reduced motion (system, `reducedMotion`, an ancestor's attribute); set while mounted. */
@@ -243,8 +334,38 @@ function createHostRuntime(owner: Host) {
   const syncFocus = (element: Element | null) => {
     const inside = !!element && !!rootRef.current?.contains(element);
     pause('focus', inside);
-    bridge.setFocused(lease, inside ? bridge.getSnapshot().presentation?.handle ?? null : null);
+    // Focus on the guide is on no notification.
+    const onGuide = !!element && !!guideElement?.contains(element);
+    bridge.setFocused(lease, inside && !onGuide ? bridge.getSnapshot().presentation?.handle ?? null : null);
   };
+  /** The guide's first stop: its `primary` button, else its first enabled one, else the landmark itself. */
+  function enterGuide(): boolean {
+    const element = guideElement;
+    if (!element) return false;
+    const buttons = [...element.querySelectorAll<HTMLElement>('.cloudlet-guide-actions > button:not(:disabled)')];
+    const target = buttons.find(button => button.dataset.variant === 'primary') ?? buttons[0] ?? element;
+    return restoreFocus(target) || restoreFocus(element);
+  }
+  /** Notes where focus comes from as it enters the guide; a move inside it keeps the first origin. */
+  function rememberGuideReturn(from: EventTarget | null) {
+    if (view && from instanceof view.HTMLElement && from !== doc.body && !guideElement?.contains(from)) guideReturn = from;
+  }
+  /** Focus leaves the guide for where it came from, else the page's first stop outside the Toaster. */
+  function leaveGuide(): boolean {
+    const target = guideReturn;
+    guideReturn = null;
+    return restoreFocus(target) || restoreExternalFocus();
+  }
+  /** F6 (or Shift+F6) toggles between the page and the guide while one is shown. */
+  function onPageKey(event: KeyboardEvent) {
+    if (event.key !== 'F6' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (guideState !== 'shown' || !owner.props.guide || !guideElement) return;
+    const active = doc.activeElement;
+    event.preventDefault();
+    if (active && guideElement.contains(active)) { leaveGuide(); return; }
+    rememberGuideReturn(active);
+    enterGuide();
+  }
   function measureViewport() {
     if (!mounted || !view) return;
     const width = doc.documentElement.clientWidth || view.innerWidth;
@@ -256,6 +377,52 @@ function createHostRuntime(owner: Host) {
     for (const edge of ['top', 'right', 'bottom', 'left', 'width', 'height'] as const) {
       rules.viewport?.setProperty(`--cloudlet-viewport-${edge}`, `${rect[edge] / zoom}px`);
     }
+    reportGuide();
+  }
+  /** Where the guide comes to rest and where it is drawn, for `useIslandGuide()`; null without one. */
+  function reportGuide() {
+    if (mounted && owner.props.guide && guideState === 'shown') measureGuide('close');
+    else if (!owner.props.guide) owner.props.channel.setFrame(null);
+  }
+  function guideClip() { return guideElement?.querySelector<HTMLElement>(':scope > .cloudlet-guide-clip') ?? null; }
+  /**
+   * The guide's layout box is its target shape; the silhouette springs to it (`start` places it
+   * first: the pill or the dot it grows out of). The resting frame is that box without the host's
+   * flight; the live frame follows the silhouette.
+   */
+  function measureGuide(mode: ShapeMode, start?: ShellGeometry, live = true) {
+    const element = guideElement;
+    const clip = guideClip();
+    if (guideState !== 'shown' || !element || !clip || !view || !guideMotion) return;
+    const rect = element.getBoundingClientRect();
+    const zoom = cssZoom(element);
+    const width = rect.width / zoom;
+    const height = rect.height / zoom;
+    if (!(width > 0 && height > 0)) { owner.props.channel.setFrame(null); return; }
+    const corner = parseFloat(view.getComputedStyle(clip).borderTopLeftRadius);
+    guideLayout = { width, height };
+    guideZoom = zoom;
+    // The box carries the host's running flight (a new `position`): the resting place is without it.
+    guideBase = { x: rect.left - hostOffset.x * zoom, y: rect.top - hostOffset.y * zoom };
+    // Reduced motion: the shape is at its end at once, no frame of it anywhere else.
+    if (start && !reduced) guideMotion.setShape(start, 'instant');
+    // The writer reports the live frame; before a flight starts, the frame it would report was never drawn.
+    liveMuted = !live;
+    guideMotion.setShape({ width, height, radius: Math.min(Number.isFinite(corner) ? corner : 24, width / 2, height / 2) }, mode);
+    liveMuted = false;
+    // Nothing runs: the silhouette is where its target is (reduced motion, an unchanged size).
+    if (!guideMotion.running) guideShape = { width, height };
+    owner.props.channel.setFrame({ x: guideBase.x, y: guideBase.y, width: rect.width, height: rect.height });
+    if (live) reportLive();
+  }
+  /** The silhouette's frame at this instant, in viewport pixels: anchored in the guide's box as the writer draws it. */
+  function reportLive() {
+    if (liveMuted || guideState !== 'shown' || !guideBase || !owner.props.guide) return;
+    const { width, height } = guideShape;
+    const left = (guideLayout.width - width) * anchor();
+    const top = bottomEdge() ? guideLayout.height - height : 0;
+    owner.props.channel.setLive({ x: guideBase.x + (hostOffset.x + left) * guideZoom, y: guideBase.y + (hostOffset.y + top) * guideZoom,
+      width: width * guideZoom, height: height * guideZoom });
   }
   const bottomEdge = () => rootRef.current?.dataset.edge === 'bottom';
   const edgeSign = (): -1 | 1 => bottomEdge() ? 1 : -1;
@@ -268,6 +435,10 @@ function createHostRuntime(owner: Host) {
     const { reduced: still } = frame;
     // A position change: the host flies from where it was to its new edge (no transform at rest).
     if (r.host) r.host.transform = frame.hostX || frame.hostY ? `translate(${px(frame.hostX)}, ${px(frame.hostY)})` : '';
+    if (hostOffset.x !== frame.hostX || hostOffset.y !== frame.hostY) {
+      hostOffset = { x: frame.hostX, y: frame.hostY };
+      reportLive();
+    }
     const width = Math.max(0, frame.width);
     const height = Math.max(0, frame.height);
     const radius = Math.min(Math.max(0, frame.radius), width / 2, height / 2);
@@ -351,6 +522,58 @@ function createHostRuntime(owner: Host) {
     }
     if (progressActive && progressFill?.isConnected) progressFill.setAttribute('stroke-dasharray', `${Math.round(frame.progress * 10000) / 100} 100`);
   }
+  /**
+   * The guide's writer, as `write` is the shell's: one rounded rectangle for the SVG background and
+   * the clip-path, anchored in the guide's layout box as the shell's is in the stack's, so a guide
+   * that grows out of the pill starts exactly on it. Content fades in and out with `chrome`; titles,
+   * counter and text blur-swap.
+   */
+  function writeGuide(frame: ShellFrame) {
+    const r = rules;
+    const { reduced: still } = frame;
+    const width = Math.max(0, frame.width);
+    const height = Math.max(0, frame.height);
+    const radius = Math.min(Math.max(0, frame.radius), width / 2, height / 2);
+    guideShape = { width, height };
+    const along = anchor();
+    const top = bottomEdge() ? guideLayout.height - height : 0;
+    const left = (guideLayout.width - width) * along;
+    if (r.guide) r.guide.opacity = String(clamp01(frame.opacity));
+    const svg = guideElement?.querySelector(':scope > .cloudlet-bg');
+    if (svg) {
+      svg.setAttribute('width', String(width));
+      svg.setAttribute('height', String(height));
+      svg.firstElementChild?.setAttribute('d', createRoundedRectPath(width, height, radius));
+    }
+    if (r.guideBg) {
+      r.guideBg.borderRadius = px(radius);
+      r.guideBg.top = '0px'; r.guideBg.bottom = 'auto';
+      r.guideBg.transform = `translateX(${-along * 100}%) translateY(${px(top)})`;
+    }
+    if (r.guideClip) r.guideClip.clipPath = `path("${createRoundedRectPath(width, height, radius, left, top)}")`;
+    const chrome = clamp01(frame.chrome);
+    const rise = still ? 'none' : `translateY(${px((1 - chrome) * constants.chromeOffset)})`;
+    if (r.guideChrome) { r.guideChrome.opacity = String(chrome); r.guideChrome.transform = rise; }
+    if (r.guideBody) {
+      r.guideBody.opacity = String(chrome * clamp01(frame.bodyIn));
+      r.guideBody.filter = blur((1 - clamp01(frame.bodyIn)) * constants.blur, still);
+      r.guideBody.transform = rise;
+    }
+    for (const [rule, value] of [[r.guideTitle, frame.headerIn], [r.guideTitleOut, frame.headerOut], [r.guideCounter, frame.pageIn],
+      [r.guideCounterOut, frame.pageOut], [r.guideBodyOut, frame.bodyOut]] as const) {
+      if (!rule) continue;
+      rule.opacity = String(clamp01(value));
+      rule.filter = blur((1 - clamp01(value)) * constants.blur, still);
+    }
+    if (r.guideOut) r.guideOut.opacity = String(clamp01(frame.chromeOut));
+    if (r.guideBadge) {
+      const scale = still ? 1 : constants.badge.scale + (1 - constants.badge.scale) * frame.badge;
+      const x = (rtl ? left + 10 : left + width - 10) - guideLayout.width / 2;
+      r.guideBadge.opacity = String(clamp01(frame.badge));
+      r.guideBadge.transform = `translate(calc(${px(x)} - 50%), ${bottomEdge() ? '6px' : '-6px'}) scale(${scale})`;
+    }
+    reportLive();
+  }
 
   /**
    * Layout size of the stack equals the shell's target box and is unaffected by its transforms.
@@ -362,6 +585,8 @@ function createHostRuntime(owner: Host) {
     const clip = clipRef.current;
     const presented = shellView(owner.props.snapshot).presented;
     if (!stack || !clip || !view || !motion || !presented) { measurable = false; return; }
+    // A guide holds the Island: the shell is hidden, and its notification is not read meanwhile.
+    if (owner.props.guide) { measurable = false; syncReadable(presented); return; }
     const rect = stack.getBoundingClientRect();
     const zoom = cssZoom(stack);
     const bounds = { width: rect.width / zoom, height: rect.height / zoom };
@@ -375,7 +600,12 @@ function createHostRuntime(owner: Host) {
     const corner = parseFloat(view.getComputedStyle(clip).borderTopLeftRadius);
     const radius = Math.min(Number.isFinite(corner) ? corner : open ? 24 : bounds.height / 2, bounds.height / 2, bounds.width / 2);
     layout = { width: bounds.width, height: bounds.height, bodyTop: bodyElement()?.offsetTop ?? 0 };
-    motion.setShape({ width: bounds.width, height: bounds.height, radius }, shapeMode);
+    shellRadius = radius;
+    shellShaped = true;
+    // A guide that leaves into the pill morphs to it: the shell meanwhile is where it ends up.
+    const atOnce = shellAtOnce || (guideState === 'leaving' && handoff === 'morph');
+    shellAtOnce = false;
+    motion.setShape({ width: bounds.width, height: bounds.height, radius }, atOnce ? 'instant' : shapeMode);
     shapeMode = 'close';
     syncScrollStop();
   }
@@ -692,6 +922,209 @@ function createHostRuntime(owner: Host) {
     const shell = shellRef.current;
     return !!shell && shellView(owner.props.snapshot).open && shell.contains(target);
   }
+  /** Pre-mutation pictures for the guide: the shell it grows out of, the texts a new step changes. */
+  function takeGuideSnapshots(previous: HostProps): GuidePending {
+    const before = previous.guide?.content ?? null;
+    const after = owner.props.guide?.content ?? null;
+    const empty: GuidePending = { from: null, swaps: {}, changed: [] };
+    if (!after) return empty;
+    if (guideState !== 'shown') {
+      const shell = shellRef.current;
+      const clip = clipRef.current;
+      const shown = shellView(previous.snapshot);
+      // The shell is on screen: the guide grows out of its silhouette as it is at this instant.
+      if (!motion || !shell || !clip || !measurable || previous.guide || !shown.presented || shell.hidden) return empty;
+      return { ...empty, from: { geometry: motion.geometry(), clone: inertClone(clip), width: layout.width, height: layout.height, depth: shown.depth } };
+    }
+    if (!before || before === after) return empty;
+    const clip = guideClip();
+    const changed = (Object.keys(guideSwaps) as GuideText[]).filter(text => before[text] !== after[text]);
+    const swaps: GuidePending['swaps'] = {};
+    for (const text of changed) {
+      const node = clip?.querySelector<HTMLElement>(`.cloudlet-guide-${text}`);
+      if (node && before[text]) swaps[text] = { clone: inertClone(node), rect: node.getBoundingClientRect(), width: node.offsetWidth };
+    }
+    return { from: null, swaps, changed };
+  }
+  function ensureGuideMotion(): ShellMotion | null {
+    if (!guideMotion && mounted && view) {
+      guideMotion = createShellMotion({
+        now: () => view.performance.now(), requestFrame: callback => view.requestAnimationFrame(callback),
+        cancelFrame: id => view.cancelAnimationFrame(id), write: writeGuide, reducedMotion: reduced,
+        timeScale: owner.props.options.motion?.timeScale, constants,
+      });
+    }
+    return guideMotion;
+  }
+  const releaseTails = () => { if (heldTails) { heldTails = 0; owner.forceUpdate(); } };
+  /**
+   * A guide takes the Island: out of the pill (its silhouette and a fading picture of its content),
+   * out of a dot when the stack is empty, or back from where a leaving guide is, at its speed.
+   */
+  function arrive(from: GuidePending['from']) {
+    const shape = ensureGuideMotion();
+    if (!shape || !motion) return;
+    const returning = guideState === 'leaving';
+    departure++;
+    handoff = null;
+    releaseHandoff?.(); releaseHandoff = null;
+    shellRef.current?.removeAttribute('inert');
+    if (rules.guide) rules.guide.width = '';
+    guideState = 'shown';
+    const out = guideClip()?.querySelector(':scope > .cloudlet-guide-out');
+    if (!returning) {
+      out?.replaceChildren();
+      if (from) {
+        shape.show();
+        if (out) {
+          out.replaceChildren(from.clone);
+          // The picture keeps the shell's layout box; its silhouette lands where the guide's starts.
+          if (rules.guideOut) rules.guideOut.width = px(from.width);
+        }
+        // Tails retract under the growing guide.
+        heldTails = Math.max(heldTails, Math.min(2, from.depth));
+        motion.open(releaseTails);
+      } else shape.hide();
+    }
+    // The shell's sampler writes the host's flight; it starts writing once it has a shape.
+    if (!shellShaped) { shellShaped = true; motion.setShape({ width: 0, height: 0, radius: 0 }, 'instant'); }
+    shape.fade(1);
+    shape.content(true, () => out?.replaceChildren());
+    measureGuide('open', returning ? undefined : from?.geometry ?? DOT);
+    if (from && rules.guideOut) {
+      rules.guideOut.left = px((guideLayout.width - from.width) * anchor());
+      rules.guideOut.top = px(bottomEdge() ? guideLayout.height - from.height : 0);
+    }
+  }
+  /**
+   * The guide gives the Island back: its shape morphs into the shell's (the pill, or the Island the
+   * attention queue opens) and the shell fades in over it, or, with nothing in the stack, it shrinks
+   * into a dot and fades. Runs again on every commit while it leaves, so a notification that arrives
+   * meanwhile turns a shrink into a handoff.
+   */
+  function depart() {
+    const shape = guideMotion;
+    if (!shape || !motion) { finishDeparture(); return; }
+    if (guideState !== 'leaving') {
+      guideState = 'leaving';
+      departure++;
+      handoff = 'morph';
+      releaseHandoff = reveal('handoff');
+      // Out of the flow (styles.css, `data-leaving`): the box keeps its width while the shell lays out under it.
+      if (rules.guide) rules.guide.width = px(guideLayout.width);
+      shape.content(false);
+      shape.setBadge(false);
+    }
+    const id = departure;
+    const presented = shellView(owner.props.snapshot).presented;
+    if (presented && measurable) {
+      if (handoff === 'morph') {
+        motion.hide();
+        // Invisible until it takes over: no press reaches it.
+        shellRef.current?.setAttribute('inert', '');
+      }
+      shape.fade(1);
+      shape.setShape({ width: layout.width, height: layout.height, radius: shellRadius }, 'close', () => {
+        if (id !== departure || handoff !== 'morph') return;
+        handoff = 'appear';
+        shellRef.current?.removeAttribute('inert');
+        motion?.fade(1, () => { if (id === departure) finishDeparture(); });
+      });
+    } else {
+      handoff = 'morph';
+      shape.setShape(DOT, 'close');
+      shape.fade(0, () => { if (id === departure) finishDeparture(); });
+    }
+  }
+  function finishDeparture() {
+    if (guideState !== 'leaving' && lastGuide === null) return;
+    guideState = 'none';
+    handoff = null;
+    departure++;
+    lastGuide = null;
+    pulseSince = null;
+    shellRef.current?.removeAttribute('inert');
+    if (rules.guide) rules.guide.width = '';
+    releaseHandoff?.(); releaseHandoff = null;
+    const current = shellView(owner.props.snapshot);
+    if (current.presented && motion) {
+      motion.show();
+      if (!current.open) {
+        // The tails come back out from under the pill.
+        motion.setTails(current.depth, 'arrival', 0, releaseTails);
+        motion.setBadge(current.badge);
+      }
+    }
+    if (mounted) owner.forceUpdate();
+  }
+  /** After a commit: arrival, a new step (blur swaps, the shape to the new size), departure, the badge and the pulse. */
+  function syncGuide(previous: HostProps | null, pending: GuidePending | null) {
+    const guide = owner.props.guide;
+    if (guide) {
+      if (guideState !== 'shown') arrive(pending?.from ?? null);
+      else if (pending?.changed.length && guideMotion) {
+        const clip = guideClip();
+        const box = clip?.getBoundingClientRect();
+        const zoom = cssZoom(clip);
+        for (const text of pending.changed) {
+          const layer = guideSwaps[text];
+          const picture = pending.swaps[text];
+          const container = clip?.querySelector(`:scope > .cloudlet-guide-${text}-out`);
+          const rule = rules[text === 'title' ? 'guideTitleOut' : text === 'counter' ? 'guideCounterOut' : 'guideBodyOut'];
+          if (picture && container) {
+            container.replaceChildren(picture.clone);
+            // Where the text was on screen, in the new box: a centred box that grows moves its start.
+            if (rule && box) { rule.top = px((picture.rect.top - box.top) / zoom); rule.left = px((picture.rect.left - box.left) / zoom); rule.width = px(picture.width); }
+          }
+          guideMotion.swap(layer, () => container?.replaceChildren(), !picture);
+        }
+      }
+      if (guideState === 'shown') guideMotion?.setBadge(shellView(owner.props.snapshot).count > 0);
+    } else if (previous?.guide || guideState === 'leaving') depart();
+    // Drawn by a render that never showed (or a host without motion): nothing to shrink.
+    else if (lastGuide) finishDeparture();
+    syncPulse();
+    guideElement?.toggleAttribute('inert', guideState === 'leaving');
+    syncGuideFocus();
+    speakGuide();
+  }
+  /** The app's focus request (`show(…, { focus: true })`), and focus a new step removed or disabled. */
+  function syncGuideFocus() {
+    const before = guideFocusedBefore;
+    guideFocusedBefore = null;
+    if (guideState !== 'shown' || !owner.props.guide) return;
+    if (owner.props.channel.takeFocus()) {
+      rememberGuideReturn(doc.activeElement);
+      enterGuide();
+      return;
+    }
+    const active = doc.activeElement;
+    if (before && (!active || active === doc.body || active === rootRef.current || (active === before && before.matches(':disabled')))) enterGuide();
+  }
+  /** A step that arrives or changes its title, counter or body is read in the polite region. */
+  function speakGuide() {
+    const content = guideState === 'shown' ? owner.props.guide?.content : null;
+    if (!content) { guideSpoken = null; return; }
+    const text = [content.title, content.counter, content.body].filter(value => !!value?.trim()).join('. ');
+    if (text === guideSpoken) return;
+    guideSpoken = text;
+    if (text) announcer.say(text);
+  }
+  /** A wait that ends eases the counter back from the phase its pulse is in, instead of snapping to full. */
+  function syncPulse() {
+    const value = guideElement?.querySelector<HTMLElement>('.cloudlet-guide-header > .cloudlet-guide-counter > .cloudlet-guide-counter-value');
+    const waiting = guideState === 'shown' && owner.props.guide?.content.pending === true;
+    if (waiting) {
+      if (pulseSince === null && value && view?.getComputedStyle(value).animationName === 'cloudlet-guide-pulse') pulseSince = view.performance.now();
+      return;
+    }
+    const since = pulseSince;
+    pulseSince = null;
+    if (since === null || !value || !view || typeof value.animate !== 'function') return;
+    const opacity = pulseOpacity(view.performance.now() - since);
+    if (opacity > 0.98) return;
+    value.animate({ opacity: [opacity, 1] }, { duration: (PULSE.settle * (1 - opacity)) / (1 - PULSE.low), easing: 'ease-out' });
+  }
   function componentDidMount() {
     const root = rootRef.current;
     const shell = shellRef.current;
@@ -728,6 +1161,7 @@ function createHostRuntime(owner: Host) {
       root.dataset.reducedMotion = String(reduced);
       if (reduced) swipe?.cancel();
       motion?.setReducedMotion(reduced);
+      guideMotion?.setReducedMotion(reduced);
     };
     syncReduced = preference;
     // Only the ancestor chain, only this attribute: the host's own attribute is not observed.
@@ -761,6 +1195,7 @@ function createHostRuntime(owner: Host) {
       [doc, 'visibilitychange', visibility],
       [doc, 'pointerdown', outside, true],
       [doc, 'pointerover', hoverOutside, true],
+      [doc, 'keydown', onPageKey as EventListener],
       [view, 'focus', () => pause('window-blur', false)],
       [view, 'blur', () => pause('window-blur', true)],
       [view, 'resize', relayout],
@@ -776,8 +1211,9 @@ function createHostRuntime(owner: Host) {
       syncReduced = null;
     };
     // Measure HTML only: the clip's layout box never depends on animated values.
-    observer = view.ResizeObserver ? new view.ResizeObserver(() => { measure(); acknowledgePresentation(); }) : null;
+    observer = view.ResizeObserver ? new view.ResizeObserver(() => { measure(); acknowledgePresentation(); reportGuide(); }) : null;
     if (clipRef.current) observer?.observe(clipRef.current);
+    if (guideElement) observer?.observe(guideElement);
     observer?.observe(root);
     visibility();
     pause('window-blur', !doc.hasFocus());
@@ -785,15 +1221,30 @@ function createHostRuntime(owner: Host) {
     measureViewport();
     reportFormatterErrors();
     animate(emptyView, shellView(owner.props.snapshot), null);
+    syncGuide(null, null);
     acknowledgePresentation();
     commitFocusRequest();
+    reportGuide();
   }
   function getSnapshotBeforeUpdate(previous: HostProps): Pending | null {
     const before = shellView(previous.snapshot);
     const after = shellView(owner.props.snapshot);
     const plan = planShell(before, after);
     const pending = { plan, clones: takeSnapshots(plan), heading: plan.morph !== 'none' && measurable ? heading()?.getBoundingClientRect() ?? null : null,
-      height: layout.height, place: moves() ? stackRef.current?.getBoundingClientRect() ?? null : null };
+      height: layout.height, place: moves() ? (guideState !== 'none' ? guideElement : stackRef.current)?.getBoundingClientRect() ?? null : null,
+      guide: takeGuideSnapshots(previous) };
+    // The guide gives the Island back: the shell is placed at once and the guide's shape morphs into it.
+    if (previous.guide && !owner.props.guide) shellAtOnce = true;
+    const focused = doc.activeElement;
+    const inGuide = !!focused && !!guideElement?.contains(focused);
+    guideFocusedBefore = inGuide && owner.props.guide && view && focused instanceof view.HTMLElement ? focused : null;
+    if (inGuide && previous.guide && !owner.props.guide) {
+      // Focus in a guide that leaves goes back to where it came from, not to the Toaster's anchor.
+      focusedBefore = null;
+      leaveGuide();
+      guideHandback = doc.activeElement;
+      return pending;
+    }
     const navigation = navigating;
     navigating = null;
     focusedBefore = null;
@@ -816,6 +1267,12 @@ function createHostRuntime(owner: Host) {
   function componentDidUpdate(previous: HostProps, _state: unknown, pending: Pending | null) {
     const before = focusedBefore;
     focusedBefore = null;
+    if (guideHandback) {
+      const target = guideHandback;
+      guideHandback = null;
+      // React may restore pre-commit focus onto the leaving, inert copy: leave it again.
+      if (doc.activeElement !== target && !(view && target instanceof view.HTMLElement && restoreFocus(target))) restoreExternalFocus();
+    }
     if (restoreAfterCommit) {
       restoreAfterCommit = false;
       // React may restore pre-commit focus; leave the empty region again.
@@ -828,26 +1285,33 @@ function createHostRuntime(owner: Host) {
     // The button left (collapse, the stack shrank, the prop): the next one starts unarmed.
     clearing.retain(() => clearable(owner.props));
     motion?.setTimeScale(owner.props.options.motion?.timeScale);
+    guideMotion?.setTimeScale(owner.props.options.motion?.timeScale);
     syncConstants();
     syncReduced?.();
     // After the motion settings: a render that moves the stack and changes its `move` spring or reduced motion flies on the new ones.
-    if (pending?.place) move(pending.place);
+    if (pending?.place) {
+      // The guide's resting place first (the host is not yet flying): the flight's frames start from where it was.
+      if (owner.props.guide && guideState === 'shown') measureGuide('close', undefined, false);
+      move(pending.place);
+    }
     // A swipe never continues on another record or state (arrival, programmatic dismiss, Escape).
     const next = shellView(owner.props.snapshot);
     if (gestureTarget && (gestureTarget.handle !== next.presented?.handle || gestureTarget.open !== next.open)) swipe?.cancel();
     if (peek && (!next.open || !next.stack.includes(peek.handle))) { swipe?.cancel(); setPeek(null); }
     if (previous.snapshot !== owner.props.snapshot) animate(shellView(previous.snapshot), next, pending);
     else measure();
+    syncGuide(previous, pending?.guide ?? null);
     reportFormatterErrors();
     acknowledgePresentation();
     commitFocusRequest();
     // Focus moved by this lifecycle during commit emits no React focus events: reconcile the pause.
     syncFocus(doc.activeElement);
+    reportGuide();
   }
   /** True before a commit that puts the visible stack on another edge or side (`position`, or `auto` crossing its breakpoint). */
   function moves(): boolean {
     const root = rootRef.current;
-    if (!root || !measurable || !shellView(owner.props.snapshot).presented) return false;
+    if (!root || (guideState === 'none' && (!measurable || !shellView(owner.props.snapshot).presented))) return false;
     const { bottom, align } = placement(owner.props.options);
     return root.dataset.edge !== (bottom ? 'bottom' : 'top') || root.dataset.align !== align;
   }
@@ -857,7 +1321,7 @@ function createHostRuntime(owner: Host) {
    * Both rectangles include the running translate; under reduced motion the stack is there at once.
    */
   function move(from: DOMRect) {
-    const to = stackRef.current?.getBoundingClientRect();
+    const to = (guideState !== 'none' ? guideElement : stackRef.current)?.getBoundingClientRect();
     if (!to || !motion) return;
     // A finger never keeps dragging a stack that flies away.
     swipe?.cancel();
@@ -865,6 +1329,7 @@ function createHostRuntime(owner: Host) {
     motion.move((from.left - to.left) / zoom, (from.top - to.top) / zoom);
   }
   function componentWillUnmount() {
+    owner.props.channel.setFrame(null);
     swipe?.dispose(); swipe = null;
     peek = null; fling = null;
     clearing.dispose();
@@ -873,6 +1338,8 @@ function createHostRuntime(owner: Host) {
     cleanup?.(); cleanup = null;
     observer?.disconnect(); observer = null;
     motion?.dispose(); motion = null;
+    guideMotion?.dispose(); guideMotion = null;
+    guideState = 'none'; lastGuide = null; departure++;
     revealing.clear();
     const sheet = styleRef.current?.sheet;
     if (sheet) while (sheet.cssRules.length) sheet.deleteRule(0);
@@ -921,8 +1388,39 @@ function createHostRuntime(owner: Host) {
     event.preventDefault();
     bridge.navigate(lease, handle);
   }
+  /** An app callback of the guide; a throw is reported, never thrown into React's event handling. */
+  function callGuide(source: 'onAction' | 'onDismiss', callback: () => void) {
+    try { callback(); } catch (error) {
+      bridge.reportDiagnostic(lease, { code: 'callback-error', source: `useIslandGuide.${source}`, message: `useIslandGuide ${source} failed`, error });
+    }
+  }
+  /** Escape asks to leave the guide; the arrows press its `back` and `next` buttons, mirrored in RTL. */
+  function onGuideKey(event: ReactKeyboardEvent, rtl: boolean) {
+    if (event.defaultPrevented || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+    const content = owner.props.guide?.content;
+    if (!content) return;
+    if (event.key === 'Escape') {
+      const onDismiss = content.onDismiss;
+      if (!onDismiss) return;
+      event.preventDefault();
+      callGuide('onDismiss', onDismiss);
+      return;
+    }
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    const role = (event.key === 'ArrowRight') !== rtl ? 'next' : 'back';
+    const action = content.actions.find(item => item.role === role);
+    if (!action) return;
+    event.preventDefault();
+    const onAction = content.onAction;
+    if (action.disabled !== true && onAction) callGuide('onAction', () => onAction(action.id));
+  }
   function render() {
     const { snapshot, options } = owner.props;
+    const live = owner.props.guide?.content ?? null;
+    if (live) lastGuide = live;
+    // A guide that left stays drawn, inert, until its shape is gone into the stack or a dot.
+    const guide = live ?? lastGuide;
+    const leaving = !live && !!guide;
     const labels = { ...defaultLabels, ...options.labels };
     const instance = snapshot.controller ?? 'cloudlet';
     const dir = options.dir ?? (doc.documentElement.dir === 'rtl' ? 'rtl' : 'ltr');
@@ -934,7 +1432,10 @@ function createHostRuntime(owner: Host) {
     if (current.badge) badgeCount = current.count;
     const preview = open && peek ? snapshot.notifications.find(item => item.handle === peek!.handle) : undefined;
     const { position, bottom, align } = placement(options);
-    const tails = Math.min(2, Math.max(current.depth, heldTails));
+    // Under a guide the stack has no tails (the guide stands in its place); those that were there retract.
+    const tails = guide ? Math.min(2, heldTails) : Math.min(2, Math.max(current.depth, heldTails));
+    if (current.count > 0) guideBadgeCount = current.count;
+    const compact = !!guide && !guide.body && guide.actions.length === 0;
     const slot = presented ? slotRenderer(bridge, lease, presented.handle, rejectSlotFocus) : null;
     const page = format(labels.page, defaultLabels.page, index + 1, total);
     const confirm = format(labels.clearAllConfirm, defaultLabels.clearAllConfirm, total);
@@ -946,7 +1447,7 @@ function createHostRuntime(owner: Host) {
         data-cloudlet-focus-anchor="" data-cloudlet-instance={instance} data-theme={theme}
         data-resolved-theme={theme === 'system' ? view?.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light' : theme}
         data-position={position} data-edge={bottom ? 'bottom' : 'top'} data-align={align} data-state={open ? 'island' : 'stack'}
-        data-island-reason={snapshot.island.reason ?? undefined} data-overflow={snapshot.overflow.pending} dir={dir}
+        data-island-reason={snapshot.island.reason ?? undefined} data-overflow={snapshot.overflow.pending} data-guide={live ? '' : undefined} dir={dir}
         onPointerDownCapture={event => { activation = (event.target as Element).closest('button'); }}
         onPointerCancelCapture={() => { activation = null; }}
         onKeyDownCapture={event => {
@@ -968,6 +1469,7 @@ function createHostRuntime(owner: Host) {
         }}
         onFocus={event => {
           rememberExternal(event.relatedTarget);
+          if (guideElement?.contains(event.target as Node)) rememberGuideReturn(event.relatedTarget);
           // A rich slot capture handler can already have redirected this focus.
           syncFocus(doc.activeElement);
         }}
@@ -977,7 +1479,7 @@ function createHostRuntime(owner: Host) {
         <style ref={styleRef} nonce={options.nonce} data-cloudlet-motion="" />
         <div ref={stackRef} className={part('stack', 'cloudlet-stack')} data-empty={!presented}>
           {[1, 2].filter(tail => tail <= tails).map(tail => <div key={tail} className={part('tail', 'cloudlet-tail')} data-cloudlet-tail={tail} aria-hidden="true" />)}
-          <div ref={shellRef} id={islandId} className={part('island', 'cloudlet-shell')} hidden={!presented} data-state={open ? 'island' : 'stack'}
+          <div ref={shellRef} id={islandId} className={part('island', 'cloudlet-shell')} hidden={!presented || !!live} data-state={open ? 'island' : 'stack'}
             data-kind={presented?.kind}
             {...(open ? { role: 'region', 'aria-roledescription': labels.carousel, 'aria-label': labels.island, 'aria-describedby': `${islandId}-hint` } : {})}
             onKeyDown={open ? event => onIslandKey(event, snapshot.stack, index, dir === 'rtl') : undefined}>
@@ -1025,6 +1527,35 @@ function createHostRuntime(owner: Host) {
                 ...(presented.draft ? [labels.draft] : [])].join(', ')} />}
             <span className={part('badge', 'cloudlet-badge')} aria-hidden="true"><span className="cloudlet-badge-value">{badgeCount}</span><span className="cloudlet-badge-out" /></span>
           </div>
+          {/* A landmark named by the guide (its title without a label); F6 and focus requests land on it when it has no button. */}
+          {guide && <div ref={guideRef} className={part('guide', 'cloudlet-guide')} role="region" tabIndex={-1}
+            {...(guide.label ? { 'aria-label': guide.label } : { 'aria-labelledby': `${islandId}-guide-title` })}
+            aria-busy={guide.pending ? 'true' : undefined}
+            data-pending={guide.pending ? 'true' : undefined} data-compact={compact ? '' : undefined} data-leaving={leaving ? '' : undefined}
+            onKeyDown={leaving ? undefined : event => onGuideKey(event, dir === 'rtl')}>
+            <svg className="cloudlet-bg" aria-hidden="true" focusable="false"><path /></svg>
+            <div className="cloudlet-guide-clip">
+              {/* The pill the guide grew out of, fading; then each text's outgoing copy while a new step blur-swaps it. */}
+              <div className="cloudlet-guide-out" aria-hidden="true" />
+              <div className={part('guide-header', 'cloudlet-guide-header')}>
+                <span className="cloudlet-guide-dot" aria-hidden="true" />
+                <p id={`${islandId}-guide-title`} className={part('guide-title', 'cloudlet-guide-title')}>{guide.title}</p>
+                {guide.counter ? <span className={part('guide-counter', 'cloudlet-guide-counter')}><span className="cloudlet-guide-counter-value">{guide.counter}</span></span> : null}
+              </div>
+              {guide.body ? <p className={part('guide-body', 'cloudlet-guide-body')}>{guide.body}</p> : null}
+              {guide.actions.length > 0 && <div className={part('guide-actions', 'cloudlet-guide-actions')}>{guide.actions.map(action =>
+                <button key={action.id} type="button" className={part('guide-action', 'cloudlet-guide-action')} data-variant={action.variant ?? 'default'}
+                  data-cloudlet-control="guide-action" disabled={action.disabled === true}
+                  onClick={() => { const onAction = owner.props.guide?.content.onAction; if (onAction) callGuide('onAction', () => onAction(action.id)); }}>
+                  {action.label}
+                </button>)}</div>}
+              <div className="cloudlet-guide-title-out" aria-hidden="true" />
+              <div className="cloudlet-guide-counter-out" aria-hidden="true" />
+              <div className="cloudlet-guide-body-out" aria-hidden="true" />
+            </div>
+            {/* The notifications that wait in the stack (missed ones included). */}
+            <span className={part('badge', 'cloudlet-badge cloudlet-guide-badge')} aria-hidden="true">{guideBadgeCount}</span>
+          </div>}
           <div ref={exitRef} className="cloudlet-exit" aria-hidden="true" />
         </div>
       </div>
@@ -1036,7 +1567,7 @@ function createHostRuntime(owner: Host) {
 /** Changes that can remove or hide a focused control. */
 function structure(snapshot: RendererSnapshot<ReactNode>): string {
   const presented = snapshot.notifications.find(item => item.location === 'current');
-  return [snapshot.island.open, snapshot.overflow.pending, snapshot.stack.map(handle => handle.generation).join(','),
+  return [snapshot.island.open, snapshot.guest !== null, snapshot.overflow.pending, snapshot.stack.map(handle => handle.generation).join(','),
     presented?.handle.generation, presented?.content.action?.kind, presented?.action.status, presented?.operation?.status,
     presented?.operation?.canRetry, presented?.operation?.canCancel].join('|');
 }

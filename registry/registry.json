@@ -9,7 +9,7 @@
       "title": "Cloudlet Toaster",
       "description": "Client Provider/Toaster adapter with shadcn theme tokens. The application explicitly owns its @cloudlet/toast controller.",
       "dependencies": [
-        "@cloudlet/toast@1.6.0"
+        "@cloudlet/toast@1.7.0"
       ],
       "files": [
         {
@@ -91,6 +91,10 @@
           "type": "registry:ui"
         },
         {
+          "path": "apps/site/src/components/ui/onboarding/engine.ts",
+          "type": "registry:ui"
+        },
+        {
           "path": "apps/site/src/components/ui/onboarding/onboarding.css",
           "type": "registry:ui"
         },
@@ -130,12 +134,43 @@
       "docs": "Import Onboarding from components/ui/onboarding/onboarding; it imports its own onboarding.css. steps take an id, a target (a CSS selector, a ref or a function returning the element), a title and an optional body; open/onOpenChange and step/onStepChange control it, onFinish hears completed or skipped, storageKey remembers a finished defaultOpen tour in localStorage. The pill is dark in both themes and reads its colors from --onboarding-* variables; the shadcn token --ring colors the ring when overlay=\"none\". The tour renders in a portal in body (the top layer where popover is supported), so .dark and data-reduced-motion count on body or html. OnboardingChecklist from components/ui/onboarding/checklist imports its own checklist.css and takes the same steps (a step's task is its line in the list): pressing a task shows it with a ring on its target, and a press on the target (or the step's advanceOn) marks it done; done/onDoneChange let the app mark tasks, and storageKey keeps its own record, not the tour's. onboarding-agent.ts (useOnboardingAgent) and checklist-agent.ts (useOnboardingChecklistAgent) connect the tour and the checklist to the Cloudlet agent bridge and cost nothing until you import them."
     },
     {
+      "name": "onboarding-island",
+      "type": "registry:ui",
+      "title": "Cloudlet Onboarding in the Island",
+      "description": "The product tour in the Toaster's Island: each step's title, text, count and Back, Next, Done and Skip live in the Island, a ring on interruptible springs marks the target and a thin thread runs from the Island to it, while the page stays bright and pressable. Notifications wait until the tour is over. Installs the onboarding item with it.",
+      "dependencies": [
+        "@cloudlet/toast@1.7.0"
+      ],
+      "registryDependencies": [
+        "@cloudlet/onboarding"
+      ],
+      "files": [
+        {
+          "path": "apps/site/src/components/ui/onboarding-island/onboarding-island.tsx",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding-island/onboarding-island.css",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding-island/thread.ts",
+          "type": "registry:ui"
+        },
+        {
+          "path": "apps/site/src/components/ui/onboarding-island/onboarding-island-agent.ts",
+          "type": "registry:ui"
+        }
+      ],
+      "docs": "Import OnboardingIsland from components/ui/onboarding-island/onboarding-island; it imports its own onboarding-island.css and the engine of the onboarding item. It takes Onboarding's steps, open/onOpenChange, step/onStepChange, onFinish and storageKey (no overlay) and draws them in the Island of a mounted Toaster: the controller of the nearest CloudletProvider, or the controller prop. Without a Toaster the tour waits and shows nothing. labels.tour names the Island for screen readers while the tour holds it; notifications shown during the tour wait and appear after it. The ring and the thread read --onboarding-island-* variables and the Toaster's accent. onboarding-island-agent.ts (useOnboardingIslandAgent) connects the tour to the Cloudlet agent bridge and costs nothing until you import it. See https://cloudlet.dev/docs/components/onboarding#island."
+    },
+    {
       "name": "notification-center",
       "type": "registry:ui",
       "title": "Cloudlet Notification Center",
       "description": "A panel at the edge of the screen for your app's own notifications, from any source (a REST API, a WebSocket, local state), in groups that expand from stacks, and a bell button with a badge of the count you give it. The center never changes your list: dismiss, clear, actions and reading are callbacks.",
       "dependencies": [
-        "@cloudlet/toast@1.6.0"
+        "@cloudlet/toast@1.7.0"
       ],
       "files": [
         {

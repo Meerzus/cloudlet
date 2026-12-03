@@ -1,6 +1,6 @@
 {
   "name": "@cloudlet/toast",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Cloudlet notifications and async operations with an SSR-safe React renderer",
   "license": "MIT",
   "homepage": "https://cloudlet.dev/toaster",
@@ -14,6 +14,7 @@
     ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js", "default": "./dist/index.js" },
     "./agent": { "types": "./dist/agent.d.ts", "import": "./dist/agent.js", "default": "./dist/agent.js" },
     "./center": { "types": "./dist/center.d.ts", "import": "./dist/center.js", "default": "./dist/center.js" },
+    "./guide": { "types": "./dist/guide.d.ts", "import": "./dist/guide.js", "default": "./dist/guide.js" },
     "./styles.css": "./dist/styles.css"
   },
   "files": ["dist", "src/**/*.ts", "src/**/*.tsx", "LICENSE", "THIRD_PARTY_NOTICES.md", "README.md", "CHANGELOG.md"],

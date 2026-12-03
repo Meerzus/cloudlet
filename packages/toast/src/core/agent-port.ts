@@ -1,6 +1,6 @@
 import type { ChangeSource } from '../contracts/events.js';
 import type { NotificationHandle } from '../contracts/identity.js';
-import type { FormErrors, RendererSnapshot } from '../contracts/internal.js';
+import type { FormErrors, RendererGuest, RendererSnapshot } from '../contracts/internal.js';
 import type { CancellationSignal, CancelResult } from '../contracts/operations.js';
 import type { ControllerSnapshot } from '../contracts/snapshots.js';
 import { fillFormValue, invokeAction } from './actions.js';
@@ -29,6 +29,11 @@ export interface ToasterReading<Slot> {
   readonly mounted: boolean;
   /** A person is on the Toaster: hover, focus, a gesture, or a draft in the open Island. */
   readonly busy: boolean;
+  /**
+   * App content, such as a tour, that holds the Island in place of notifications; null when they
+   * have it. While it is there the Island does not open on a notification.
+   */
+  readonly guest: RendererGuest | null;
   /** One entry per record with a form action. */
   readonly forms: ReadonlyMap<NotificationHandle, FormReading>;
 }
@@ -80,15 +85,15 @@ export interface ToasterPort<Slot> {
   readonly subscribe: (listener: (commit: PortCommit<Slot>) => void) => () => void;
   /** Hands an error of the reader's own listeners to the controller's diagnostics, one each. */
   readonly report: (error: unknown) => void;
-  /** Opens the Island on the top notification, unless a person is busy with the Toaster. */
-  readonly open: () => Changed | Rejection<'disposed' | 'no-host' | 'empty' | 'busy'>;
+  /** Opens the Island on the top notification, unless a guest holds it or a person is busy with the Toaster. */
+  readonly open: () => Changed | Rejection<'disposed' | 'no-host' | 'empty' | 'guest' | 'busy'>;
   /** Collapses the Island, unless it holds a draft. */
   readonly close: () => Changed | Rejection<'disposed' | 'busy'>;
-  /** Opens the Island on the notification or moves the open one to it, unless a person is busy. */
-  readonly show: (handle: NotificationHandle) => Changed | Rejection<HandleReason | 'no-host' | 'busy'>;
+  /** Opens the Island on the notification or moves the open one to it, unless a guest holds it or a person is busy. */
+  readonly show: (handle: NotificationHandle) => Changed | Rejection<HandleReason | 'no-host' | 'guest' | 'busy'>;
   /**
    * Brings the notification in front of the person for a step only they may take: opens the Island
-   * on it now, or once they stop interacting (`waiting`). Never moves focus.
+   * on it now, or once they stop interacting and no guest holds it (`waiting`). Never moves focus.
    */
   readonly summon: (handle: NotificationHandle) => { readonly status: 'shown' | 'waiting' | 'unchanged' } | Rejection<HandleReason | 'no-host'>;
   readonly dismiss: (handle: NotificationHandle) => Changed | Rejection<HandleReason>;
@@ -128,7 +133,7 @@ export function createToasterPort<Slot>(controller: object): ToasterPort<Slot> {
       const filled = new Set(Object.keys(form.values).filter((name) => form.values[name]!.trim() !== ''));
       forms.set(form.handle, freeze({ filled, authors: new Map(Object.entries(form.authors)), errors: form.errors }));
     }
-    reading = freeze({ controller: next, mounted, busy: k.interacting(), forms });
+    reading = freeze({ controller: next, mounted, busy: k.interacting(), guest: next.guest, forms });
     return reading;
   };
 
@@ -153,6 +158,7 @@ export function createToasterPort<Slot>(controller: object): ToasterPort<Slot> {
       const record = k.newest();
       if (!record) return reject('empty');
       if (k.island) return UNCHANGED;
+      if (k.guest) return reject('guest');
       if (k.interacting()) return reject('busy');
       return k.mutate(() => { k.island = { reason: 'attention', current: record, source: 'agent' }; });
     },
@@ -166,6 +172,7 @@ export function createToasterPort<Slot>(controller: object): ToasterPort<Slot> {
     show: withRecord((record) => {
       if (k.lease === null) return reject('no-host');
       if (k.island?.current === record) return UNCHANGED;
+      if (k.guest) return reject('guest');
       if (k.interacting()) return reject('busy');
       // Showing is navigation, as in the renderer: reaching the pending auto-open's record fulfils
       // it, and any other pending auto-open restarts its delay.

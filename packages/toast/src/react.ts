@@ -170,7 +170,9 @@ export interface ToasterMotion {
 
 /** Styling hooks of the renderer; see `ToasterProps.classNames`. */
 export type CloudletPart = 'host' | 'stack' | 'pill' | 'tail' | 'badge' | 'island' | 'header' | 'icon' | 'title'
-  | 'close' | 'body' | 'description' | 'actions' | 'action' | 'indicator' | 'clear' | 'overflow' | 'form' | 'field' | 'field-error';
+  | 'close' | 'body' | 'description' | 'actions' | 'action' | 'indicator' | 'clear' | 'overflow' | 'form' | 'field' | 'field-error'
+  /** The Island guide (`@cloudlet/toast/guide`): its box, title row, title, counter, text, button row and buttons. */
+  | 'guide' | 'guide-header' | 'guide-title' | 'guide-counter' | 'guide-body' | 'guide-actions' | 'guide-action';
 
 export interface ToasterProps {
   /** Physical: `-left` and `-right` stay on that side in RTL too. Default `auto`. */

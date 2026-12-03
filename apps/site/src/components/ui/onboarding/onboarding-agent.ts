@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { describeTarget, resolveTarget, targetShown, type ResolveOptions } from './geometry';
-import { useOnboardingReminder, type OnboardingFinish, type OnboardingProps, type OnboardingStep, type OnboardingWait } from './onboarding';
+import { useOnboardingReminder, type OnboardingFinish, type OnboardingStep, type OnboardingTourProps, type OnboardingWait } from './engine';
 import { isFinished, localStore, markFinished, nextShowAt, readRecord, remindEndsAt, resolveRemind, watchRecord, writeRecord } from './storage';
 
 // The Onboarding tour's side of the agent bridge (@cloudlet/agent). The tour never imports this
@@ -457,6 +457,12 @@ const texts = freeze({
   notClosed: (label: string, at: string) => `The app did not close ${quote(label)}: it still shows step ${quote(at)}.`,
 });
 
+/**
+ * The props the hook reads and hands back: the tour's own, and how it leaves. Both presentations fit,
+ * `Onboarding` and `OnboardingIsland`, so the hook imports neither and pulls in no presentation.
+ */
+type OnboardingAgentProps = OnboardingTourProps & { readonly exit?: 'collapse' | 'complete' | undefined };
+
 const DEFAULT_NAME = 'onboarding';
 const DEFAULT_LABEL = 'Tour';
 
@@ -553,7 +559,7 @@ interface Committed {
  *
  * @experimental The protocol may change before the bridge reaches 1.0.
  */
-export function useOnboardingAgent<Props extends OnboardingProps>(
+export function useOnboardingAgent<Props extends OnboardingAgentProps>(
   agent: AgentConnectorShape | null | undefined,
   props: Props,
   options: OnboardingAgentOptions = {},

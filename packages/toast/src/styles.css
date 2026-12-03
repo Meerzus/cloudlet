@@ -6,6 +6,9 @@
   --cloudlet-pill-max-width: 22rem;
   --cloudlet-island-radius: 24px;
   --cloudlet-island-max-width: 26rem;
+  /* The Island guide (`@cloudlet/toast/guide`): its widest box and the colour of its dot. */
+  --cloudlet-guide-max-width: 20rem;
+  --cloudlet-guide-accent: var(--cloudlet-focus);
   --cloudlet-tail-offset: 4px;
   --cloudlet-tail-scale: .9;
   --cloudlet-control-min-size: 44px;
@@ -259,6 +262,63 @@
 .cloudlet-host .cloudlet-clear[data-armed="true"] {
   color: color-mix(in oklab, var(--cloudlet-error) 70%, var(--cloudlet-foreground));
   background: color-mix(in oklab, var(--cloudlet-error) 14%, transparent);
+}
+/*
+ * The Island guide: app content in place of the stack (`data-guide` on the host). A dot, the title
+ * and the counter in monospace figures at the end of one row, the text under them, then the buttons:
+ * a quiet one keeps to the start, the rest go to the end. The badge counts the notifications that wait.
+ */
+.cloudlet-host .cloudlet-guide { position: relative; width: fit-content; max-width: 100%; }
+/*
+ * The guide's own silhouette, like the shell's: an SVG background and the same path as the clip-path of
+ * the content, written by the host's sampler. The content is laid out at the target size and measured.
+ */
+.cloudlet-host .cloudlet-guide-clip {
+  position: relative; pointer-events: auto; display: flex; flex-direction: column;
+  width: max-content; min-width: min(100%, 15rem); max-width: min(100%, var(--cloudlet-guide-max-width));
+  max-height: var(--cloudlet-available-height); overflow-wrap: anywhere;
+  padding: 12px 14px 10px; border-radius: var(--cloudlet-island-radius); color: var(--cloudlet-foreground);
+}
+/* One title without buttons (a tour's last word): a compact pill. */
+.cloudlet-host .cloudlet-guide[data-compact] > .cloudlet-guide-clip {
+  min-width: 0; min-height: var(--cloudlet-pill-height); justify-content: center; padding: 10px 18px; border-radius: var(--cloudlet-pill-radius);
+}
+/* A guide that left shrinks out of the flow, under the shell that takes its place. */
+.cloudlet-host .cloudlet-guide[data-leaving] {
+  position: absolute; top: 0; left: var(--cloudlet-anchor); transform: translateX(calc(-1 * var(--cloudlet-anchor))); z-index: 0; pointer-events: none;
+}
+.cloudlet-host[data-edge="bottom"] .cloudlet-guide[data-leaving] { top: auto; bottom: 0; }
+.cloudlet-host .cloudlet-guide[data-leaving] > .cloudlet-guide-clip { pointer-events: none; }
+/* Outgoing copies: the pill the guide grew out of, the texts a new step replaces. */
+.cloudlet-host .cloudlet-guide-clip > [class$="-out"] { position: absolute; top: 0; left: 0; pointer-events: none; }
+.cloudlet-host .cloudlet-guide-clip > [class$="-out"]:empty { display: none; }
+.cloudlet-host .cloudlet-guide-clip > [class$="-out"] > * { margin: 0; }
+.cloudlet-host .cloudlet-guide-out .cloudlet-clip { width: 100%; max-width: none; }
+.cloudlet-host .cloudlet-guide-header { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cloudlet-host .cloudlet-guide-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--cloudlet-guide-accent); }
+.cloudlet-host .cloudlet-guide-title { flex: 1; min-width: 0; font-weight: 600; letter-spacing: -.01em; }
+.cloudlet-host .cloudlet-guide-counter {
+  flex: none; margin-inline-start: auto; padding-inline-start: 12px; color: var(--cloudlet-muted);
+  font: .6875rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-variant-numeric: tabular-nums;
+}
+.cloudlet-host .cloudlet-guide-body {
+  margin-top: 4px; padding-inline-start: 15px; color: var(--cloudlet-muted); font-size: .8125rem; line-height: 1.45;
+  text-wrap: pretty; overflow: auto; min-height: 0;
+}
+.cloudlet-host .cloudlet-guide-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-top: 10px; flex: none; }
+.cloudlet-host .cloudlet-guide-action {
+  position: relative; min-width: 0; min-height: 32px; padding: 6px 14px; border-radius: 9999px;
+  font-size: .8125rem; font-weight: 500; line-height: 1.5;
+  color: var(--cloudlet-foreground); background: var(--cloudlet-action-background);
+}
+.cloudlet-host .cloudlet-guide-action::before { content: ""; position: absolute; inset-block: calc((var(--cloudlet-control-min-size) - 32px) / -2); inset-inline: 0; }
+.cloudlet-host .cloudlet-guide-action[data-variant="primary"] { color: var(--cloudlet-background); background: var(--cloudlet-foreground); }
+.cloudlet-host .cloudlet-guide-action[data-variant="quiet"] { margin-inline-end: auto; padding-inline: 8px; color: var(--cloudlet-muted); background: transparent; }
+.cloudlet-host .cloudlet-guide-action:disabled { opacity: .4; cursor: default; }
+@media (hover: hover) {
+  .cloudlet-host .cloudlet-guide-action:not(:disabled):hover { background: color-mix(in oklab, var(--cloudlet-foreground) 13%, transparent); }
+  .cloudlet-host .cloudlet-guide-action[data-variant="primary"]:not(:disabled):hover { background: color-mix(in oklab, var(--cloudlet-foreground) 85%, var(--cloudlet-background)); }
+  .cloudlet-host .cloudlet-guide-action[data-variant="quiet"]:not(:disabled):hover { color: var(--cloudlet-foreground); background: transparent; }
 }
 /* Missed notifications: a row of their own under the dots. */
 .cloudlet-host .cloudlet-overflow { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 8px; min-width: 0; }
@@ -603,10 +663,19 @@
   }
 }
 @keyframes cloudlet-spin { to { transform: rotate(360deg); } }
+/* The guide's pulse: host.tsx (PULSE) keeps the same cycle and low point to ease it back when the wait ends. */
+@keyframes cloudlet-guide-pulse { 50% { opacity: .45; } }
+/* Reduced motion: no pulse; a waiting guide's counter stays dimmed. */
+.cloudlet-host .cloudlet-guide[data-pending="true"] .cloudlet-guide-header > .cloudlet-guide-counter > .cloudlet-guide-counter-value { opacity: .6; }
 @media (prefers-reduced-motion: no-preference) {
+  .cloudlet-host:not([data-reduced-motion="true"]) .cloudlet-guide[data-pending="true"] .cloudlet-guide-header > .cloudlet-guide-counter > .cloudlet-guide-counter-value { opacity: 1; }
   .cloudlet-host .cloudlet-spinner { animation: cloudlet-spin .8s linear infinite; }
   .cloudlet-host .cloudlet-ring[data-progress="indeterminate"] { animation: cloudlet-spin 1s linear infinite; }
   .cloudlet-host[data-reduced-motion="true"] :is(.cloudlet-spinner, .cloudlet-ring) { animation: none; }
+  /* A guide that waits: its counter pulses. */
+  .cloudlet-host:not([data-reduced-motion="true"]) .cloudlet-guide[data-pending="true"] .cloudlet-guide-header > .cloudlet-guide-counter > .cloudlet-guide-counter-value {
+    animation: cloudlet-guide-pulse 1.2s cubic-bezier(0.37, 0, 0.63, 1) infinite;
+  }
   /* The clear button's labels blur-swap; reduced motion keeps only the fade. */
   .cloudlet-host:not([data-reduced-motion="true"]) .cloudlet-clear > * { transition: opacity .2s, filter .2s, visibility .2s; }
   .cloudlet-host:not([data-reduced-motion="true"]) .cloudlet-clear[data-armed="true"] > :first-child,
@@ -625,7 +694,8 @@
   .cloudlet-host .cloudlet-ring-track { stroke: GrayText; }
   .cloudlet-host .cloudlet-dot { background: Canvas; outline: 1px solid CanvasText; }
   .cloudlet-host .cloudlet-indicator [aria-current="true"] .cloudlet-dot { background: CanvasText; }
-  .cloudlet-host :is(.cloudlet-close, .cloudlet-action, .cloudlet-clear, .cloudlet-overflow button) { border: 1px solid ButtonText; }
+  .cloudlet-host :is(.cloudlet-close, .cloudlet-action, .cloudlet-clear, .cloudlet-overflow button, .cloudlet-guide-action) { border: 1px solid ButtonText; }
+  .cloudlet-host .cloudlet-guide-dot { forced-color-adjust: none; background: Highlight; }
   .cloudlet-host :is(.cloudlet-clear, .cloudlet-center-stack-clear)[data-armed="true"] { border-width: 2px; }
   .cloudlet-host .cloudlet-field { color: FieldText; background: Field; border-color: CanvasText; }
   .cloudlet-host .cloudlet-field[aria-invalid="true"] { border-width: 2px; }

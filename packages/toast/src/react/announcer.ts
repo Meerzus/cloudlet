@@ -186,6 +186,14 @@ export function createAnnouncer(bridge: RendererBridge<ReactNode>, lease: HostLe
       doc.addEventListener('visibilitychange', visibility);
       schedule();
     },
+    /**
+     * Reads `text` in the polite region now, outside the notifications' batch: the Island guide's
+     * step. Nothing while the page is hidden; the same text again is still a change.
+     */
+    say(text: string) {
+      if (!mounted || !polite || doc.visibilityState === 'hidden') return;
+      polite.replaceChildren(doc.createTextNode(polite.textContent === text ? `${text}\u00a0` : text));
+    },
     dispose() {
       mounted = false;
       cancel(); unsubscribe?.();

@@ -53,6 +53,12 @@ async function mount() {
     const scenario = createCenterFixture();
     cleanup = scenario.dispose;
     root.render(<StrictMode>{scenario.element}</StrictMode>);
+  } else if (fixture === 'guide') {
+    await import('./fixture-styles.css');
+    const controller = createCloudlet({ autoDismiss: false });
+    cleanup = () => controller.dispose();
+    const { GuideFixture } = await import('./guide-fixture.js');
+    if (active) root.render(<StrictMode><CloudletProvider controller={controller}><GuideFixture /></CloudletProvider></StrictMode>);
   } else if (fixture === 'mobile' || fixture === 'accessibility' || params.has('surface')) {
     await import('./fixture-styles.css');
     if (!active) return;

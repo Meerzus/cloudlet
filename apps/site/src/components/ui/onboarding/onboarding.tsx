@@ -1,211 +1,59 @@
 'use client';
 
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import type { SpringConfig } from '@/lib/spring';
+import {
+  DEFAULT_LABELS,
+  PRESS_INPUTS,
+  announcement,
+  areaList,
+  fill,
+  useOnboardingEngine,
+  type OnboardingEngine,
+  type OnboardingLabels,
+  type OnboardingSurface,
+  type OnboardingTourProps,
+} from './engine';
 import {
   centerOf,
   chooseSide,
   closedHole,
-  describeTarget,
   fullHole,
   inflate,
   overlayPath,
   pillAt,
   placePill,
-  resolveTarget,
   roundedRectPath,
-  targetProblem,
   targetShown,
   type OnboardingPlacement,
-  type OnboardingTarget,
   type PillLayout,
   type Rect,
   type ResolveOptions,
   type Size,
 } from './geometry';
 import { SPRING_STEP, SpringChannel } from './spring-channel';
-import {
-  completedAtOf,
-  isFinished,
-  isRemindDue,
-  localStore,
-  markDismissed,
-  markFinished,
-  markShown,
-  readRecord,
-  resolveRemind,
-  writeRecord,
-  type OnboardingRemind,
-} from './storage';
 import './onboarding.css';
 
 export type { OnboardingPlacement, OnboardingTarget } from './geometry';
 export type { OnboardingDuration, OnboardingRemind } from './storage';
 
-export interface OnboardingStep {
-  /** Unique within the list; `step`, `defaultStep` and `onStepChange` speak in ids. */
-  readonly id: string;
-  /**
-   * What the step points at; without one the pill stands in the centre. A target that is not on the
-   * page yet is waited for (see `timeout`); one that never shows leaves the step in the centre.
-   */
-  readonly target?: OnboardingTarget;
-  readonly title: string;
-  readonly body?: string;
-  /**
-   * The step's short line in a checklist ("Create a project"); without it the checklist shows
-   * `title`. The tour does not read it.
-   */
-  readonly task?: string;
-  /** Side of the target for the pill; `auto` (the default) picks the side where it fits. */
-  readonly placement?: OnboardingPlacement;
-  /**
-   * Also go on when the person acts on the target: `'click'` on a press, an `OnboardingAdvance` on its
-   * event. Next and → still go on as well, unless the step has `requireAction`.
-   */
-  readonly advanceOn?: 'click' | OnboardingAdvance;
-  /**
-   * The step goes on only when the person acts on its target: the pill has no Next, → does nothing,
-   * and an agent's `next` is refused. It goes on by `advanceOn`, or by a press on the target without
-   * one. A step without a target, or one whose target is not found, keeps Next.
-   */
-  readonly requireAction?: boolean;
-  /**
-   * More elements cut out of the dimming beside the target and kept live — the drop zones of a step
-   * that asks the person to drag something there. Each takes the forms of `target`; one that is not
-   * on the page is left out until it shows. With `overlay="dim"` the page outside the target and its
-   * areas stays blocked. The cutouts follow them as they move, Tab reaches into them as into the
-   * target, and `advanceOn` listens on them too, so a `drop` there goes on.
-   */
-  readonly areas?: readonly OnboardingTarget[];
-  /**
-   * How long, in ms, the step waits for a target that is not on the page (or not shown) when it
-   * becomes current: the pill already shows the step with Next off, the cutout holds where it was,
-   * and the target is picked up as soon as it appears. Past this the step shows in the centre, as a
-   * step without a target; a target that shows up later is still taken at the next press, key or
-   * transition on the page. `0` does not wait; `Infinity` waits as long as the step is current.
-   * Default 5000. The time counts from when the step became current and covers `before` too.
-   */
-  readonly timeout?: number;
-  /**
-   * Gets the page ready for the step — open a menu, go to another page with the app's router —
-   * called each time the step becomes current, however it got there (Next, Back, the keys, a press
-   * on an `advanceOn` target, a controlled `step`, the tour opening on it). A returned promise is
-   * waited for (the pill shows the step with Next off, as while waiting for the target), then the
-   * target is waited for as usual, all within `timeout`. The signal aborts when the step stops being
-   * current — another step, the tour closing however it closes, unmounting — or when `timeout` runs
-   * out first; a promise that settles after that changes nothing. A throw or a rejection is warned
-   * about in development and the step goes on to its target. Nothing needs to be returned: there is
-   * no clean-up function.
-   */
-  readonly before?: (context: OnboardingBeforeContext) => void | Promise<void>;
-}
+export {
+  DEFAULT_LABELS,
+  OnboardingTargetFound,
+  useControllable,
+  useOnboardingReminder,
+  useTargetWarnings,
+  type OnboardingAdvance,
+  type OnboardingBeforeContext,
+  type OnboardingFinish,
+  type OnboardingLabels,
+  type OnboardingReminderOptions,
+  type OnboardingStep,
+  type OnboardingWait,
+} from './engine';
 
-/**
- * A step goes on when `event` happens on its target and `when`, if given, returns `true` for it.
- * Events from inside the target reach it by bubbling (`input`, `change`, `click`, `keydown`); those
- * that do not bubble, like `focus`, count only on the target itself. An app's own condition is its own
- * event on the target (`target.dispatchEvent(new CustomEvent('project-created', { bubbles: true }))`)
- * or a controlled `step`. A `when` that throws is a development warning, and the step stays.
- */
-export interface OnboardingAdvance {
-  /** The event's type, such as `'input'`, `'change'` or an app's own `'project-created'`. */
-  readonly event: string;
-  /** Whether this event moves the tour on; without it, any such event does. */
-  readonly when?: (event: Event) => boolean;
-}
-
-/** What a step's `before` is given. */
-export interface OnboardingBeforeContext {
-  /** Aborts once the step is no longer current or its `timeout` runs out: stop, and leave the page as it is. */
-  readonly signal: AbortSignal;
-}
-
-/** What the current step is waiting for before it shows. */
-export interface OnboardingWait {
-  /** Id of the waiting step. */
-  readonly step: string;
-  /** `before`: the promise the step's `before` returned has not settled yet. `target`: the step's target is not on the page yet. */
-  readonly for: 'before' | 'target';
-}
-
-export interface OnboardingFinish {
-  /** `completed`: Done (or → , or a press on an `advanceOn` target) on the last step. `skipped`: Skip or Esc. */
-  readonly reason: 'completed' | 'skipped';
-  /** Id of the step the tour was on. */
-  readonly step: string;
-}
-
-export interface OnboardingLabels {
-  readonly next: string;
-  /** Replaces Next on the last step. */
-  readonly done: string;
-  /** A tour of one step shows no Back. */
-  readonly back: string;
-  readonly skip: string;
-  /** The count in the pill; `{n}` is the step's place and `{total}` the number of steps: "2/5". A tour of one step shows none. */
-  readonly counter: string;
-  /** Spoken before the step's title and text when a step shows: "Step 2 of 5". A tour of one step speaks none. */
-  readonly position: string;
-  /** Spoken in place of the step's text while the step waits for its `before` or its target: "Step 2 of 5. Title. Loading…". */
-  readonly waiting: string;
-  /** The checkbox a `remind` tour shows once it has been completed: checked, the tour stops opening on its own. */
-  readonly dontShowAgain: string;
-}
-
-export const DEFAULT_LABELS: OnboardingLabels = {
-  next: 'Next',
-  done: 'Done',
-  back: 'Back',
-  skip: 'Skip',
-  counter: '{n}/{total}',
-  position: 'Step {n} of {total}',
-  waiting: 'Loading…',
-  dontShowAgain: "Don't show again",
-};
-
-export interface OnboardingProps {
-  readonly steps: readonly OnboardingStep[];
-  /** Whether the tour is shown (controlled). */
-  readonly open?: boolean;
-  /** Whether the tour opens on its own after mount (uncontrolled). */
-  readonly defaultOpen?: boolean;
-  /**
-   * Called when the person closes the tour (Done, Skip, Esc), and with `true` when a `remind` tour
-   * opens on its own after mount; not when the app closes it through `open`, nor for the opening at
-   * mount, which is the `defaultOpen` state.
-   */
-  readonly onOpenChange?: (open: boolean) => void;
-  /** Id of the current step (controlled). */
-  readonly step?: string;
-  /** Step the tour starts on (uncontrolled); the first step by default. */
-  readonly defaultStep?: string;
-  readonly onStepChange?: (id: string) => void;
-  /** How the person closed the tour; not called when the app closes it through `open`. */
-  readonly onFinish?: (finish: OnboardingFinish) => void;
-  /**
-   * The current step starts or stops waiting: called with what it waits for when it begins and when
-   * that changes (from `before` to `target`), and with `null` once it shows — `before` settled and
-   * its target is there, or its `timeout` ran out — or when the tour closes or moves to a step that
-   * does not wait. Not called when the tour unmounts.
-   */
-  readonly onWaitChange?: (wait: OnboardingWait | null) => void;
-  /**
-   * localStorage key for "show once": the tour records its first show and how it finished, and a
-   * `defaultOpen` tour that was completed or skipped stays closed. An explicit `open` always shows it.
-   */
-  readonly storageKey?: string;
-  /**
-   * Bring the tour back: instead of showing once, a `defaultOpen` tour with `storageKey` opens on its
-   * own again once `every` (default `'6h'`) has passed since it last showed, until `for` (default
-   * `'7d'`) has passed since it first showed. It checks at mount and when the person comes back to
-   * the tab, and waits while focus is in a field or a modal dialog is open. Skip and Esc put it off
-   * until next time. Once the tour has been completed, later shows carry a "Don't show again" checkbox
-   * that stops the reminders however that show ends. Durations are ms or a number and a unit: `'90s'`, `'30m'`, `'6h'`, `'7d'`, `'2w'`.
-   * Needs `storageKey`; a controlled `open` is never changed.
-   */
-  readonly remind?: OnboardingRemind;
+export interface OnboardingProps extends OnboardingTourProps {
   /** `dim` (default) darkens the page around a cutout; `none` leaves the page bright with a ring on the target. */
   readonly overlay?: 'dim' | 'none';
   /**
@@ -216,14 +64,10 @@ export interface OnboardingProps {
   readonly labels?: Partial<OnboardingLabels>;
   /** Moves without flight, like the system's reduced motion or a `data-reduced-motion` ancestor of `<body>`. */
   readonly reducedMotion?: boolean;
-  /**
-   * The attribute a `{ testId }` target is found by: `data-testid` by default; `data-test`, `data-cy`
-   * or `data-qa` to match the app's tests.
-   */
-  readonly testIdAttribute?: string | undefined;
   /** Class on the tour's layer; set `--onboarding-*` variables through it. */
   readonly className?: string;
 }
+
 
 // --- Motion ---------------------------------------------------------------------------------------
 
@@ -1160,17 +1004,6 @@ class Stage {
 
 // --- State ----------------------------------------------------------------------------------------
 
-/** A value the app may control; without control the component keeps its own. Shared with the checklist. */
-export function useControllable<T>(controlled: T | undefined, initial: T, onChange?: (value: T) => void) {
-  const [own, setOwn] = useState(initial);
-  const isControlled = controlled !== undefined;
-  const value = isControlled ? controlled : own;
-  const set = (next: T) => {
-    if (!isControlled) setOwn(next);
-    onChange?.(next);
-  };
-  return [value, set, setOwn] as const;
-}
 
 /** Reduced motion: the system, the property or a `data-reduced-motion` ancestor; any of them stills the tour (and the checklist). */
 export function prefersStill(root: Element | null, property: boolean): boolean {
@@ -1224,8 +1057,6 @@ const contain = (event: { stopPropagation: () => void }) => event.stopPropagatio
 /** Widgets that move something with the arrow keys themselves. */
 const ARROW_ROLES = ['combobox', 'grid', 'listbox', 'menu', 'menubar', 'radiogroup', 'scrollbar', 'searchbox', 'separator', 'slider', 'spinbutton', 'tablist', 'textbox', 'toolbar', 'tree', 'treegrid'];
 const ARROW_WIDGET = ARROW_ROLES.map((role) => `[role="${role}"]`).join(', ');
-/** Inputs that neither type nor take arrows. */
-const PRESS_INPUTS = new Set(['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'reset', 'submit']);
 
 /** Focus sits where keys type or move something (a field, an editable region, a widget that takes arrows): the tour leaves its keys alone. */
 function ownsKeys(element: Element | null): boolean {
@@ -1285,86 +1116,6 @@ const focusLost = (document: Document) => {
   return !active || active === document.body || active === document.documentElement;
 };
 
-const fill = (template: string, n: number, total: number) => template.replace('{n}', String(n)).replace('{total}', String(total));
-
-/** "Step 2 of 5. Title. Body": parts joined by a full stop unless one already ends a sentence. */
-function announcement(position: string, title: string, body: string | undefined): string {
-  return [position, title, body]
-    .map((part) => part?.trim() ?? '')
-    .filter(Boolean)
-    .reduce((text, part) => (text ? `${text}${/[.!?…:]$/.test(text) ? '' : '.'} ${part}` : part), '');
-}
-
-/** How long a step waits for its target by default, in ms. */
-const WAIT_TIMEOUT = 5000;
-/** The longest delay `setTimeout` keeps; a longer wait runs without a timer. */
-const MAX_DELAY = 2 ** 31 - 1;
-
-/** The step's `timeout`: the default when it is not given, `0` (no wait) for a negative or NaN one. */
-function waitLimit(step: OnboardingStep): number {
-  const limit = step.timeout ?? WAIT_TIMEOUT;
-  return Number.isNaN(limit) || limit < 0 ? 0 : limit;
-}
-
-/** The step's `areas` as a list, whether it was given one or (by mistake) a single target. */
-function areaList(step: OnboardingStep | undefined): readonly OnboardingTarget[] {
-  const areas: unknown = step?.areas;
-  if (areas === undefined || areas === null) return [];
-  return Array.isArray(areas) ? (areas as readonly OnboardingTarget[]) : [areas as OnboardingTarget];
-}
-
-/** The step's areas that are on the page, in order, each once. */
-function resolveAreas(step: OnboardingStep | undefined, document: Document, options: ResolveOptions): readonly Element[] {
-  const found: Element[] = [];
-  for (const area of areaList(step)) {
-    const element = resolveTarget(area, document, options);
-    if (element && !found.includes(element)) found.push(element);
-  }
-  return found;
-}
-
-/** How the step goes on by the person's action: its `advanceOn`, or a press for a step that requires the action without one. */
-function advanceOf(step: OnboardingStep): OnboardingStep['advanceOn'] {
-  return step.advanceOn ?? (step.requireAction === true ? 'click' : undefined);
-}
-
-/** The step goes on by a press only because it requires the action without `advanceOn`: a press on its target, not on its areas. */
-const pressOnTargetOnly = (step: OnboardingStep) => step.advanceOn === undefined && step.requireAction === true;
-
-/**
- * Told when a tour finds its step's target after it stopped waiting for it, so the step is on its
- * target after all. The checklist provides it to learn that a task's show found its target late.
- */
-export const OnboardingTargetFound = createContext<(() => void) | null>(null);
-
-/** The step's target, when it is on the page and shown. */
-function shownTarget(step: OnboardingStep, document: Document, options: ResolveOptions): Element | null {
-  const element = resolveTarget(step.target, document, options);
-  return element && targetShown(element) ? element : null;
-}
-
-/** Where the current step is with its target: still waiting for it, or done waiting after the timeout. */
-interface WaitGate {
-  readonly index: number;
-  readonly state: 'waiting' | 'timed-out';
-}
-
-/** The current step's `before`: its signal aborts when the step stops being current. */
-interface BeforeRun {
-  readonly controller: AbortController;
-  /** Whether the tour waits for the promise it returned (the step's `timeout` leaves time to). */
-  readonly awaited: boolean;
-}
-
-function thenable(value: unknown): value is PromiseLike<unknown> {
-  return (typeof value === 'object' || typeof value === 'function') && value !== null && typeof (value as PromiseLike<unknown>).then === 'function';
-}
-
-/** A `before` that threw or rejected: warned about in development, unless the tour had already aborted it. */
-function warnBefore(step: OnboardingStep, signal: AbortSignal, error: unknown) {
-  if (signal.aborted || process.env.NODE_ENV === 'production') return;
-  console.warn(`Onboarding: before of step "${step.id}" failed; the step goes on to its ${step.target === undefined ? 'show' : 'target'}.`, error);
-}
 
 /** The live region speaks a step this long after it shows: quick presses speak only where they stop, and the region exists before it changes (Safari's VoiceOver skips a region that changes as it appears). */
 const ANNOUNCE_DELAY = 300;
@@ -1377,153 +1128,6 @@ function pulseOpacity(elapsed: number): number {
   return 1 - ((1 - PULSE.low) * (1 - Math.cos((2 * Math.PI * elapsed) / PULSE.cycle))) / 2;
 }
 
-// --- Reminders ------------------------------------------------------------------------------------
-
-/** Inputs that do not take typing: pressing or picking them is not being in the middle of something. */
-const NOT_TYPED = new Set([...PRESS_INPUTS, 'radio', 'range']);
-
-/** Focus is where the person types: a text input, a `textarea`, a `select` or an editable region. */
-function typing(element: Element | null): boolean {
-  if (!element) return false;
-  if (element.closest('[contenteditable]:not([contenteditable="false"])')) return true;
-  if (element instanceof HTMLTextAreaElement || element instanceof HTMLSelectElement) return true;
-  return element instanceof HTMLInputElement && !NOT_TYPED.has(element.type);
-}
-
-/**
- * A modal dialog is open: a native one (or a fullscreen element), which `:modal` matches, or one a
- * library draws as `aria-modal="true"` on a plain element (Radix, so shadcn's Dialog, Sheet and Alert
- * Dialog) while it is rendered. A browser without `:modal` sees only the second kind.
- */
-function modalOpen(document: Document): boolean {
-  try {
-    if (document.querySelector(':modal') !== null) return true;
-  } catch {
-    // No `:modal` in this browser.
-  }
-  for (const element of document.querySelectorAll('[aria-modal="true"]')) {
-    if (typeof element.checkVisibility !== 'function' || element.checkVisibility()) return true;
-  }
-  return false;
-}
-
-/** The person is in the middle of something a tour must not jump over: typing in a field or inside a modal dialog. */
-function busy(document: Document): boolean {
-  return typing(document.activeElement) || modalOpen(document);
-}
-
-export interface OnboardingReminderOptions {
-  /** Check and listen; `false` while the tour is open or the app controls it. */
-  readonly enabled: boolean;
-  /** Where the tour's record is; without it nothing happens. */
-  readonly storageKey: string | undefined;
-  /** The reminder schedule; without it nothing happens. */
-  readonly remind: OnboardingRemind | undefined;
-  /**
-   * The tour should open now. `initial`: decided by the first check after mount, so it is the tour's
-   * starting state rather than news; later ones come from a return to the tab or the end of a wait.
-   */
-  readonly onDue: (due: { readonly initial: boolean }) => void;
-}
-
-/**
- * When a tour with reminders should open on its own. The first time it is enabled it checks at once;
- * from then on, while enabled, it checks again each time the tab becomes visible. A check finds the
- * reminder due (`isRemindDue` on the stored record) and the person not busy — focus in a field or a
- * modal dialog open — and calls `onDue`. While busy it waits: the check runs again when focus leaves
- * the field (`focusout`), a dialog closes (`close`, caught on the way down) or the page changes (an
- * `aria-modal` dialog a library removes without either), as well as on the next return to the tab. There is no timer: the tour never jumps out in the middle of work.
- */
-export function useOnboardingReminder({ enabled, storageKey, remind, onDue }: OnboardingReminderOptions): void {
-  const schedule = remind !== undefined && storageKey !== undefined ? resolveRemind(remind) : null;
-  const every = schedule?.every;
-  const span = schedule?.for;
-  const due = useRef(onDue);
-  useLayoutEffect(() => {
-    due.current = onDue;
-  });
-  /** The first enabled check has not run yet. */
-  const first = useRef(true);
-  /** Due, but the person was busy: the next focusout or dialog close checks again. */
-  const waiting = useRef(false);
-
-  useEffect(() => {
-    if (!enabled || storageKey === undefined || every === undefined || span === undefined) return;
-    const document = window.document;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // Focus has not landed yet while focusout runs, and a closing dialog hands focus back after it closes.
-    const later = () => {
-      if (!waiting.current) return;
-      clearTimeout(timer);
-      timer = setTimeout(() => check(false), 0);
-    };
-    // While it waits: an `aria-modal` dialog a library removes or hides sends no `close`, and focus it
-    // held may leave without a `focusout`, so a change to the page checks again too.
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver(later) : null;
-    const watch = () => observer?.observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['aria-modal', 'open', 'hidden', 'style', 'class'] });
-    const check = (initial: boolean) => {
-      waiting.current = false;
-      observer?.disconnect();
-      if (!isRemindDue(readRecord(localStore(), storageKey), { every, for: span }, Date.now())) return;
-      if (busy(document)) {
-        waiting.current = true;
-        watch();
-        return;
-      }
-      due.current({ initial });
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') check(false);
-    };
-    document.addEventListener('visibilitychange', onVisibility);
-    document.addEventListener('focusout', later);
-    // `close` does not bubble; a capturing listener on the document still sees every dialog's.
-    document.addEventListener('close', later, true);
-    if (first.current) {
-      first.current = false;
-      check(true);
-    } else if (waiting.current) {
-      watch();
-    }
-    return () => {
-      clearTimeout(timer);
-      observer?.disconnect();
-      document.removeEventListener('visibilitychange', onVisibility);
-      document.removeEventListener('focusout', later);
-      document.removeEventListener('close', later, true);
-    };
-  }, [enabled, storageKey, every, span]);
-}
-
-/**
- * Development warnings for targets that can never point at anything — an empty or broken selector,
- * an `{ id }` or `{ testId }` without a value, a value of no known form — in a step's `target` or
- * `areas`, and for a `testIdAttribute` that is not an attribute name. Each one once per component.
- * Shared with the checklist.
- */
-export function useTargetWarnings(steps: readonly OnboardingStep[], testIdAttribute: string | undefined): void {
-  const warned = useRef<Set<string> | null>(null);
-  useEffect(() => {
-    if (process.env.NODE_ENV === 'production' || typeof document === 'undefined') return;
-    warned.current ??= new Set();
-    const warn = (message: string) => {
-      if (warned.current!.has(message)) return;
-      warned.current!.add(message);
-      console.warn(message);
-    };
-    if (testIdAttribute !== undefined && !/^[A-Za-z_][\w.:-]*$/.test(testIdAttribute)) {
-      warn(`Onboarding: testIdAttribute ${JSON.stringify(testIdAttribute)} is not an attribute name; { testId } targets find nothing.`);
-    }
-    for (const step of steps) {
-      const problem = targetProblem(step.target, document);
-      if (problem) warn(`Onboarding: the target of step "${step.id}" is ${problem}; the step can never point at it.`);
-      areaList(step).forEach((area, at) => {
-        const trouble = targetProblem(area === undefined ? null : area, document);
-        if (trouble) warn(`Onboarding: area ${at + 1} of step "${step.id}" is ${trouble}; it is left out.`);
-      });
-    }
-  });
-}
 
 // --- Component ------------------------------------------------------------------------------------
 
@@ -1559,125 +1163,16 @@ export function useTargetWarnings(steps: readonly OnboardingStep[], testIdAttrib
  * Renders into `<body>` in the top layer (`popover="manual"`; `position: fixed` where popovers are
  * missing), nothing on the server. Styles: onboarding.css, imported here (`--onboarding-*`).
  */
-export function Onboarding({
-  steps,
-  open: openProp,
-  defaultOpen = false,
-  onOpenChange,
-  step: stepProp,
-  defaultStep,
-  onStepChange,
-  onFinish,
-  onWaitChange,
-  storageKey,
-  remind,
-  overlay = 'dim',
-  exit = 'collapse',
-  labels: partial,
-  reducedMotion = false,
-  testIdAttribute,
-  className,
-}: OnboardingProps) {
+export function Onboarding(props: OnboardingProps) {
+  const { steps, overlay = 'dim', exit = 'collapse', labels: partial, reducedMotion = false, testIdAttribute, className } = props;
   const labels = { ...DEFAULT_LABELS, ...partial };
   const finding: ResolveOptions = { testIdAttribute };
-  const initialStep = defaultStep ?? steps[0]?.id ?? '';
-  /** The tour opens on its own when a reminder is due rather than once: it starts closed and asks the schedule. */
-  const reminds = openProp === undefined && defaultOpen && storageKey !== undefined && remind !== undefined;
-  const [open, setOpen, setOwnOpen] = useControllable(openProp, defaultOpen && !reminds, onOpenChange);
-  const [stepId, setStepId, setOwnStep] = useControllable(stepProp, initialStep, onStepChange);
-  const found = steps.findIndex((item) => item.id === stepId);
-  const index = found === -1 ? 0 : found;
-  const step = steps[index];
-  const last = index === steps.length - 1;
-
-  // Nothing renders on the server or in the hydration pass; the tour decides after mount. A tour
-  // that would open on its own stays closed when its record says it was already finished; one with
-  // `remind` is opened by the reminder below instead.
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => {
-    if (!reminds && storageKey !== undefined && openProp === undefined && defaultOpen && isFinished(readRecord(localStore(), storageKey))) setOwnOpen(false);
-    setMounted(true);
-    // Decided once, at mount.
-  }, []);
-
-  // Reminders: due at mount, the tour simply starts open; later it opens as the app would open it,
-  // reporting `onOpenChange(true)`, and an uncontrolled step starts over.
-  useOnboardingReminder({
-    enabled: reminds && !open,
-    storageKey,
-    remind,
-    onDue: ({ initial }) => {
-      if (initial) {
-        setOwnOpen(true);
-        return;
-      }
-      if (stepProp === undefined) setOwnStep(initialStep);
-      setOpen(true);
-    },
-  });
-
-  const remindEvery = remind?.every;
-  const remindFor = remind?.for;
-  const remindGiven = remind !== undefined;
-  const keyGiven = storageKey !== undefined;
-  useEffect(() => {
-    if (process.env.NODE_ENV === 'production' || !remindGiven) return;
-    if (!keyGiven) {
-      console.warn('Onboarding: remind needs storageKey to remember when the tour showed; without it the tour does not remind.');
-      return;
-    }
-    const given: OnboardingRemind = { ...(remindEvery === undefined ? {} : { every: remindEvery }), ...(remindFor === undefined ? {} : { for: remindFor }) };
-    for (const field of resolveRemind(given).invalid) {
-      console.warn(`Onboarding: remind.${field} (${JSON.stringify(given[field])}) is not a positive duration such as '6h' or '7d'; the default is used.`);
-    }
-  }, [remindGiven, keyGiven, remindEvery, remindFor]);
-  useTargetWarnings(steps, testIdAttribute);
-  const showing = mounted && open && step !== undefined;
-  // The layer stays while it closes: `exiting` holds it until the stage has settled.
-  const [wasShowing, setWasShowing] = useState(showing);
-  const [exiting, setExiting] = useState(false);
-  if (showing !== wasShowing) {
-    setWasShowing(showing);
-    if (!showing) setExiting(true);
-  }
-  const present = showing || exiting;
-
-  // "Don't show again": offered for the whole show when, as the show opens, the record says the tour
-  // was completed before (a completion in this show offers it next time); checked if the person
-  // already asked. Decided in the render that opens the show, so the pill's first measure has the row.
-  const [optOut, setOptOut] = useState<{ readonly offered: boolean; readonly checked: boolean }>({ offered: false, checked: false });
-  const [optOutFor, setOptOutFor] = useState(false);
-  if (showing !== optOutFor) {
-    setOptOutFor(showing);
-    if (showing) {
-      const record = remind !== undefined && storageKey !== undefined ? readRecord(localStore(), storageKey) : null;
-      setOptOut({ offered: completedAtOf(record) !== undefined, checked: record?.dismissedAt !== undefined });
-    }
-  }
-  const toggleOptOut = (checked: boolean) => {
-    setOptOut((current) => ({ ...current, checked }));
-    if (storageKey === undefined) return;
-    const store = localStore();
-    writeRecord(store, storageKey, markDismissed(readRecord(store, storageKey), checked, Date.now()));
-  };
-  /** The step's target was not found: a step that waits for a press on it keeps Next instead. */
-  const [missing, setMissing] = useState(false);
-  /**
-   * The current step waits for its `before` to settle or its target to appear; `generation` tells one
-   * wait from the next, so a quick Next through waiting steps restarts the watch for the last one.
-   */
-  const [wait, setWait] = useState<{ readonly step: string; readonly generation: number; readonly for: OnboardingWait['for'] } | null>(null);
-  const pending = showing && wait !== null;
-  // A step that requires the person to act on its target has no Next; one without a target, or whose
-  // target was not found, has nothing to act on and keeps it.
-  const waits = step?.requireAction === true && step.target !== undefined && !missing;
 
   const ids = useId();
   const titleId = `${ids}-title`;
   const bodyId = `${ids}-body`;
   /** The ids of the areas' clips, without the punctuation of React's ids, safe in `url(#…)`. */
   const areaClip = `onboarding-${ids.replace(/[^\w-]/g, '')}-area`;
-  const areaCount = areaList(step).length;
   const stage = useRef<Stage | null>(null);
   stage.current ??= new Stage();
   const root = useRef<HTMLDivElement>(null);
@@ -1685,8 +1180,6 @@ export function Onboarding({
   const ring = useRef<SVGPathElement>(null);
   const halo = useRef<SVGPathElement>(null);
   const areaRing = useRef<SVGPathElement>(null);
-  /** Bumped when the stage follows another target or another set of areas: the `advanceOn` listeners move. */
-  const [links, relink] = useReducer((count: number) => count + 1, 0);
   const pill = useRef<HTMLDivElement>(null);
   const sizer = useRef<HTMLDivElement>(null);
   const text = useRef<HTMLDivElement>(null);
@@ -1695,32 +1188,14 @@ export function Onboarding({
   const live = useRef<HTMLDivElement>(null);
   const count = useRef<HTMLSpanElement>(null);
   const origin = useRef<Element | null>(null);
-  /** The element the current step points at, as resolved when it showed. */
-  const target = useRef<Element | null>(null);
-  /** How the person closed the tour; the app closing it through `open` leaves it null (a collapse). */
-  const closing = useRef<'collapse' | 'complete' | null>(null);
-  const shownIndex = useRef<number | null>(null);
-  /** The current step's wait for its target, kept across re-runs of the step effect that are not a step change. */
-  const gate = useRef<WaitGate | null>(null);
-  const generation = useRef(0);
-  /** What the current wait is on, read synchronously by the watch: `before` until its promise settles. */
-  const waitFor = useRef<OnboardingWait['for']>('target');
-  /** The current step's `before`, aborted when the step stops being current. */
-  const run = useRef<BeforeRun | null>(null);
-  /** Id of the step shown at `shownIndex`: a new list with another step there is a new step. */
-  const shownId = useRef<string | null>(null);
   const copy = useRef<HTMLElement | null>(null);
-  const placement = step?.placement ?? 'auto';
-  const latest = useRef({ steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit, placement, onWaitChange, finding });
-  latest.current = { steps, step, reducedMotion, stepControlled: stepProp !== undefined, initialStep, exit, placement, onWaitChange, finding };
+  /** The steps as the engine last gave them; the stage's callbacks and the focus rules read it. */
+  const engine = useRef<OnboardingEngine | null>(null);
+  const latest = useRef({ reducedMotion, exit, placement: 'auto' as OnboardingPlacement, finding });
   /** The last press on the page (see `pressedOutside`). */
   const press = useRef<Press | null>(null);
   /** The tour is showing as of the last commit: an unmount then returns focus. */
   const shown = useRef(false);
-  /** The checklist's ear for a target found late (`OnboardingTargetFound`). */
-  const onFoundLate = useContext(OnboardingTargetFound);
-  const foundReport = useRef(onFoundLate);
-  foundReport.current = onFoundLate;
   /** A step change or a wait during a press or a drag left focus where it was: decided again once it ends, with the previous step's target. */
   const focusLater = useRef<{ readonly previous: Element | null } | null>(null);
 
@@ -1742,291 +1217,112 @@ export function Onboarding({
     const document = element.ownerDocument;
     const active = document.activeElement;
     const stale = active !== null && dialog.contains(active) && active !== dialog && !canFocus(active);
-    const behind = active !== null && previous !== null && previous.contains(active) && target.current?.contains(active) !== true;
+    const behind = active !== null && previous !== null && previous.contains(active) && engine.current?.target.current?.contains(active) !== true;
     if (focusLost(document) || stale || behind) dialog.focus({ preventScroll: true });
   };
   const refocusNow = useRef(refocus);
   refocusNow.current = refocus;
 
-  // The layer's lifetime: attach the stage, lift the layer into the top layer, follow reduced motion live.
+  // Reduced motion changed while the layer is up: the stage follows it before the step is placed again.
   useLayoutEffect(() => {
-    const parts = { root: root.current, dim: dim.current, ring: ring.current, halo: halo.current, areaRing: areaRing.current, pill: pill.current, sizer: sizer.current, text: text.current, leaving: leaving.current };
-    const s = stage.current;
-    if (!present || !s || Object.values(parts).some((part) => part === null)) return;
-    const element = parts.root as HTMLDivElement;
-    if (element.hasAttribute('popover')) {
-      try {
-        element.showPopover();
-      } catch {
-        element.removeAttribute('popover');
+    if (root.current) stage.current?.setStill(prefersStill(root.current, reducedMotion));
+  }, [reducedMotion]);
+
+  // The highlight as the engine's surface: the stage draws, the component moves focus.
+  const surface: OnboardingSurface = {
+    get document() {
+      return root.current?.ownerDocument ?? null;
+    },
+    get active() {
+      return stage.current?.active === true;
+    },
+    layoutKey: overlay,
+    // The layer's lifetime: attach the stage, lift the layer into the top layer, follow reduced motion live.
+    attach: () => {
+      const parts = { root: root.current, dim: dim.current, ring: ring.current, halo: halo.current, areaRing: areaRing.current, pill: pill.current, sizer: sizer.current, text: text.current, leaving: leaving.current };
+      const s = stage.current;
+      if (!s || Object.values(parts).some((part) => part === null)) return undefined;
+      const element = parts.root as HTMLDivElement;
+      if (element.hasAttribute('popover')) {
+        try {
+          element.showPopover();
+        } catch {
+          element.removeAttribute('popover');
+        }
       }
-    }
-    s.attach(parts as unknown as StageParts, {
-      relocate: () => resolveTarget(latest.current.step?.target, element.ownerDocument, latest.current.finding),
-      areas: () => resolveAreas(latest.current.step, element.ownerDocument, latest.current.finding),
-      onElementsChange: () => {
-        // The listeners of `advanceOn` move to the elements the stage follows now.
-        if (target.current !== null && s.element !== null) target.current = s.element;
-        relink();
-      },
-      onFound: (element) => {
-        // The step shown without its target (in the centre) is on it now, as a waiting step that gets
-        // its target: `advanceOn` listens there, Tab reaches it, a step with `requireAction` loses Next.
-        target.current = element;
-        gate.current = null;
-        setMissing(false);
-        relink();
-        foundReport.current?.();
-      },
-      onRelease: () => {
-        const later = focusLater.current;
-        if (later) refocusNow.current(later.previous);
-      },
-    });
-    const refresh = () => s.setStill(prefersStill(element, latest.current.reducedMotion));
-    refresh();
-    const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
-    query?.addEventListener?.('change', refresh);
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver(refresh) : null;
-    const document = element.ownerDocument;
-    for (const node of [document.documentElement, document.body]) observer?.observe(node, { attributes: true, attributeFilter: ['data-reduced-motion'] });
-    return () => {
-      query?.removeEventListener?.('change', refresh);
-      observer?.disconnect();
-      s.detach();
-      shownIndex.current = null;
-      copy.current = null;
-    };
-  }, [present]);
-
-  useLayoutEffect(() => {
-    if (present && root.current) stage.current?.setStill(prefersStill(root.current, reducedMotion));
-  }, [present, reducedMotion]);
-
-  // The step's `before` settled while the step is still current and waiting for it: the target is
-  // waited for next, or the step shows (on its target, or in the centre without one).
-  const ready = (current: OnboardingStep, controller: AbortController) => {
-    const s = stage.current;
-    const element = root.current;
-    if (controller.signal.aborted || run.current?.controller !== controller || waitFor.current !== 'before' || !s || !element) return;
-    const found = shownTarget(current, element.ownerDocument, latest.current.finding);
-    if (current.target !== undefined && !found) {
-      waitFor.current = 'target';
-      setWait((now) => (now ? { ...now, for: 'target' } : now));
-      return;
-    }
-    gate.current = null;
-    target.current = found;
-    s.show(found, latest.current.placement, false);
-    setWait(null);
-  };
-
-  // A step became current: the previous step's `before` is aborted and this step's is called. True
-  // when the tour waits for the promise it returned; a `before` without one (or with `timeout: 0`)
-  // is not waited for, and its signal still aborts when the step goes.
-  const prepare = (current: OnboardingStep): boolean => {
-    run.current?.controller.abort();
-    run.current = null;
-    if (!current.before) return false;
-    const controller = new AbortController();
-    const { signal } = controller;
-    let result: unknown;
-    try {
-      result = current.before({ signal });
-    } catch (error) {
-      warnBefore(current, signal, error);
-    }
-    const promised = thenable(result);
-    const awaited = promised && waitLimit(current) > 0;
-    run.current = { controller, awaited };
-    if (promised) {
-      Promise.resolve(result).then(
-        () => {
-          if (awaited) ready(current, controller);
+      s.attach(parts as unknown as StageParts, {
+        relocate: () => engine.current?.relocate() ?? null,
+        areas: () => engine.current?.resolveAreas() ?? [],
+        onElementsChange: () => engine.current?.elementsChanged(s.element),
+        onFound: (found) => engine.current?.found(found),
+        onRelease: () => {
+          const later = focusLater.current;
+          if (later) refocusNow.current(later.previous);
         },
-        (error: unknown) => {
-          warnBefore(current, signal, error);
-          if (awaited) ready(current, controller);
-        },
-      );
-    }
-    return awaited;
-  };
-
-  // Open, change step, close — and where focus goes each time.
-  const stepKey = step?.id;
-  useLayoutEffect(() => {
-    const s = stage.current;
-    const element = root.current;
-    if (!s || !element) return;
-    const document = element.ownerDocument;
-    if (!showing) {
-      if (!present) return;
-      const kind = closing.current ?? latest.current.exit;
-      closing.current = null;
-      shownIndex.current = null;
-      gate.current = null;
-      run.current?.controller.abort();
-      run.current = null;
-      setWait(null);
-      // Focus goes back to where it was at the opening when it is in the tour, on its target or lost
-      // (the closing layer is inert); focus the app has put elsewhere stays. First, so a scroll it
-      // causes is done before the collapse measures the origin.
-      const active = document.activeElement;
-      const back = origin.current;
-      if (back && canFocus(back) && (focusLost(document) || element.contains(active) || (active !== null && target.current?.contains(active) === true))) {
-        back.focus();
-      }
-      target.current = null;
-      focusLater.current = null;
-      s.close(kind, origin.current, () => {
-        setExiting(false);
-        // An uncontrolled tour starts over next time.
-        if (!latest.current.stepControlled) setOwnStep(latest.current.initialStep);
       });
-      return;
-    }
-    const current = latest.current.step;
-    if (!current) return;
-    // The same step again (the placement or the overlay changed): a wait goes on, a timed-out one
-    // stays in the centre, and its `before` is not called again.
-    const same = s.active && shownIndex.current === index && shownId.current === current.id;
-    const kept = gate.current;
-    if (same && kept?.index === index) {
-      if (kept.state === 'waiting') s.hold(placement, false);
-      else s.show(null, placement, false);
-      return;
-    }
-    gate.current = null;
-    // A step that became current: the previous step's `before` is over, this step's runs now.
-    const preparing = same ? false : prepare(current);
-    const resolved = preparing ? null : shownTarget(current, document, latest.current.finding);
-    // A target that is not on the page yet is waited for (the watch below); with no time to wait the step shows in the centre now.
-    const waiting = preparing || (current.target !== undefined && resolved === null && waitLimit(current) > 0);
-    const lost = current.target !== undefined && resolved === null && !waiting;
-    if (lost && process.env.NODE_ENV !== 'production') {
-      console.warn(`Onboarding: the target of step "${current.id}" (${describeTarget(current.target!, latest.current.finding)}) is not on the page; the step shows in the centre.`);
-    }
-    setMissing(lost);
-    if (waiting) {
-      gate.current = { index, state: 'waiting' };
-      generation.current += 1;
-      waitFor.current = preparing ? 'before' : 'target';
-      setWait({ step: current.id, generation: generation.current, for: waitFor.current });
-    } else {
-      setWait(null);
-    }
-    const previous = target.current;
-    target.current = resolved;
-    if (!s.active) {
+      const refresh = () => s.setStill(prefersStill(element, latest.current.reducedMotion));
+      refresh();
+      const query = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+      query?.addEventListener?.('change', refresh);
+      const observer = typeof MutationObserver === 'function' ? new MutationObserver(refresh) : null;
+      const document = element.ownerDocument;
+      for (const node of [document.documentElement, document.body]) observer?.observe(node, { attributes: true, attributeFilter: ['data-reduced-motion'] });
+      return () => {
+        query?.removeEventListener?.('change', refresh);
+        observer?.disconnect();
+        s.detach();
+        copy.current = null;
+      };
+    },
+    contains: (node) => root.current?.contains(node) === true,
+    open: (target, waiting) => {
+      const element = root.current;
+      if (!element) return;
       origin.current = focusedOutside(element) ?? pressedOutside(element, press.current);
-      s.open(origin.current, resolved, placement, waiting);
+      stage.current?.open(origin.current, target, latest.current.placement, waiting);
       pill.current?.focus({ preventScroll: true });
-    } else {
-      const changed = shownIndex.current !== null && shownIndex.current !== index;
-      if (changed && copy.current) s.swap(copy.current);
-      if (waiting) s.hold(placement, changed);
-      else s.show(resolved, placement, changed);
+    },
+    show: (target, changed) => {
+      if (changed && copy.current) stage.current?.swap(copy.current);
+      stage.current?.show(target, latest.current.placement, changed);
+    },
+    hold: (changed) => {
+      if (changed && copy.current) stage.current?.swap(copy.current);
+      stage.current?.hold(latest.current.placement, changed);
+    },
+    moved: (previous) => {
       // Focus stays on the pressed button; it moves into the pill when it was lost, sits on a button
       // that went away or turned off, or stayed on the previous step's target — once any press or
       // drag is over.
       focusLater.current = null;
       refocus(previous);
-    }
-    shownIndex.current = index;
-    shownId.current = current.id;
-  }, [showing, present, index, stepKey, placement, overlay]);
-
-  // A step waiting for its target watches the page: after each change (a mutation outside the tour, the
-  // end of a transition or an animation, a resize) it looks again on the next frame — nothing runs
-  // while the page is still. The target showing up gets the cutout, flying on from where it is; the
-  // timeout shows the step in the centre, and the step stops waiting either way.
-  const waitGeneration = showing && wait !== null ? wait.generation : null;
-  useEffect(() => {
-    const element = root.current;
-    const s = stage.current;
-    const current = latest.current.step;
-    if (waitGeneration === null || !element || !s || !current) return;
-    const document = element.ownerDocument;
-    const view = document.defaultView;
-    const at = index;
-    const limit = waitLimit(current);
-    let done = false;
-    let cancel: (() => void) | null = null;
-    // `preparing`: the timeout ran out before `before` settled; its signal aborts, and a target
-    // already on the page is still shown.
-    const settle = (found: Element | null, preparing = false) => {
-      done = true;
-      gate.current = found ? null : { index: at, state: 'timed-out' };
-      target.current = found;
-      if (!found && current.target !== undefined) setMissing(true);
-      if (!found && process.env.NODE_ENV !== 'production') {
-        console.warn(
-          preparing
-            ? `Onboarding: before of step "${current.id}" did not finish within ${limit} ms; its signal is aborted and the step shows${current.target === undefined ? '' : ' in the centre'}.`
-            : `Onboarding: the target of step "${current.id}" (${describeTarget(current.target!, latest.current.finding)}) did not appear within ${limit} ms; the step shows in the centre.`,
-        );
+    },
+    recheck: () => stage.current?.recheck(),
+    close: (reason, target, done) => {
+      const element = root.current;
+      if (!element) return;
+      const document = element.ownerDocument;
+      // Focus goes back to where it was at the opening when it is in the tour, on its target or lost
+      // (the closing layer is inert); focus the app has put elsewhere stays. First, so a scroll it
+      // causes is done before the collapse measures the origin.
+      const active = document.activeElement;
+      const back = origin.current;
+      if (back && canFocus(back) && (focusLost(document) || element.contains(active) || (active !== null && target?.contains(active) === true))) {
+        back.focus();
       }
-      s.show(found, latest.current.placement, false);
-      setWait(null);
-    };
-    const check = () => {
-      cancel = null;
-      if (done) return;
-      // While `before` runs the target is not looked for yet; a previous target leaving still closes the cutout where it is.
-      const found = waitFor.current === 'before' ? null : shownTarget(current, document, latest.current.finding);
-      if (found) settle(found);
-      else s.recheck();
-    };
-    const expire = () => {
-      if (done) return;
-      const preparing = waitFor.current === 'before';
-      if (preparing) run.current?.controller.abort();
-      settle(current.target === undefined ? null : shownTarget(current, document, latest.current.finding), preparing);
-    };
-    const schedule = () => {
-      if (done || cancel) return;
-      if (typeof requestAnimationFrame === 'function') {
-        const frame = requestAnimationFrame(check);
-        cancel = () => cancelAnimationFrame(frame);
-      } else {
-        const timer = setTimeout(check, 16);
-        cancel = () => clearTimeout(timer);
-      }
-    };
-    // The tour's own frames (the cutout's path, the pill) are not news about the page.
-    const observer = typeof MutationObserver === 'function' ? new MutationObserver((records) => records.some((record) => !element.contains(record.target)) && schedule()) : null;
-    observer?.observe(document.documentElement, { childList: true, subtree: true, attributes: true, characterData: true });
-    document.addEventListener('transitionend', schedule, true);
-    document.addEventListener('animationend', schedule, true);
-    view?.addEventListener('resize', schedule);
-    const timer = Number.isFinite(limit) && limit <= MAX_DELAY ? setTimeout(expire, limit) : undefined;
-    // The app's own effects may have put the target in place since the step showed.
-    schedule();
-    return () => {
-      done = true;
-      cancel?.();
-      clearTimeout(timer);
-      observer?.disconnect();
-      document.removeEventListener('transitionend', schedule, true);
-      document.removeEventListener('animationend', schedule, true);
-      view?.removeEventListener('resize', schedule);
-    };
-    // A new wait each generation; `index` belongs to it.
-  }, [waitGeneration]);
+      focusLater.current = null;
+      const kind = reason === 'completed' ? 'complete' : reason === 'skipped' ? 'collapse' : latest.current.exit;
+      stage.current?.close(kind, origin.current, done);
+    },
+    areas: () => stage.current?.areas ?? [],
+  };
 
-  // Tell the app when the step starts and stops waiting and what for: once per change, so a close or a
-  // step change after a wait reports `null` once and a quick Next from one waiting step to another
-  // reports the new one.
-  const waiting: OnboardingWait | null = pending ? { step: wait.step, for: wait.for } : null;
-  const waitingKey = waiting ? `${waiting.for} ${waiting.step}` : null;
-  const reportedWait = useRef<string | null>(null);
-  useEffect(() => {
-    if (reportedWait.current === waitingKey) return;
-    reportedWait.current = waitingKey;
-    latest.current.onWaitChange?.(waiting);
-    // `waitingKey` is `waiting` as a string.
-  }, [waitingKey]);
+  const tour = useOnboardingEngine(props, surface);
+  engine.current = tour;
+  const { showing, present, step, index, last, pending, waits, optOut, toggleOptOut, next, back, finish } = tour;
+  const placement = step?.placement ?? 'auto';
+  latest.current = { reducedMotion, exit, placement, finding };
+  const areaCount = areaList(step).length;
 
   // Next turns off while the step waits, and goes away when a step that requires the action finds its
   // target late: focus on it moves into the pill, as from Back on the first step.
@@ -2130,15 +1426,12 @@ export function Onboarding({
   });
   useLayoutEffect(
     () => () => {
-      // The step's `before` ends with the tour.
-      run.current?.controller.abort();
-      run.current = null;
       const element = root.current;
       const back = origin.current;
       if (!shown.current || !element || !back || !canFocus(back)) return;
       const document = element.ownerDocument;
       const active = document.activeElement;
-      if (focusLost(document) || element.contains(active) || (active !== null && target.current?.contains(active) === true)) back.focus();
+      if (focusLost(document) || element.contains(active) || (active !== null && engine.current?.target.current?.contains(active) === true)) back.focus();
     },
     [],
   );
@@ -2148,33 +1441,6 @@ export function Onboarding({
     if (present && text.current) copy.current = snapshot(text.current);
   });
 
-  // Memory: every show is written when the tour shows (the first one stays), the outcome when it finishes.
-  useEffect(() => {
-    if (!showing || storageKey === undefined) return;
-    const store = localStore();
-    writeRecord(store, storageKey, markShown(readRecord(store, storageKey), Date.now()));
-  }, [showing, storageKey]);
-
-  const finish = (reason: OnboardingFinish['reason']) => {
-    if (!open || !step) return;
-    closing.current = reason === 'completed' ? 'complete' : 'collapse';
-    if (storageKey !== undefined) {
-      const store = localStore();
-      writeRecord(store, storageKey, markFinished(readRecord(store, storageKey), reason, Date.now()));
-    }
-    onFinish?.({ reason, step: step.id });
-    setOpen(false);
-  };
-  const next = () => {
-    if (!open || pending) return;
-    const following = steps[index + 1];
-    if (following) setStepId(following.id);
-    else finish('completed');
-  };
-  const back = () => {
-    const previous = steps[index - 1];
-    if (open && previous) setStepId(previous.id);
-  };
   const act = useRef({ next, back, finish, waits, pending });
   act.current = { next, back, finish, waits, pending };
 
@@ -2224,58 +1490,6 @@ export function Onboarding({
     element.animate({ opacity: [opacity, 1] }, { duration: (PULSE.settle * (1 - opacity)) / (1 - PULSE.low), easing: 'ease-out' });
   }, [pending]);
 
-  // A step with `advanceOn`: a press on its target or one of its areas, or its `advanceOn` event there
-  // that `when` lets through, goes on — next to Next, unless the step requires the action (the page's
-  // own handlers run as usual). A step with `requireAction` and no `advanceOn` goes on by a press on
-  // its target alone: the areas are where things are dropped, not what the step asks for. Listens
-  // once the target is there: a step still waiting for it has none yet; the listeners move when the
-  // page replaces the target or an area appears. `when` is read when the event comes, so a new
-  // function on every render does not re-attach the listener. The tour moves on once the event has
-  // reached every listener: a browser renders between listeners of a real press, so moving on at
-  // once would run the next step's `before` before the app's own handler — a File button that
-  // toggles its menu would close the menu that `before` just opened.
-  const advance = step ? advanceOf(step) : undefined;
-  const advanceEvent = advance === undefined ? undefined : advance === 'click' ? 'click' : advance.event;
-  const waitsKey = advance !== undefined && (step?.target === undefined || !missing) ? stepKey : undefined;
-  const targetOnly = step !== undefined && pressOnTargetOnly(step);
-  const when = useRef(advance);
-  when.current = advance;
-  useEffect(() => {
-    const elements = [...new Set([target.current, ...(targetOnly ? [] : (stage.current?.areas ?? []))])].filter((element): element is Element => element !== null);
-    if (!showing || pending || waitsKey === undefined || advanceEvent === undefined || elements.length === 0) return;
-    const onEvent = (event: Event) => {
-      const rule = when.current;
-      if (typeof rule === 'object' && rule.when) {
-        let pass: boolean;
-        try {
-          pass = rule.when(event) === true;
-        } catch (error) {
-          if (process.env.NODE_ENV !== 'production') {
-            console.warn(`Onboarding: the advanceOn "when" of step "${waitsKey}" threw, so the step stays.`, error);
-          }
-          return;
-        }
-        if (!pass) return;
-      }
-      if (moving === undefined) {
-        moving = setTimeout(() => {
-          // A controlled step the app keeps where it is: a later event may ask again.
-          moving = undefined;
-          act.current.next();
-        }, 0);
-      }
-    };
-    let moving: ReturnType<typeof setTimeout> | undefined;
-    // One event reaches a target inside an area twice; `moving` makes it one step on.
-    for (const element of elements) element.addEventListener(advanceEvent, onEvent);
-    return () => {
-      clearTimeout(moving);
-      for (const element of elements) element.removeEventListener(advanceEvent, onEvent);
-    };
-    // A placement or overlay change resolves the target again (the step effect above), and `links`
-    // counts the stage following another target or set of areas: the listeners move to them.
-  }, [showing, pending, waitsKey, advanceEvent, targetOnly, placement, overlay, links]);
-
   // Keys while the tour is open: → ← Esc, and Tab round the pill and the target.
   useEffect(() => {
     const element = root.current;
@@ -2286,7 +1500,8 @@ export function Onboarding({
       const row = buttons.current;
       if (!dialog || !row) return;
       const active = document.activeElement;
-      const aim = target.current?.isConnected ? target.current : null;
+      const target = engine.current?.target.current ?? null;
+      const aim = target?.isConnected ? target : null;
       // The target and the step's areas, each once (an area may hold the target, or the other way round).
       const live = [aim, ...(stage.current?.areas ?? [])].filter((item): item is Element => item !== null && item.isConnected);
       const zones = live.filter((item) => !live.some((other) => other !== item && other.contains(item)));

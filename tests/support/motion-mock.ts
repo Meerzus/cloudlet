@@ -31,10 +31,16 @@ function finish(done: (() => void) | undefined) {
   if (motionControl.held) motionControl.queue.push(done); else done();
 }
 
-export function createShellMotionMock() {
-  const record = (name: string) => motionControl.calls.push(name);
+export function createShellMotionMock(options?: { write?: { name?: string } }) {
+  // The Island guide has a sampler of its own: its calls carry a `guide:` prefix.
+  const prefix = options?.write?.name === 'writeGuide' ? 'guide:' : '';
+  const record = (name: string) => motionControl.calls.push(prefix + name);
   return {
-    setShape(_target: unknown, mode: string) { record(`shape:${mode}`); },
+    setShape(_target: unknown, mode: string, done?: () => void) { record(`shape:${mode}`); finish(done); },
+    geometry() { return { width: 0, height: 0, radius: 0 }; },
+    show() { record('show'); },
+    fade(target: number, done?: () => void) { record(`fade:${target}`); finish(done); },
+    content(visible: boolean, done?: () => void) { record(`content:${visible}`); finish(done); },
     enter(_edge: number, done?: () => void) { record('enter'); finish(done); },
     rise(_offset: number, _scale: number, done?: () => void) { record('rise'); finish(done); },
     exit(_edge: number, done?: () => void, fling?: { direction: number }) { record(fling ? `exit:fling:${fling.direction}` : 'exit'); finish(done); },

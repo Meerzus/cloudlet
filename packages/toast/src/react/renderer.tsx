@@ -4,12 +4,14 @@ import { createPortal } from 'react-dom';
 import { getRendererBridge } from '../core/bridge.js';
 import type { HostLease } from '../contracts/internal.js';
 import type { ReactCloudletController, ToasterProps } from '../react.js';
+import { guideChannel } from './guide-channel.js';
 import { Host } from './host.js';
 
 // The renderer chunk: Toaster in bindings.tsx loads this module on the client once, after mount.
 const subscribeMount = () => () => {};
 const clientMounted = () => true;
 const serverMounted = () => false;
+const noGuide = () => null;
 
 interface Attachment {
   readonly controller: ReactCloudletController;
@@ -25,6 +27,9 @@ export function AttachedToaster({ controller, options }: { controller: ReactClou
   const mounted = useSyncExternalStore(subscribeMount, clientMounted, serverMounted);
   const bridge = getRendererBridge(controller);
   const snapshot = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot, bridge.getServerSnapshot);
+  // The guide's content (useIslandGuide): drawn while the core's snapshot says a guest holds the Island.
+  const channel = guideChannel(controller);
+  const guide = useSyncExternalStore(channel.subscribe, channel.entry, noGuide);
   const marker = useRef<HTMLTemplateElement>(null);
   const [attachment, setAttachment] = useState<Attachment | null>(null);
   useEffect(() => {
@@ -73,5 +78,5 @@ export function AttachedToaster({ controller, options }: { controller: ReactClou
   if (!mounted) return null;
   return <><template ref={marker} />{attachment?.controller === controller && !snapshot.disposed
     ? createPortal(<Host key={attachment.lease} bridge={bridge} lease={attachment.lease} snapshot={snapshot}
-      options={options} document={attachment.document} />, attachment.container) : null}</>;
+      guide={snapshot.guest ? guide : null} channel={channel} options={options} document={attachment.document} />, attachment.container) : null}</>;
 }

@@ -34,6 +34,7 @@ The snapshot holds a `ToasterEntry` for the Toaster, then a `NotificationEntry` 
 | `component` | `'toaster'` | |
 | `actions` | `readonly string[]` | `open`, `close`, `clear`, `acknowledge`, by state. |
 | `island` | `{ open, current }` | Whether the Island is open, and the `ref` of the notification it shows (null while closed). |
+| `guest` | `{ ref } \| null` | The app's own content holding the Island instead of notifications, such as a [tour in the Island](/docs/components/onboarding#island); `ref` is the record to steer it through (`IslandGuideContent.ref`, else its `label`), when it named one. Meanwhile `open` and `show` are refused with "A tour is in progress in the Island" and new notifications wait. Null when notifications have the Island. |
 | `count` | `number` | Notifications in the stack. |
 | `overflow` | `{ count, pending }` | Notifications that did not fit, and whether that is still unacknowledged. |
 | `mounted` | `boolean` | A `Toaster` renders this controller. |

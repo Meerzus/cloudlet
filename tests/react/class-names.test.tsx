@@ -35,9 +35,13 @@ const own: Record<CloudletPart, string> = {
   body: 'cloudlet-body', description: 'cloudlet-description', actions: 'cloudlet-actions', action: 'cloudlet-action',
   indicator: 'cloudlet-indicator', clear: 'cloudlet-clear', overflow: 'cloudlet-overflow', form: 'cloudlet-form', field: 'cloudlet-field',
   'field-error': 'cloudlet-field-error',
+  guide: 'cloudlet-guide', 'guide-header': 'cloudlet-guide-header', 'guide-title': 'cloudlet-guide-title', 'guide-counter': 'cloudlet-guide-counter',
+  'guide-body': 'cloudlet-guide-body', 'guide-actions': 'cloudlet-guide-actions', 'guide-action': 'cloudlet-guide-action',
 };
 /** A form's parts; tests/react/forms.test.tsx checks them on a notification with a form. */
 const formParts: readonly CloudletPart[] = ['form', 'field', 'field-error'];
+/** The Island guide's parts; tests/react/island-guide.test.tsx checks them on a guide. */
+const guideParts: readonly CloudletPart[] = ['guide', 'guide-header', 'guide-title', 'guide-counter', 'guide-body', 'guide-actions', 'guide-action'];
 const parts = Object.keys(own) as CloudletPart[];
 const classNames = Object.fromEntries(parts.map(part => [part, `app-${part} app-shared`])) as Record<CloudletPart, string>;
 /** Live elements only: snapshot containers hold inert copies of the same classes. */
@@ -70,7 +74,7 @@ describe('classNames', () => {
 
     fireEvent.click(pill());
     expect(host()).toHaveAttribute('data-state', 'island');
-    for (const part of parts.filter(part => part !== 'pill' && part !== 'tail' && !formParts.includes(part))) {
+    for (const part of parts.filter(part => part !== 'pill' && part !== 'tail' && !formParts.includes(part) && !guideParts.includes(part))) {
       const elements = live(part);
       expect(elements.length, part).toBeGreaterThan(0);
       for (const element of elements) expect(element, part).toHaveClass(own[part], `app-${part}`, 'app-shared');
