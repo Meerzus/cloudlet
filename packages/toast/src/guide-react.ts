@@ -55,11 +55,17 @@ export interface IslandGuideContent {
   /** Waiting for something outside the guide (the next step's target, the app): the counter shows it and the guide is `aria-busy`. */
   readonly pending?: boolean | undefined;
   /**
-   * The guide's name: screen readers name its landmark by it (by the title when omitted), and
-   * `toasterAgent` reports the Island as taken by it and refuses to open notifications while it is
-   * there ("A tour is in progress in the Island: …"). A nonempty string.
+   * The guide's name for people: screen readers name its landmark by it (by the title when
+   * omitted). It also names the guest for agents when `ref` is omitted. A nonempty string.
    */
   readonly label?: string | undefined;
+  /**
+   * The guide's name for agents: `toasterAgent` reports the Island as taken by it (`guest: { ref }`)
+   * and refuses to open notifications while it is there ("A tour is in progress in the Island: …").
+   * Give the `ref` of the guide's own record on the agent bridge, so an agent steers the guide
+   * through that record; `label` when omitted. A nonempty string.
+   */
+  readonly ref?: string | undefined;
   /** A button was pressed. */
   readonly onAction?: ((id: string) => void) | undefined;
   /** Escape while focus is in the guide: the person asks to leave it. The guide stays until `hide()`. */

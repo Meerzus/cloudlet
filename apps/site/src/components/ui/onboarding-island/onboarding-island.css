@@ -1,0 +1,54 @@
+/* OnboardingIsland: the ring on the step's target and the thread from the Island (onboarding-island.tsx). Set --onboarding-island-* on .onboarding-island or its className. */
+.onboarding-island {
+  /* The Toaster's guide accent (read from its host at runtime), else the app's ring colour. */
+  --onboarding-island-ring: var(--onboarding-island-accent, var(--ring, #245cdb));
+  --onboarding-island-thread: var(--onboarding-island-accent, var(--ring, #245cdb));
+  --onboarding-island-thread-opacity: 0.6;
+
+  /* Right under the Island: the component sets z-index to the Toaster host's level less one. */
+  position: fixed;
+  inset: 0;
+  z-index: 999;
+  pointer-events: none;
+}
+
+.onboarding-island-marks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+/* Shown while a step stands on a target and the Island is drawn; a closing tour fades them out. */
+.onboarding-island[data-state='open'][data-lit]:not([data-away]) .onboarding-island-marks { opacity: 1; }
+.onboarding-island[data-state='closing'] .onboarding-island-marks { transition-timing-function: ease-in; }
+
+.onboarding-island-ring { fill: none; stroke: var(--onboarding-island-ring); stroke-width: 1.5px; }
+.onboarding-island-halo { fill: none; stroke: color-mix(in oklab, var(--onboarding-island-ring) 18%, transparent); stroke-width: 8px; }
+/* A step's areas (drop zones), outlined dashed beside the ring. */
+.onboarding-island-area { fill: none; stroke: var(--onboarding-island-ring); stroke-width: 1.5px; stroke-dasharray: 4 4; }
+/* The thread draws itself from the Island to the target (pathLength 1: the dash is the whole length). */
+.onboarding-island-thread {
+  fill: none;
+  stroke: var(--onboarding-island-thread);
+  stroke-width: 1px;
+  stroke-linecap: round;
+  opacity: var(--onboarding-island-thread-opacity);
+  stroke-dasharray: 1;
+  stroke-dashoffset: 0;
+  transition: stroke-dashoffset 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Reduced motion: the marks fade in 80 ms and the thread is there at once. */
+.onboarding-island[data-motion='reduced'] .onboarding-island-marks { transition-duration: 80ms; transition-timing-function: linear; }
+.onboarding-island[data-motion='reduced'] .onboarding-island-thread { transition: none; }
+
+@media (forced-colors: active) {
+  .onboarding-island-ring,
+  .onboarding-island-area { stroke: Highlight; }
+  .onboarding-island-thread { stroke: CanvasText; opacity: 1; }
+  .onboarding-island-halo { display: none; }
+}

@@ -13,6 +13,7 @@ import { CenteredSteps } from './onboarding/centered';
 import { Checklist } from './onboarding/checklist';
 import { ControlledStep } from './onboarding/controlled';
 import { DragTour } from './onboarding/drag';
+import { IslandTour } from './onboarding/island';
 import { MenuTour } from './onboarding/menu';
 import { RingTour } from './onboarding/no-overlay';
 import { Remind } from './onboarding/remind';
@@ -24,6 +25,7 @@ import { HexOnly } from './color-picker/one-format';
 import { WithOpacity } from './color-picker/opacity';
 import { InlinePanel } from './color-picker/panel';
 import { AccentVariable } from './color-picker/swatch';
+import { ShortcutHint } from './toaster/hint';
 
 /**
  * The live examples of the docs by name: `<component>/<file>` is the file next to this one that
@@ -51,9 +53,11 @@ export const EXAMPLES: Readonly<Record<string, ComponentType>> = {
   'onboarding/checklist': Checklist,
   'onboarding/controlled': ControlledStep,
   'onboarding/drag': DragTour,
+  'onboarding/island': IslandTour,
   'onboarding/menu': MenuTour,
   'onboarding/no-overlay': RingTour,
   'onboarding/remind': Remind,
   'onboarding/show-once': ShowOnce,
   'onboarding/waiting': WaitingTour,
+  'toaster/hint': ShortcutHint,
 };

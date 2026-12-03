@@ -1,12 +1,20 @@
 # Changelog
 
-## 1.7.0-rc.1 — 2026-12-02
+## 1.7.0 — 2026-12-03
 
-A trial prerelease under the npm `next` dist-tag (`npm install @cloudlet/toast@next`); `latest` stays
-at 1.6.0. New: the `@cloudlet/toast/guide` subpath, which lets your app hold the Toaster's Island
-with its own content, such as the steps of a product tour, while notifications wait in the stack.
-The root entry does not load it, and nothing changes for an app that does not use it: upgrade in
-place.
+New: the `@cloudlet/toast/guide` subpath, which lets your app hold the Toaster's Island with its
+own content, such as the steps of a product tour, while notifications wait in the stack and open
+after it. The root entry does not load it, and nothing changes for an app that does not use it:
+upgrade from 1.6.0 in place. Published to npm as `latest` (`npm install @cloudlet/toast`); this
+section takes in the trial prerelease 1.7.0-rc.1 (2026-12-02, npm `next`) and the change made after
+it.
+
+### Since 1.7.0-rc.1
+
+- `IslandGuideContent.ref` names the guide for agents apart from `label`: `toasterAgent` reports
+  the Island as held by `guest: { ref }` with this `ref` (else the `label`), so a guide can point
+  agents at its own record on the bridge while screen readers keep reading its `label`. A nonempty
+  string; anything else is refused as `invalid-input`. In 1.7.0-rc.1 the `label` named both.
 
 ### The Island guide
 
@@ -14,8 +22,8 @@ place.
   without one) returns `show(content, options?)`, `hide()`, `active`, `frame` and `subscribeFrame`.
   The content is data, not a component: `title`, `body`, `counter` (a short position such as `2/5`),
   `actions` (`id`, `label`, `variant` `primary`, `quiet` or `default`, `disabled`, `role`),
-  `pending`, `label`, and the callbacks `onAction(id)` and `onDismiss()` (Escape inside the guide;
-  the guide stays until `hide()`). Each `show` takes the whole step and replaces the previous one.
+  `pending`, `label` (the landmark's name), `ref` (its name for agents), and the callbacks
+  `onAction(id)` and `onDismiss()` (Escape inside the guide; the guide stays until `hide()`). Each `show` takes the whole step and replaces the previous one.
 - The Toaster draws the guide in its own theme in place of the stack: a dot, the title, the counter
   in monospace figures at the end of the row, the text and a row of buttons (a quiet one at the
   start, the rest at the end), with no close button. A title without text or buttons draws a compact
@@ -43,7 +51,7 @@ place.
   and the stack presenting its newest notification, so time budgets run by their own rules. While
   the guide covers the stack, the presented notification is not read and its time stands still.
 - `toasterAgent` (`@cloudlet/toast/agent`) reports the Island as held (`guest`, named by the
-  guide's `label` when it has one), and refuses an agent's `open` and `show` with "A tour is in
+  guide's `ref`, else its `label`, when it has one), and refuses an agent's `open` and `show` with "A tour is in
   progress in the Island". The controller's public API and the root entry's types do not change.
 
 ### Motion
