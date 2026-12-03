@@ -8,6 +8,12 @@ day. The history of the npm packages is in their own changelogs:
 
 ## Unreleased
 
+### Toaster
+
+- The `toaster`, `notification-center` and `onboarding-island` items install `@cloudlet/toast@1.7.0`,
+  which adds the `@cloudlet/toast/guide` subpath the Island tour is built on; what changed in the
+  package is in [its changelog](../../packages/toast/CHANGELOG.md).
+
 ### Website
 
 - The Onboarding docs have a section on the tour in the Island, `/docs/components/onboarding#island`:

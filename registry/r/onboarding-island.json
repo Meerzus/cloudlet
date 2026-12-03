@@ -4,7 +4,7 @@
   "title": "Cloudlet Onboarding in the Island",
   "description": "The product tour in the Toaster's Island: each step's title, text, count and Back, Next, Done and Skip live in the Island, a ring on interruptible springs marks the target and a thin thread runs from the Island to it, while the page stays bright and pressable. Notifications wait until the tour is over. Installs the onboarding item with it.",
   "dependencies": [
-    "@cloudlet/toast@1.7.0-rc.1"
+    "@cloudlet/toast@1.7.0"
   ],
   "registryDependencies": [
     "@cloudlet/onboarding"
