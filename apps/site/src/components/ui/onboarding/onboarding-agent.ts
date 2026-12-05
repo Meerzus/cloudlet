@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useReducer, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { describeTarget, resolveTarget, targetShown, type ResolveOptions } from './geometry';
-import { useOnboardingReminder, type OnboardingFinish, type OnboardingStep, type OnboardingTourProps, type OnboardingWait } from './engine';
+import { onboardingLateTargetListeners, useOnboardingReminder, type OnboardingFinish, type OnboardingStep, type OnboardingTourProps, type OnboardingWait } from './engine';
 import { isFinished, localStore, markFinished, nextShowAt, readRecord, remindEndsAt, resolveRemind, watchRecord, writeRecord } from './storage';
 
 // The Onboarding tour's side of the agent bridge (@cloudlet/agent). The tour never imports this
@@ -812,14 +812,14 @@ export function useOnboardingAgent<Props extends OnboardingAgentProps>(
   // The record changes without a render of this hook — the tour writes each show and the person's
   // "Don't show again", another tab may write it — so each write renders it again: the commit reads
   // `remind` anew and tells the agent the snapshot may have changed.
-  const [, recordWritten] = useReducer((count: number) => count + 1, 0);
+  const [, refreshSnapshot] = useReducer((count: number) => count + 1, 0);
   const watched = agent && remind !== undefined ? storageKey : undefined;
-  useEffect(() => (watched === undefined ? undefined : watchRecord(watched, recordWritten)), [watched]);
+  useEffect(() => (watched === undefined ? undefined : watchRecord(watched, refreshSnapshot)), [watched]);
   // Time passes without a write: a return to the tab, when the tour checks its reminder, reads `remind` anew too.
   useEffect(() => {
     if (watched === undefined) return undefined;
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') recordWritten();
+      if (document.visibilityState === 'visible') refreshSnapshot();
     };
     document.addEventListener('visibilitychange', onVisibility);
     return () => document.removeEventListener('visibilitychange', onVisibility);
@@ -868,6 +868,11 @@ export function useOnboardingAgent<Props extends OnboardingAgentProps>(
     setWait(next);
     props.onWaitChange?.(next);
   };
+  onboardingLateTargetListeners.set(handleWaitChange, (id) => {
+    if (committed.current?.entry.step !== id) return;
+    missed.current = null;
+    refreshSnapshot();
+  });
 
   const exit = ended === null ? props.exit : ended === 'completed' ? 'complete' : 'collapse';
   return { ...props, open: givenOpen, step: givenStep, exit, onOpenChange: handleOpenChange, onStepChange: handleStepChange, onFinish: handleFinish, onWaitChange: handleWaitChange };

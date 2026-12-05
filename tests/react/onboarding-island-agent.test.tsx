@@ -1,5 +1,5 @@
 import { createAgent, type ActResult, type Agent, type AgentChange } from '@cloudlet/agent';
-import { act, cleanup, render, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CloudletProvider, Toaster, createCloudlet, type ReactCloudletController } from '../../packages/toast/src/index.js';
@@ -127,6 +127,43 @@ describe('useOnboardingIslandAgent with the Toaster on one agent', () => {
     act(() => { within(guideBox()!).getByRole('button', { name: 'Next' }).click(); });
     expect(title()).toBe('Find anything');
     expect(t.seen).toEqual([{ ref: 'onboarding', component: 'onboarding', label: 'Product tour', key: 'step', value: 'search', previous: 'create', source: 'user' }]);
+  });
+
+  it('blocks forward agent actions when the Island finds its required target after timeout', async () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const instance = createCloudlet({ autoDismiss: false });
+    controllers.push(instance);
+    const agent = createAgent();
+    const steps: OnboardingStep[] = [
+      { id: 'late', target: '#report', title: 'Open the report', requireAction: true, timeout: 30 },
+      STEPS[2]!,
+    ];
+    const tour = () => agent.snapshot().find((entry) => entry.ref === 'onboarding') as OnboardingEntry;
+    const run = (action: string, args: string[] = []) => act(() => agent.act({ steps: [{ ref: 'onboarding', action, args }] }));
+    function Island() {
+      return <OnboardingIsland {...useOnboardingIslandAgent(agent, { steps, defaultOpen: true, reducedMotion: true })} />;
+    }
+    const { rerender } = render(
+      <CloudletProvider controller={instance}><Toaster /><Island /></CloudletProvider>,
+    );
+    await waitFor(() => expect(within(guideBox()!).getByRole('button', { name: 'Next' })).toBeEnabled());
+    expect(tour().steps[0]?.waitsForPerson).toBe(false);
+    expect(tour().actions).toContain('next');
+
+    rerender(
+      <CloudletProvider controller={instance}><Toaster /><Island /><button id="report" type="button">Report</button></CloudletProvider>,
+    );
+    fireEvent.keyDown(document.body, { key: 'Shift' });
+    await waitFor(() => expect(within(guideBox()!).queryByRole('button', { name: 'Next' })).toBeNull());
+    expect(tour().steps[0]?.waitsForPerson).toBe(true);
+    expect(tour().actions).not.toContain('next');
+    expect(error(await run('next'))).toMatch(/waits for the person/);
+    expect(error(await run('go', ['end']))).toMatch(/would move past step "late"/);
+    expect(tour().step).toBe('late');
+
+    fireEvent.click(document.getElementById('report')!);
+    await waitFor(() => expect(tour().step).toBe('end'));
+    expect(await run('next')).toMatchObject({ ok: true });
   });
 
   it('gives the Island back when the agent closes the tour, and the Toaster opens again', async () => {
