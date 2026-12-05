@@ -264,6 +264,9 @@ const pressOnTargetOnly = (step: OnboardingStep) => step.advanceOn === undefined
  */
 export const OnboardingTargetFound = createContext<(() => void) | null>(null);
 
+/** @internal The agent's late-target listener, keyed by its wait callback so no extra prop is needed. */
+export const onboardingLateTargetListeners = new WeakMap<NonNullable<OnboardingTourProps['onWaitChange']>, (step: string) => void>();
+
 /** The step's target, when it is on the page and shown. */
 export function shownTarget(step: OnboardingStep, document: Document, options: ResolveOptions): Element | null {
   const element = resolveTarget(step.target, document, options);
@@ -1024,6 +1027,8 @@ export function useOnboardingEngine(options: OnboardingTourProps, surface: Onboa
       gate.current = null;
       setMissing(false);
       relink();
+      const { step, onWaitChange } = latest.current;
+      if (step && onWaitChange) onboardingLateTargetListeners.get(onWaitChange)?.(step.id);
       foundReport.current?.();
     },
   };

@@ -762,6 +762,37 @@ describe('useOnboardingAgent with steps that wait', () => {
     expect(entry(agent)?.step).toBe('done');
   });
 
+  it('blocks forward agent actions when the current step finds its required target after timeout', async () => {
+    const agent = createAgent();
+    const onWaitChange = vi.fn();
+    const steps: OnboardingStep[] = [
+      { id: 'late', target: '#later', title: 'Find the report', requireAction: true, timeout: 100 },
+      STEPS[3]!,
+    ];
+    const { rerender } = render(<LaterPage agent={agent} steps={steps} onWaitChange={onWaitChange} defaultOpen />);
+    await settle(100);
+    expect(stepsOf(agent)?.[0]?.waitsForPerson).toBe(false);
+    expect(entry(agent)?.actions).toContain('next');
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled();
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'late', for: 'target' }], [null]]);
+
+    rerender(<LaterPage agent={agent} steps={steps} onWaitChange={onWaitChange} defaultOpen later />);
+    fireEvent.keyDown(document.body, { key: 'Shift' });
+    await settle(32);
+    expect(screen.queryByRole('button', { name: 'Next' })).toBeNull();
+    expect(stepsOf(agent)?.[0]?.waitsForPerson).toBe(true);
+    expect(entry(agent)?.actions).not.toContain('next');
+    expect(await errorOf(agent, 'next')).toMatch(/waits for the person/);
+    expect(await errorOf(agent, 'go', ['done'])).toMatch(/would move past step "late"/);
+    expect(entry(agent)?.step).toBe('late');
+    expect(onWaitChange.mock.calls).toEqual([[{ step: 'late', for: 'target' }], [null]]);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    await settle();
+    expect(entry(agent)?.step).toBe('done');
+    expect((await run(agent, 'next')).ok).toBe(true);
+  });
+
   it('lets an agent past the current step with requireAction whose target is missing and timeout 0, as the tour keeps Next', async () => {
     const agent = createAgent();
     const steps: OnboardingStep[] = [STEPS[0]!, { id: 'gone', target: '#nowhere', title: 'Gone', advanceOn: 'click', requireAction: true, timeout: 0 }, STEPS[3]!];
